@@ -1,0 +1,128 @@
+[
+  {
+    "name": "dispatches_registered_agent",
+    "type": "contains",
+    "pattern": "subagent_type: \"shipyard:shipyard-spec-reviewer\"",
+    "why": "Phase 0 of the agent-extraction plan: the wrapper dispatches the registered agent, not a hand-rolled general-purpose prompt."
+  },
+  {
+    "name": "no_general_purpose",
+    "type": "not_contains",
+    "pattern": "general-purpose",
+    "why": "The whole point of the split is that spec-review no longer hand-rolls a general-purpose subagent."
+  },
+  {
+    "name": "has_classification_met",
+    "type": "contains",
+    "target": "agent:shipyard-spec-reviewer",
+    "pattern": "MET"
+  },
+  {
+    "name": "has_classification_partial",
+    "type": "contains",
+    "target": "agent:shipyard-spec-reviewer",
+    "pattern": "PARTIAL"
+  },
+  {
+    "name": "has_classification_missing",
+    "type": "contains",
+    "target": "agent:shipyard-spec-reviewer",
+    "pattern": "MISSING"
+  },
+  {
+    "name": "has_classification_overbuilt",
+    "type": "contains",
+    "target": "agent:shipyard-spec-reviewer",
+    "pattern": "OVER-BUILT"
+  },
+  {
+    "name": "has_status_pass",
+    "type": "contains",
+    "target": "agent:shipyard-spec-reviewer",
+    "pattern": "STATUS: PASS"
+  },
+  {
+    "name": "has_status_findings",
+    "type": "contains",
+    "target": "agent:shipyard-spec-reviewer",
+    "pattern": "STATUS: FINDINGS"
+  },
+  {
+    "name": "spec_reviewer_return_is_machine_contract",
+    "type": "contains",
+    "target": "agent:shipyard-spec-reviewer",
+    "pattern": "machine contract, not a progress update"
+  },
+  {
+    "name": "has_read_only_section",
+    "type": "contains",
+    "target": "agent:shipyard-spec-reviewer",
+    "pattern": "READ-ONLY"
+  },
+  {
+    "name": "has_porcelain_check",
+    "type": "contains",
+    "pattern": "git status --porcelain"
+  },
+  {
+    "name": "has_silent_return_gate",
+    "type": "contains",
+    "pattern": "silent_return",
+    "why": "Phase 0 anti-silence class: a return with no STATUS line or an empty body is a named, audited outcome, not a hang."
+  },
+  {
+    "name": "no_dead_reference_links",
+    "type": "not_contains",
+    "pattern": "references/(refactor-loop|context-pressure|live-capture|test-delegation|tdd-cycle|operational-tasks|research-tasks)\\.md"
+  },
+  {
+    "name": "needs_attention_uses_task_state_cli",
+    "type": "contains",
+    "pattern": "step set-status.*needs-attention --reason",
+    "why": "v3.6.0 wave 2 follow-up: persistent spec-review findings route the needs-attention transition through the task-state CLI instead of a hand-Edit."
+  },
+  {
+    "name": "render_provenance_negation",
+    "type": "contains",
+    "pattern": "does not count as rendered",
+    "why": "v3.11.0 context-conflation fix: the render-before-ask rule must state the negative \u2014 Read results, subagent returns, dossier files, and SendMessage payloads are not 'shown to the user'. Anchors the same phrase check_render_before_ask requires. S016/P063: canonical text now lives in CANONICAL_STARTUP_RULES (bin/shipyard-context.mjs).",
+    "target": "plugin:bin/shipyard-context.mjs"
+  },
+  {
+    "name": "render_before_ask_rule",
+    "type": "contains",
+    "pattern": "Render before asking",
+    "why": "v3.11.0: capability skills were out of scope in v3.8.0; any skill body mentioning AskUserQuestion now states the render-before-ask rule. S016/P063: skill keeps only the short reminder."
+  },
+  {
+    "name": "over_build_hardening_sentence",
+    "type": "contains",
+    "target": "agent:shipyard-spec-reviewer",
+    "pattern": "[Qq]uality-hardening beyond what an AC requires",
+    "why": "v3.13.0 counterweight: quality-hardening beyond an AC (guards for inputs never accepted, abstractions for absent use cases, speculative indexes) is OVER-BUILT, not robustness."
+  },
+  {
+    "name": "model_resolved_via_cli",
+    "type": "contains",
+    "pattern": "shipyard-data resolve-model",
+    "why": "S003 AC-8: model/effort come from the CLI resolver, not prose derivation of config.md."
+  },
+  {
+    "name": "no_prose_model_derivation",
+    "type": "not_contains",
+    "pattern": "Read `(models\\.(think|build)|agent_effort\\.\\w+)` from config\\.md",
+    "why": "S003 AC-8: prose config reads for model/effort are replaced by resolve-model."
+  },
+  {
+    "name": "wrapper_emits_dispatch_model_resolved",
+    "type": "contains",
+    "pattern": "dispatch_model_resolved",
+    "why": "S003 AC-9: the wrapper (not the resolver) logs the resolution."
+  },
+  {
+    "name": "render_before_ask_short_reminder_present",
+    "type": "contains",
+    "pattern": "Render before asking",
+    "why": "S016/P063: capability skill keeps only the short reminder; full doctrine printed at startup (CANONICAL_STARTUP_RULES)."
+  }
+]

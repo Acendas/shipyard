@@ -1,0 +1,109 @@
+[
+  {
+    "name": "references_isolation_param",
+    "type": "contains",
+    "pattern": "isolation: \"worktree\"|isolation: worktree"
+  },
+  {
+    "name": "has_no_isolation_section",
+    "type": "contains",
+    "pattern": "## Choosing No Isolation"
+  },
+  {
+    "name": "no_isolation_is_sequential_only",
+    "type": "contains",
+    "pattern": "sequential-only"
+  },
+  {
+    "name": "integration_gate_vacuous_when_no_iso",
+    "type": "contains",
+    "pattern": "vacuously satisfied"
+  },
+  {
+    "name": "has_branch_naming",
+    "type": "contains",
+    "pattern": "shipyard/wt-"
+  },
+  {
+    "name": "has_base_ref_section",
+    "type": "contains",
+    "pattern": "worktree.baseRef"
+  },
+  {
+    "name": "has_cleanup_section",
+    "type": "contains",
+    "pattern": "## Cleanup at Wave Boundaries"
+  },
+  {
+    "name": "references_worktree_create_hook",
+    "type": "contains",
+    "pattern": "WorktreeCreate"
+  },
+  {
+    "name": "no_registered_shipyard_agent",
+    "type": "not_contains",
+    "pattern": "subagent_type: *shipyard:shipyard-"
+  },
+  {
+    "name": "no_dead_reference_links",
+    "type": "not_contains",
+    "pattern": "references/(refactor-loop|context-pressure|live-capture|test-delegation|tdd-cycle|operational-tasks|research-tasks)\\.md"
+  },
+  {
+    "name": "anchors_returned_commits",
+    "type": "contains",
+    "pattern": "anchor-commit"
+  },
+  {
+    "name": "gate_before_teardown",
+    "type": "contains",
+    "pattern": "verify-wave-integrated"
+  },
+  {
+    "name": "never_trust_worktreebranch",
+    "type": "contains",
+    "pattern": "worktreeBranch"
+  },
+  {
+    "name": "baseref_verified_at_execute",
+    "type": "contains",
+    "pattern": "ensure-worktree-baseref"
+  },
+  {
+    "name": "isolation_is_only_path",
+    "type": "contains",
+    "pattern": "only path",
+    "why": "isolation: worktree is the single dispatch path; no manual pre-creation fallback"
+  },
+  {
+    "name": "no_precreated_worktree_option",
+    "type": "not_contains",
+    "pattern": "orchestrator pre-creates the worktree|pre-creation is more explicit",
+    "why": "pre-creating a worktree bypasses the WorktreeCreate hook's branch naming and baseRef"
+  },
+  {
+    "name": "render_provenance_negation",
+    "type": "contains",
+    "pattern": "does not count as rendered",
+    "why": "v3.11.0 context-conflation fix: the render-before-ask rule must state the negative — Read results, subagent returns, dossier files, and SendMessage payloads are not 'shown to the user'. Anchors the same phrase check_render_before_ask requires. S016/P064: canonical text now lives in CANONICAL_STARTUP_RULES (bin/shipyard-context.mjs).",
+    "target": "plugin:bin/shipyard-context.mjs"
+  },
+  {
+    "name": "render_before_ask_rule",
+    "type": "contains",
+    "pattern": "Render before asking",
+    "why": "v3.11.0: capability skills were out of scope in v3.8.0; any skill body mentioning AskUserQuestion now states the render-before-ask rule. S016/P064: skill keeps only the short reminder."
+  },
+  {
+    "name": "using_worktrees_uses_resolve_model",
+    "type": "contains",
+    "pattern": "resolve-model",
+    "why": "S003/P019: model+effort for dispatches come from `shipyard-data resolve-model <role>` (one deterministic answer), not prose re-derivation from config.md."
+  },
+  {
+    "name": "render_before_ask_short_reminder_present",
+    "type": "contains",
+    "pattern": "Render before asking",
+    "why": "S016/P064: capability skill keeps only the short reminder; full doctrine printed at startup (CANONICAL_STARTUP_RULES)."
+  }
+]

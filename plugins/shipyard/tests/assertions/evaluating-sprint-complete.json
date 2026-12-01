@@ -1,0 +1,109 @@
+[
+  {
+    "name": "ac_coverage_cli_backed",
+    "type": "contains",
+    "pattern": "verify-ac-coverage"
+  },
+  {
+    "name": "has_frontmatter_name",
+    "type": "frontmatter_field",
+    "field": "name",
+    "value": "evaluating-sprint-complete"
+  },
+  {
+    "name": "disable_model_invocation",
+    "type": "contains",
+    "pattern": "disable-model-invocation: true"
+  },
+  {
+    "name": "lists_eight_invariants",
+    "type": "contains",
+    "pattern": "Eight Invariants|eight invariants"
+  },
+  {
+    "name": "invariant_1_commit_sha_exists",
+    "type": "contains",
+    "pattern": "git cat-file -e|merge-base --is-ancestor"
+  },
+  {
+    "name": "invariant_2_sprint_verify",
+    "type": "contains",
+    "pattern": "sprint_verify_exit_code|sprint-boundary verify"
+  },
+  {
+    "name": "invariant_3_spec_done",
+    "type": "contains",
+    "pattern": "status: done|terminal-done"
+  },
+  {
+    "name": "invariant_4_no_orphan_ac",
+    "type": "contains",
+    "pattern": "orphan AC|no orphan"
+  },
+  {
+    "name": "invariant_5_no_silent_markers",
+    "type": "contains",
+    "pattern": "silent_failure|wave_check_escalated"
+  },
+  {
+    "name": "invariant_6_clean_worktrees",
+    "type": "contains",
+    "pattern": "git worktree list|uncommitted state"
+  },
+  {
+    "name": "invariant_7_review_clean",
+    "type": "contains",
+    "pattern": "review_verdict_path|review.*verdict"
+  },
+  {
+    "name": "no_recovery_at_sprint_level",
+    "type": "contains",
+    "pattern": "does NOT do recovery|halts cleanly"
+  },
+  {
+    "name": "has_status_complete_return",
+    "type": "contains",
+    "pattern": "STATUS: COMPLETE"
+  },
+  {
+    "name": "has_status_incomplete_return",
+    "type": "contains",
+    "pattern": "STATUS: INCOMPLETE"
+  },
+  {
+    "name": "emits_sprint_complete_events",
+    "type": "contains",
+    "pattern": "sprint_complete_passed|sprint_complete_failed"
+  },
+  {
+    "name": "no_registered_shipyard_agent",
+    "type": "not_contains",
+    "pattern": "subagent_type: *shipyard:shipyard-"
+  },
+  {
+    "name": "invariant_8_accepts_human_verdict",
+    "type": "contains",
+    "pattern": "user_flow_probe_confirmed",
+    "why": "v3.17.0: invariant 8 keyed only on an exit code, so an assisted/manual probe could never satisfy it — forcing on-device verification through skip-with-reason."
+  },
+  {
+    "name": "f028_nine_invariants",
+    "type": "contains",
+    "pattern": "nine invariants hold simultaneously",
+    "why": "F028: invariant 9 (settled per-story review) joins the predicate"
+  },
+  {
+    "name": "f028_invariant_9_defined",
+    "type": "contains",
+    "pattern": "## Invariant 9 — Every story carries a settled per-story review",
+    "target": "ref:invariants.md",
+    "why": "F028 AC-4: the sprint gate reads the story-review records"
+  },
+  {
+    "name": "f028_invariant_9_cli_primitive",
+    "type": "contains",
+    "pattern": "shipyard-data story-review check --json",
+    "target": "ref:invariants.md",
+    "why": "F028: the predicate's primitive is the CLI, not prose"
+  }
+]

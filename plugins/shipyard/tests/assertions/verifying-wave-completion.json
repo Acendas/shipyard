@@ -1,0 +1,139 @@
+[
+  {
+    "name": "in_place_dirty_tree_check",
+    "type": "contains",
+    "pattern": "check-dirty-tree"
+  },
+  {
+    "name": "has_frontmatter_name",
+    "type": "frontmatter_field",
+    "field": "name",
+    "value": "verifying-wave-completion"
+  },
+  {
+    "name": "disable_model_invocation",
+    "type": "contains",
+    "pattern": "disable-model-invocation: true"
+  },
+  {
+    "name": "lists_six_invariants",
+    "type": "contains",
+    "pattern": "Six Invariants|six invariants"
+  },
+  {
+    "name": "invariant_1_structured_returns",
+    "type": "contains",
+    "pattern": "structured contract|returned a structured"
+  },
+  {
+    "name": "invariant_2_commits_integrated",
+    "type": "contains",
+    "pattern": "verify-wave-integrated|wave_integration_verified"
+  },
+  {
+    "name": "invariant_3_wave_probe",
+    "type": "contains",
+    "pattern": "wave_probe_exit_code|wave-boundary verify-probe"
+  },
+  {
+    "name": "invariant_4_completion_events",
+    "type": "contains",
+    "pattern": "task_dispatch_returned|gate-recorded completion"
+  },
+  {
+    "name": "invariant_5_silent_failure_markers",
+    "type": "contains",
+    "pattern": "silent_failure|loop_detected"
+  },
+  {
+    "name": "invariant_6_uncommitted_worktree",
+    "type": "contains",
+    "pattern": "git worktree list|uncommitted state"
+  },
+  {
+    "name": "uses_schedule_wakeup",
+    "type": "contains",
+    "pattern": "ScheduleWakeup"
+  },
+  {
+    "name": "documents_wakeup_budget",
+    "type": "contains",
+    "pattern": "wakeup_budget|wakeup budget"
+  },
+  {
+    "name": "cache_ttl_default_warm_window",
+    "type": "contains",
+    "pattern": "180|warm-cache"
+  },
+  {
+    "name": "references_schedule_wakeup_discipline",
+    "type": "contains",
+    "pattern": "schedule-wakeup-discipline\\.md"
+  },
+  {
+    "name": "has_status_complete_return",
+    "type": "contains",
+    "pattern": "STATUS: COMPLETE"
+  },
+  {
+    "name": "has_status_escalated_return",
+    "type": "contains",
+    "pattern": "STATUS: ESCALATED"
+  },
+  {
+    "name": "emits_wave_check_passed_event",
+    "type": "contains",
+    "pattern": "wave_check_passed"
+  },
+  {
+    "name": "emits_wave_check_recoverable_event",
+    "type": "contains",
+    "pattern": "wave_check_recoverable"
+  },
+  {
+    "name": "emits_wave_check_escalated_event",
+    "type": "contains",
+    "pattern": "wave_check_escalated"
+  },
+  {
+    "name": "no_registered_shipyard_agent",
+    "type": "not_contains",
+    "pattern": "subagent_type: *shipyard:shipyard-"
+  },
+  {
+    "name": "invariant_6_references_integration_gate",
+    "type": "contains",
+    "pattern": "verify-wave-integrated"
+  },
+  {
+    "name": "no_phantom_task_loop_completed",
+    "type": "not_contains",
+    "pattern": "task_loop_completed",
+    "why": "invariant 4 must key off task_dispatch_returned status=complete, never the never-emitted task_loop_completed"
+  },
+  {
+    "name": "invariant_4_allows_parked_task_blocked",
+    "type": "contains",
+    "pattern": "task_blocked",
+    "why": "a parked task (task_blocked / status=blocked, handed to review) is a legitimate wave outcome, not a missing completion"
+  },
+  {
+    "name": "render_provenance_negation",
+    "type": "contains",
+    "pattern": "does not count as rendered",
+    "why": "v3.11.0 context-conflation fix: the render-before-ask rule must state the negative — Read results, subagent returns, dossier files, and SendMessage payloads are not 'shown to the user'. Anchors the same phrase check_render_before_ask requires. S016/P064: canonical text now lives in CANONICAL_STARTUP_RULES (bin/shipyard-context.mjs).",
+    "target": "plugin:bin/shipyard-context.mjs"
+  },
+  {
+    "name": "render_before_ask_rule",
+    "type": "contains",
+    "pattern": "Render before asking",
+    "why": "v3.11.0: capability skills were out of scope in v3.8.0; any skill body mentioning AskUserQuestion now states the render-before-ask rule. S016/P064: skill keeps only the short reminder."
+  },
+  {
+    "name": "render_before_ask_short_reminder_present",
+    "type": "contains",
+    "pattern": "Render before asking",
+    "why": "S016/P064: capability skill keeps only the short reminder; full doctrine printed at startup (CANONICAL_STARTUP_RULES)."
+  }
+]

@@ -1,0 +1,70 @@
+[
+  {
+    "name": "dispatches_registered_agent",
+    "type": "contains",
+    "pattern": "subagent_type: \"shipyard:shipyard-gap-analyst\""
+  },
+  {
+    "name": "no_general_purpose",
+    "type": "not_contains",
+    "pattern": "general-purpose"
+  },
+  {
+    "name": "has_status_clean",
+    "type": "contains",
+    "target": "agent:shipyard-gap-analyst",
+    "pattern": "STATUS: CLEAN"
+  },
+  {
+    "name": "has_status_gaps",
+    "type": "contains",
+    "target": "agent:shipyard-gap-analyst",
+    "pattern": "STATUS: GAPS"
+  },
+  {
+    "name": "has_status_blocked",
+    "type": "contains",
+    "target": "agent:shipyard-gap-analyst",
+    "pattern": "STATUS: BLOCKED"
+  },
+  {
+    "name": "gap_analyst_return_is_machine_contract",
+    "type": "contains",
+    "target": "agent:shipyard-gap-analyst",
+    "pattern": "machine contract, not a progress update"
+  },
+  {
+    "name": "has_read_only_section",
+    "type": "contains",
+    "target": "agent:shipyard-gap-analyst",
+    "pattern": "READ-ONLY"
+  },
+  {
+    "name": "has_silent_return_gate",
+    "type": "contains",
+    "pattern": "silent_return"
+  },
+  {
+    "name": "has_porcelain_check",
+    "type": "contains",
+    "pattern": "git status --porcelain"
+  },
+  {
+    "name": "model_resolved_via_cli",
+    "type": "contains",
+    "pattern": "shipyard-data resolve-model",
+    "why": "S003 AC-8: model/effort come from the CLI resolver, not prose derivation of config.md."
+  },
+  {
+    "name": "no_prose_model_derivation",
+    "type": "not_contains",
+    "pattern": "Read `(models\\.(think|build)|agent_effort\\.\\w+)` from config\\.md",
+    "why": "S003 AC-8: prose config reads for model/effort are replaced by resolve-model."
+  },
+  {
+    "name": "wrapper_emits_dispatch_model_resolved",
+    "type": "contains",
+    "pattern": "dispatch_model_resolved",
+    "why": "S003 AC-9: the wrapper (not the resolver) logs the resolution."
+  }
+]

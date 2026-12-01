@@ -1,0 +1,123 @@
+[
+  {
+    "name": "is_capability_skill",
+    "type": "contains",
+    "pattern": "disable-model-invocation: true",
+    "why": "escalation must be invoked by orchestrating skills at documented triggers, never auto-fire from a user prompt"
+  },
+  {
+    "name": "seven_triggers_enumerated",
+    "type": "contains",
+    "pattern": "repeated_fix_failure|integration_gate|uncovered_blocked|critic_deadlock|recovery_path_ambiguity|uninterpreted_gate_failure|deviation_classification",
+    "why": "the trigger vocabulary is the contract the orchestrators emit and the cap counts by; v3.10.0 widened it from four to seven triggers alongside the sonnet-shell zero-thinking doctrine."
+  },
+  {
+    "name": "respects_escalation_enabled",
+    "type": "contains",
+    "pattern": "escalation\\.enabled",
+    "why": "escalation is a config opt-out; a disabled project must fall back to AskUserQuestion"
+  },
+  {
+    "name": "enforces_per_sprint_cap",
+    "type": "contains",
+    "pattern": "max_consults_per_sprint",
+    "why": "the cap keeps escalation a scalpel \u2014 count prior consult events before dispatching"
+  },
+  {
+    "name": "counts_consults_via_scan_events",
+    "type": "contains",
+    "pattern": "scan-events --tail \\d+ escalation_consult_dispatched",
+    "why": "the cap is enforced against the event log, not session memory"
+  },
+  {
+    "name": "reads_think_tier_from_config",
+    "type": "contains",
+    "pattern": "models\\.think",
+    "why": "the consult model comes from config; empty value = omit model: and inherit"
+  },
+  {
+    "name": "omit_model_when_unset",
+    "type": "contains",
+    "pattern": "omit the field",
+    "why": "an empty tier must not become a hardcoded model \u2014 omission inherits the session model"
+  },
+  {
+    "name": "emits_dispatch_event_first",
+    "type": "contains",
+    "pattern": "escalation_consult_dispatched",
+    "why": "a consult that leaves no audit trace cannot be capped or diagnosed"
+  },
+  {
+    "name": "emits_return_event",
+    "type": "contains",
+    "pattern": "escalation_consult_returned",
+    "why": "close the audit pair so /ship-status and diagnose can see consult outcomes"
+  },
+  {
+    "name": "consult_is_read_only",
+    "type": "contains",
+    "pattern": "READ-ONLY",
+    "why": "the consult recommends; the orchestrator executes \u2014 a mutating consult would bypass the pipeline's gates"
+  },
+  {
+    "name": "structured_return_contract",
+    "type": "contains",
+    "pattern": "DIAGNOSIS:.*\\n.*RECOMMENDATION:.*\\n.*FALLBACK:.*\\n.*CONFIDENCE:",
+    "why": "the orchestrator parses the return; free-prose recommendations are unactionable"
+  },
+  {
+    "name": "gates_beat_consults",
+    "type": "contains",
+    "pattern": "the gate wins",
+    "why": "a consult recommendation must never become authority to bypass terminal/integration/goal-leak gates"
+  },
+  {
+    "name": "documented_recovery_paths_first",
+    "type": "contains",
+    "pattern": "do not escalate",
+    "why": "escalation is for reasoning gaps the documented playbooks don't cover, not a shortcut around them"
+  },
+  {
+    "name": "cap_default_is_six",
+    "type": "contains",
+    "pattern": "default 6",
+    "why": "v3.10.0: max_consults_per_sprint default raised 3 -> 6 to accommodate the three new triggers without immediately hitting the old cap."
+  },
+  {
+    "name": "render_provenance_negation",
+    "type": "contains",
+    "pattern": "does not count as rendered",
+    "why": "v3.11.0 context-conflation fix: the render-before-ask rule must state the negative \u2014 Read results, subagent returns, dossier files, and SendMessage payloads are not 'shown to the user'. Anchors the same phrase check_render_before_ask requires. S016/P063: canonical text now lives in CANONICAL_STARTUP_RULES (bin/shipyard-context.mjs).",
+    "target": "plugin:bin/shipyard-context.mjs"
+  },
+  {
+    "name": "render_before_ask_rule",
+    "type": "contains",
+    "pattern": "Render before asking",
+    "why": "v3.11.0: capability skills were out of scope in v3.8.0; any skill body mentioning AskUserQuestion now states the render-before-ask rule. S016/P063: skill keeps only the short reminder."
+  },
+  {
+    "name": "model_resolved_via_cli",
+    "type": "contains",
+    "pattern": "shipyard-data resolve-model",
+    "why": "S003 AC-8: model/effort come from the CLI resolver, not prose derivation of config.md."
+  },
+  {
+    "name": "no_prose_model_derivation",
+    "type": "not_contains",
+    "pattern": "Read `(models\\.(think|build)|agent_effort\\.\\w+)` from config\\.md",
+    "why": "S003 AC-8: prose config reads for model/effort are replaced by resolve-model."
+  },
+  {
+    "name": "wrapper_emits_dispatch_model_resolved",
+    "type": "contains",
+    "pattern": "dispatch_model_resolved",
+    "why": "S003 AC-9: the wrapper (not the resolver) logs the resolution."
+  },
+  {
+    "name": "render_before_ask_short_reminder_present",
+    "type": "contains",
+    "pattern": "Render before asking",
+    "why": "S016/P063: capability skill keeps only the short reminder; full doctrine printed at startup (CANONICAL_STARTUP_RULES)."
+  }
+]
