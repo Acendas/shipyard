@@ -353,6 +353,7 @@ function claim(dataDir, args) {
       worker,
       attempt: claimed.attempt,
       deadline_at: claimed.deadline_at,
+      kind: claimed.kind,
     });
     process.stdout.write(JSON.stringify({ claimed: true, task: claimed }) + "\n");
   } else {
