@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { planScore, renderScore } from "../bin/plan-score.mjs";
 import { needsYou, personFields } from "../bin/person-steps.mjs";
 import { evaluateExecuteTerminal } from "../bin/terminal-gate.mjs";
@@ -28,6 +28,9 @@ function fixture() {
 const BEFORE = 'needs_person: before\nperson_task: "run the speed test on both devices"\nperson_minutes: 10\n';
 const AFTER = 'needs_person: after\nperson_task: "look at the border on a client device"\nperson_where: "phone"\n';
 const run = (d, ...args) => spawnSync("node", [CLI, ...args, "--data-dir", d], { encoding: "utf8" });
+// `shipyard-data cursor` resolves its data folder from the session, so the test calls the same entry point with the fixture folder.
+const CURSOR_CLI = pathToFileURL(join(ROOT, "bin", "cursor-cli.mjs")).href;
+const cursor = (d, ...args) => spawnSync("node", ["--input-type=module", "-e", `import { cursorCmd } from ${JSON.stringify(CURSOR_CLI)}; cursorCmd(process.argv[1], process.argv.slice(2));`, d, ...args], { encoding: "utf8" });
 
 test("a step that needs a person before the build belongs in the first wave; the plan says what it needs from the person", () => {
   const f = fixture();
@@ -77,8 +80,13 @@ test("needs-you: needed now while a start item is open or the sprint is paused; 
     assert.deepEqual([r.now, r.phrase, r.at_review], [false, "you: not needed until the review (2 checks)", 2]);
     const out = run(f.d, "sprint", "needs-you").stdout;
     assert.match(out, /^you: not needed until the review \(2 checks\)\n  at the review, phone: P003 look at the border on a client device\n  at the review, story checks: S001/);
-    writeFileSync(join(f.d, "sprints/current/EXECUTE-CURSOR.md"), '---\npipeline: ship-execute\nstage: wave_2_build\nstatus: paused\nnote: "awaiting user: the device is off"\n---\n');
-    assert.match(needsYou(f.d).phrase, /^you: needed now · the sprint is paused: awaiting user: the device is off/);
+    writeFileSync(join(f.d, "sprints/current/EXECUTE-CURSOR.md"), "---\npipeline: ship-execute\nstage: wave_2_build\nstatus: in_progress\n---\n");
+    const paused = cursor(f.d, "pause", "execute", "--note", "awaiting user: the device is off");
+    assert.equal(paused.status, 0, paused.stderr);
+    assert.match(needsYou(f.d).phrase, /^you: needed now · the sprint is paused: awaiting user: the device is off$/);
+    const escalated = cursor(f.d, "escalate", "execute", "reason=probe_down", "--note", "the probe host\nis down");
+    assert.equal(escalated.status, 0, escalated.stderr);
+    assert.equal(needsYou(f.d).phrase, "you: needed now · the sprint is paused: the probe host is down");
     assert.equal(run(f.d, "sprint", "needs-you", "--bogus").status, 2);
     assert.equal(JSON.parse(run(f.d, "sprint", "needs-you", "--json").stdout).now, true);
   } finally { rmSync(f.base, { recursive: true, force: true }); }
