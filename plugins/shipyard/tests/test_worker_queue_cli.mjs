@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { computeCostReport } from "../bin/report-cost.mjs";
 
 const PLUGIN_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const CLI = join(PLUGIN_ROOT, "bin", "shipyard-data.mjs");
@@ -74,7 +75,12 @@ test("queue claim atomically assigns pending work to one worker", () => {
     assert.equal(first.task.id, "T001");
     assert.equal(first.task.claimed_by, "w1");
     assert.equal(second.claimed, false);
-    assert.match(readFileSync(join(p.dataDir, ".shipyard-events.jsonl"), "utf8"), /worker_queue_claimed/);
+    const events = () => readFileSync(join(p.dataDir, ".shipyard-events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    const claim = events().find((e) => e.type === "worker_queue_claimed");
+    assert.deepEqual([claim.task, claim.worker, claim.kind], ["T001", "w1", "build"]);
+    // report cost reads the kind from the claim when the step was accepted with no queue completion and has no step file
+    assert.equal(p.run(["events", "emit", "task_dispatch_returned", "task=T001", "status=complete"]).code, 0);
+    assert.deepEqual(computeCostReport(events(), 0, { dataDir: p.dataDir }).groups.map((g) => g.kind), ["build"]);
   } finally {
     p.cleanup();
   }
