@@ -509,7 +509,7 @@ function archiveSprint(sprintId, opts = {}) {
         );
         process.exit(3);
       }
-      if (fresh.length) { try { logEvent(dataDir, "archive_with_uncommitted_changes", { sprint: sprintId, files: fresh.join(","), reason: String(opts.leaveChanges).slice(0, 200) }); } catch { /* best-effort */ } }
+      if (fresh.length && opts.leaveChanges) { try { logEvent(dataDir, "archive_with_uncommitted_changes", { sprint: sprintId, files: fresh.join(","), reason: String(opts.leaveChanges).slice(0, 200) }); } catch { /* best-effort */ } }
     }
   }
 

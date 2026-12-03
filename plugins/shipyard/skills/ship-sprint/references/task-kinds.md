@@ -64,7 +64,7 @@ verify_history:                 # appended by ship-execute on each attempt
 3. On pass (exit 0, capture non-empty) → write `verify_output:` as the absolute path from `shipyard-logcap path <task-id>-run-<N>`, append to `verify_history`, mark done.
 4. On fail → parse findings from the capture, create `kind: feature` patch tasks inline (recursion forbidden — patch tasks cannot themselves be operational), dispatch the builder for each, then re-run verify. Up to `operational_tasks.max_iterations` *verify runs total* (default 3 — meaning the initial failed verify plus at most 2 re-verifies, then escalate). See `dispatching-operational-task` for the exact counter semantics.
 5. On the 4th failure (or cumulative patch tasks > 5 across iterations), escalate: render the iteration history as chat text — each verify attempt's exit code, the findings parsed from its capture, and which patch tasks were tried — then `AskUserQuestion` to promote the findings into a proper patch-task set for a future wave. Findings sitting in a logcap capture file do not count as shown.
-6. **The feature builder loop (`dispatching-task-loop`) HARD STOPs if dispatched an operational task.** Routing bug detection. Emits `task_kind_mismatch` event.
+6. **The feature builder loop (`dispatching-task-loop`) HARD STOPs if dispatched an operational task.** Routing bug detection.
 
 ### Examples
 
@@ -128,7 +128,7 @@ research_history:                      # appended on each attempt
 1. ship-execute reads `kind:` and routes research tasks through the `dispatching-research-task` capability skill, NOT through the builder loop.
 2. The dispatcher validates `research_scope:` is present, then dispatches the research subagent (general-purpose, task-driven mode). The subagent receives the step file path, the scope, and an exact output path (`<SHIPYARD_DATA>/research/<TASK_ID>-<slug>.md`).
 3. The researcher investigates using its standard process (codebase search, external docs, cross-verify), then uses its scoped `Write` tool to create the findings doc following the template in the agent body.
-4. On success → dispatcher validates the output file exists, is non-empty, and has at least one `### Finding` section. Writes `research_output:` to the step file, appends to `research_history`, marks done. Emits `research_task_passed`.
+4. On success → dispatcher validates the output file exists, is non-empty, and has at least one `### Finding` section. Writes `research_output:` to the step file, appends to `research_history`, marks done.
 5. On failure (missing output, empty doc, zero findings) → dispatcher emits `research_task_bogus_pass` and does NOT mark done. Single transient retry allowed for network/timeout failures; otherwise escalate to `status: needs-attention`.
 6. **No fix-findings loop.** Unlike operational tasks, research is one-shot. A failed research attempt needs user re-scoping, not more agent iterations.
 7. **The feature builder loop (`dispatching-task-loop`) HARD STOPs if dispatched a research task.** Same routing-bug detection pattern as operational.

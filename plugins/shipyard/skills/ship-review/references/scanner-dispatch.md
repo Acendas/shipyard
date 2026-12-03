@@ -118,7 +118,7 @@ After the code review loop exits clean, run a simplification pass on the sprint'
      Commit your changes as: refactor: simplify sprint code)
    ```
 3. Verify a commit exists after the agent returns. If no commit → the simplifier found nothing to improve (clean pass).
-4. Emit `task_status_changed type=simplification files=<N>` (PROGRESS.md auto-renders the entry).
+4. Emit `task_status_changed type=simplification files=<N>`.
 
 **Scope guard:** The simplifier only touches files in the sprint diff. It must not modify files outside the diff scope. If the agent's commit touches unexpected files, revert with `git reset --hard HEAD~1` and proceed without simplification.
 
