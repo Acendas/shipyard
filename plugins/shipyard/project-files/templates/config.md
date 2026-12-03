@@ -146,7 +146,7 @@ risk:
   # dependency manifests = medium. `shipyard-data risk score` combines them with the diff by MAX.
   max_critical_per_sprint: 3    # `risk score --cap` refuses (exit 3) once this many critical scores exist in the sprint. 0 = off.
 routing:
-  rules: true                   # v4.2 (E004): `resolve-model --subject` consults `shipyard-data route` (kind, effort, risk → tier + effort, logged as route_decided). false = static tiers and agent_effort only.
+  rules: true                   # v4.2 (E004): `resolve-model --subject` consults `shipyard-data route` (kind, effort, risk → tier + effort) and logs nothing; `shipyard-data route` itself logs route_decided. false = static tiers and agent_effort only.
   size_tiers: "S=light,M=build,L=think,XL=think"  # v4.10: tier by step size for feature/bug/fixer/unblocker steps. Risk, the role's floor and a step's own `tier:` pin can only raise it. To keep large steps on the build model: "S=light,M=build,L=build,XL=think".
   quick_decisions: true         # v4.11: the decision ladder's quick rung — `shipyard-data decide` asks the light model (through `claude -p`, forced JSON, effort low, ~4 s, about a tenth of a cent) to choose between written-down options; only a high-confidence answer is taken. false = go straight to the think-tier consult.
   haiku_router: false           # v4.2 (E004): opt-in — `route-intake --haiku` asks a Haiku `claude -p` run to RAISE ambiguity/risk/urgency (never lower). Spends your own quota (~$0.01, ~5 s per consult); only for ambiguity=medium.

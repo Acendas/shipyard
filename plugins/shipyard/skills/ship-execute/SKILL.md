@@ -236,6 +236,6 @@ When all waves are done:
 - NEVER modify test assertions to pass; they are the spec, so fix the implementation.
 - NEVER build beyond acceptance criteria; unspecced work is unreviewed scope.
 - ALWAYS commit atomically per task; update task `status: done` after each.
-- Surface blockers / deviations / session notes by emitting events (`task_blocked`, `patch_step_created`, `task_status_changed`, …) — PROGRESS.md auto-renders. Never Write or Edit PROGRESS.md.
+- Surface blockers / deviations / session notes by emitting events (`task_blocked`, `patch_step_created`, `task_status_changed`, …). Never Write or Edit PROGRESS.md: the CLI rebuilds the file from the event log and overwrites hand edits.
 - NEVER fix test failures, lint errors, or bugs directly in this session (it bypasses the gates) — follow the `dispatching-task-loop` playbook (code) or `dispatching-operational-task` (command-shaped) to delegate.
 - Architectural changes → the Unattended decision ladder (consult → decide, else park); an inline `AskUserQuestion` only when `execution.unattended: false`. Before any other ask, run the confidence gate + kill-list from `${CLAUDE_PLUGIN_ROOT}/skills/ship-discuss/references/question-design.md`: derive what's derivable, decide-and-inform HIGH-tier two-way-door calls (one-line "Going with X — [why]"), and only genuinely MEDIUM/LOW decisions reach `AskUserQuestion`. "If in doubt, ask" is retired — if in doubt, resolve the doubt first.
