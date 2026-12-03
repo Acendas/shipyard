@@ -177,6 +177,8 @@ export function needsYou(dataDir) {
   const cursor = readIf(join(dataDir, "sprints", "current", "EXECUTE-CURSOR.md"));
   const cfm = cursor ? parseFrontmatter(cursor) : {};
   const paused = ["paused", "escalated"].includes(clean(cfm.status));
+  // `cursor pause` and `cursor escalate` write the note as the cursor body, after the frontmatter.
+  const note = String(cursor?.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?([\s\S]*)$/)?.[1] ?? "").replace(/\s+/g, " ").trim();
   const open = p.before.filter((s) => !DONE.has(s.status));
   // Open until the person has answered, whatever the step's build status is.
   // Seen live: two steps were built (status done) and the list said nothing
@@ -184,7 +186,7 @@ export function needsYou(dataDir) {
   const afterOpen = p.after.filter((s) => !s.person_done && !s.person_failed);
   const atReview = afterOpen.length + p.story_checks.length;
   const tail = atReview ? ` (${atReview} check${atReview === 1 ? "" : "s"})` : "";
-  if (paused) return { now: true, phrase: `you: needed now · the sprint is paused${clean(cfm.note) ? `: ${clean(cfm.note).slice(0, 80)}` : ""}`, waiting: open, at_review: atReview, earlier };
+  if (paused) return { now: true, phrase: `you: needed now · the sprint is paused${note ? `: ${note.slice(0, 80)}` : ""}`, waiting: open, at_review: atReview, earlier };
   if (open.length) return { now: true, phrase: `you: needed now · ${open.map((s) => `${s.id} ${s.task}`.trim()).join("; ").slice(0, 140)}`, waiting: open, at_review: atReview, earlier };
   return { now: false, phrase: `you: not needed until the review${tail}`, waiting: [], at_review: atReview, after: afterOpen, story_checks: p.story_checks, earlier };
 }
