@@ -724,7 +724,7 @@ class TestShipyardDataArchiveSprint(unittest.TestCase):
 
 
 class TestShipyardDataEvents(unittest.TestCase):
-    """Tests for \`shipyard-data events emit\` (the only events subcommand
+    """Tests for `shipyard-data events emit` (the only events subcommand
     in 2.0; tail/grep/since/json query subs were retired in F-13/F-14
     — query the JSONL directly).
     """
