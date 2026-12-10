@@ -816,6 +816,20 @@ class TestShipyardDataEvents(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn('type', err)
 
+    def test_events_emit_warns_when_the_type_has_no_catalog_row(self):
+        _, err, code = run_cli(['events', 'emit', 'not_in_the_catalog', 'n=1'], env_extra=self.env)
+        self.assertEqual(code, 0)
+        self.assertIn('not_in_the_catalog has no row in the event catalog', err)
+        self.assertEqual([e['type'] for e in self._read_events()], ['not_in_the_catalog'])
+
+    def test_events_emit_is_quiet_for_a_catalogued_type_and_its_old_name(self):
+        for event_type in ('terminal_parked_accepted', 'patch_task_created'):
+            _, err, code = run_cli(['events', 'emit', event_type], env_extra=self.env)
+            self.assertEqual(code, 0)
+            self.assertNotIn('warning', err)
+        self.assertEqual([e['type'] for e in self._read_events()],
+                         ['terminal_parked_accepted', 'patch_step_created'])
+
     def test_events_unknown_subcommand_rejected(self):
         # 2.0: only "emit" is supported. Anything else is rejected with
         # a hint to read the JSONL directly.

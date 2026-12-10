@@ -29,7 +29,7 @@ const WRITERS = [
 const INDIRECT = {
   "bin/spec-state-cli.mjs canonicalEventType(type)": "callers",
   "bin/discuss-questions.mjs type": "callers",
-  "bin/shipyard-data.mjs canonicalEventType(type)": "cli",
+  "bin/shipyard-data.mjs canonical": "cli",
   "bin/hooks/builder-foreground.mjs v.event": "event-property",
 };
 

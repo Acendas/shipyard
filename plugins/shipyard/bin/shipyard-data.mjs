@@ -1321,7 +1321,9 @@ function cleanWorktrees(opts = {}) {
  *                             (sprint_started, task_completed, etc.)
  *                             from a bash backtick. Values parse as JSON
  *                             where possible (numbers, true/false), else
- *                             plain strings.
+ *                             plain strings. A type with no row in the
+ *                             event catalog is logged, with a warning on
+ *                             stderr.
  */
 function eventsCmd(args, opts = {}) {
   const sub = args[0];
@@ -1370,10 +1372,29 @@ function eventsCmd(args, opts = {}) {
         Object.assign(fields, dispatchAttributionFields(raw));
       }
       const dataDir = opts.dataDir || getDataDir();
-      logEvent(dataDir, canonicalEventType(type), // v4: writers emit the new name; the log keeps history as written
-         fields);
+      const canonical = canonicalEventType(type); // v4: writers emit the new name; the log keeps history as written
+      logEvent(dataDir, canonical, fields);
+      const catalog = catalogEventTypes();
+      if (catalog && !catalog.has(canonical)) {
+        process.stderr.write(
+          `shipyard-data events emit: warning: ${canonical} has no row in the event catalog (${EVENT_CATALOG.join("/")}). ` +
+            "The event is logged. Check the type's spelling against the catalog.\n",
+        );
+      }
       break;
     }
+  }
+}
+
+const EVENT_CATALOG = ["skills", "dispatching-operational-task", "references", "event-types.md"];
+
+/** The event types with a row in the event catalog, or null when the catalog cannot be read. */
+function catalogEventTypes() {
+  try {
+    const text = readFileSync(join(pluginRoot(), ...EVENT_CATALOG), "utf8");
+    return new Set([...text.matchAll(/^\| `([a-z][a-z0-9_]*)`/gm)].map((m) => m[1]));
+  } catch {
+    return null;
   }
 }
 
