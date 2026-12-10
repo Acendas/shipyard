@@ -804,7 +804,9 @@ export function main(dataDir, args = []) {
         const rec = recordById(dataDir, id);
         const cur = getScalar(rec.fm.block, "tracker_hold") === "true";
         if (cur === !off) continue;
-        writeRecord(rec, off ? rec.fm.block.replace(/^tracker_hold:.*\n?/m, "").replace(/\n$/, "") : setScalar(rec.fm.block, "tracker_hold", "true"));
+        const block = off ? rec.fm.block.replace(/^tracker_hold:.*\n?/m, "").replace(/\n$/, "") : setScalar(rec.fm.block, "tracker_hold", "true");
+        // a hold does not change what the ticket carries: a record in step with its ticket stays in step
+        writeRecord(rec, inSync(rec.path, rec.fm.block) ? setScalar(block, "synced_at", JSON.stringify(new Date().toISOString())) : block);
         n++;
       }
       try { logEvent(dataDir, off ? "tracker_hold_lifted" : "tracker_held", { count: n, under: under ?? "" }); } catch { /* best-effort */ }
