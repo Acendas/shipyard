@@ -2763,5 +2763,186 @@
   "pattern": "The design system comes first",
   "target": "ref:design-stage.md",
   "why": "a screen is drawn with the project's values"
+ },
+ {
+  "name": "ticket_title_form",
+  "type": "contains",
+  "pattern": "`Subject: what is true when it is done`",
+  "target": "ref:less-backlog.md",
+  "why": "a ticket title says the outcome, not the activity"
+ },
+ {
+  "name": "ticket_body_order",
+  "type": "contains",
+  "pattern": "User story line[\\s\\S]*What changes[\\s\\S]*Decided[\\s\\S]*cases table with real values[\\s\\S]*Definition of done",
+  "target": "ref:less-backlog.md",
+  "why": "one body order for every story"
+ },
+ {
+  "name": "ticket_criteria_capped",
+  "type": "contains",
+  "pattern": "At most `criteria_max` \\(default 7\\) Given/When/Then criteria",
+  "target": "ref:less-backlog.md",
+  "why": "a long criteria list means the story is too big"
+ },
+ {
+  "name": "ticket_bug_shape",
+  "type": "contains",
+  "pattern": "Observed\\. Expected\\. Steps\\. The reproducing test",
+  "target": "ref:less-backlog.md",
+  "why": "a bug ticket carries the red test"
+ },
+ {
+  "name": "ticket_epic_is_a_demoable_slice",
+  "type": "contains",
+  "pattern": "One demoable end-to-end slice, with its demo line",
+  "target": "ref:less-backlog.md",
+  "why": "an epic is demoable and fits one sprint"
+ },
+ {
+  "name": "ticket_children_are_links",
+  "type": "contains",
+  "pattern": "Children and dependencies are tracker links\\*\\* \\(parent, blocks, is blocked by\\), never lines in the description",
+  "target": "ref:less-backlog.md",
+  "why": "description text goes stale; links do not"
+ },
+ {
+  "name": "ticket_spike_is_a_label",
+  "type": "contains",
+  "pattern": "A spike is a label\\*\\*[\\s\\S]*not an issue type",
+  "target": "ref:less-backlog.md",
+  "why": "trackers differ on issue types; a label travels"
+ },
+ {
+  "name": "ticket_points_are_proposed",
+  "type": "contains",
+  "pattern": "Points are a proposal\\*\\*",
+  "target": "ref:less-backlog.md",
+  "why": "the team confirms points"
+ },
+ {
+  "name": "ticket_agent_work_is_not_backlog",
+  "type": "contains",
+  "pattern": "Agent work is not backlog",
+  "target": "ref:less-backlog.md",
+  "why": "steps and units never become tickets"
+ },
+ {
+  "name": "ticket_refine_child_follows_profile",
+  "type": "contains",
+  "pattern": "`epic\\.refine_child`",
+  "target": "ref:less-backlog.md",
+  "why": "the Refine child task is the project's choice"
+ },
+ {
+  "name": "ticket_team_values_are_profile",
+  "type": "contains",
+  "pattern": "`shipyard-data authoring set <key> <value> --answer",
+  "target": "ref:less-backlog.md",
+  "why": "team values are recorded with the owner's words, never written from memory"
+ },
+ {
+  "name": "ticket_authoring_check_advises",
+  "type": "contains",
+  "pattern": "`shipyard-data authoring check <id>` lists what a record still lacks",
+  "target": "ref:less-backlog.md",
+  "why": "the check names the gaps before the text is rendered"
+ },
+ {
+  "name": "less_backlog_is_read_for_any_ticket",
+  "type": "contains",
+  "pattern": "shape rules are in `references/less-backlog\\.md` § Ticket shape, read from this rule for any ticket",
+  "why": "the shape rules apply to every ticket, not only a release"
+ },
+ {
+  "name": "ticket_text_is_rendered_by_the_cli",
+  "type": "contains",
+  "pattern": "`shipyard-data tracker render <id>`[\\s\\S]*the CLI writes",
+  "target": "ref:tracker-sync.md",
+  "why": "the session no longer composes a description"
+ },
+ {
+  "name": "ticket_outbox_is_not_hand_edited",
+  "type": "contains",
+  "pattern": "Never edit the outbox file by hand",
+  "target": "ref:tracker-sync.md",
+  "why": "a wrong text is fixed in the record and rendered again"
+ },
+ {
+  "name": "ticket_long_criteria_never_pasted",
+  "type": "contains",
+  "pattern": "six or more Given/When/Then lines is never pasted into the chat",
+  "target": "ref:tracker-sync.md",
+  "why": "a wall of scenarios in the chat is the failure the outbox prevents"
+ },
+ {
+  "name": "ticket_ids_show_the_customers_key",
+  "type": "contains",
+  "pattern": "named as `PROJ-123 \\(S012\\)`",
+  "target": "ref:tracker-sync.md",
+  "why": "the customer knows the ticket id, not the Shipyard one"
+ },
+ {
+  "name": "ticket_commands_take_shipyard_ids",
+  "type": "contains",
+  "pattern": "Commands still take the Shipyard id",
+  "target": "ref:tracker-sync.md",
+  "why": "the display form is not an input form"
+ },
+ {
+  "name": "ux_lookup_before_design",
+  "type": "contains",
+  "pattern": "Look up the rule; do not recall it[\\s\\S]*shipyard-data ux find <word>[\\s\\S]*shipyard-data ux brief <page\\.\\.\\.>",
+  "target": "ref:design-stage.md",
+  "why": "a rule is read from the page, not remembered"
+ },
+ {
+  "name": "ux_job_table_has_target_sizes",
+  "type": "contains",
+  "pattern": "touch-target-size touch-target-spacing fitts-law",
+  "target": "ref:design-stage.md",
+  "why": "the common jobs name their pages"
+ },
+ {
+  "name": "ux_job_table_has_review_page",
+  "type": "contains",
+  "pattern": "nielsen-10-usability-heuristics",
+  "target": "ref:design-stage.md",
+  "why": "reviewing a screen starts from the heuristics"
+ },
+ {
+  "name": "ux_pages_are_drafts",
+  "type": "contains",
+  "pattern": "`\\(unverified\\)` is never presented as fact[\\s\\S]*never fail it",
+  "target": "ref:design-stage.md",
+  "why": "draft pages can warn, never fail a screen"
+ },
+ {
+  "name": "ux_step_rules_name_pages",
+  "type": "contains",
+  "pattern": "`rules: \\[\"ux:<page>\"\\]`",
+  "target": "ref:design-stage.md",
+  "why": "a step that must honour a page lists it"
+ },
+ {
+  "name": "ux_design_call_names_the_page",
+  "type": "contains",
+  "pattern": "Name the page behind a design call",
+  "target": "ref:design-stage.md",
+  "why": "a design call can be traced to its rule"
+ },
+ {
+  "name": "design_system_looks_rules_up",
+  "type": "contains",
+  "pattern": "Look the rule up before choosing a value",
+  "target": "ref:design-system.md",
+  "why": "values follow a page, and the page is named"
+ },
+ {
+  "name": "design_system_update_reads_the_page",
+  "type": "contains",
+  "pattern": "read the page for it \\(`shipyard-data ux brief <page\\.\\.\\.>`",
+  "target": "ref:design-system.md",
+  "why": "an update to the system names the page behind it"
  }
 ]

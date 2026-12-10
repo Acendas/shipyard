@@ -10,9 +10,118 @@ Always include cleanup as explicit tasks — not afterthoughts. If architecture 
 
 **Do not write step files until Stage 4.** Follow these stages in order for each selected feature.
 
+### Which cut: units and a test step, or self-proving steps (4.1)
+
+Run `shipyard-data milestone status`. Its `verify:` line says which cut the sprint gets:
+
+| `verify:` in force | The cut | Why |
+|---|---|---|
+| `milestone` (the default, `execution.verify: milestone`) | each story = **one test step** + **units**, plus `foundation: true` steps when stories share a base | units are small enough for the light model; the build and the suite run once per milestone instead of once per step |
+| `step` (the owner set `execution.verify: step`, or the project has no test command) | every feature step proves itself: Red step, `acceptance_probe`, its own tests (Stages 1-5 as written) | with no test command there is no milestone run to catch a wrong unit, so each step must check itself |
+
+**Before any `gives:`: what is already there.**
+
+Run the map once per story group, before its units are written, with no `--path` first: the helper a story needs is often outside the folders it changes. Use `--path` only for folders the budget left out:
+
+```bash
+shipyard-data map
+shipyard-data map --path src/utils   # only when the first run left it out
+```
+
+Its last line says what it did not show: names left out by the budget (narrow with `--path`), files not read, and languages it does not cover (search those with Grep). A name that is not listed is not proof that it does not exist. Then walk each planned unit down this list and stop at the first yes:
+
+| Ask | If yes |
+|---|---|
+| Does no criterion need it? | do not plan it |
+| Does the project already define it? | no new unit: it is a `uses:` line, with its path (`src/utils/money.ts#formatMoney(m: Money): string`) |
+| Does the standard library or the platform do it? | no new unit: name the call in the Technical Notes of the step that needs it |
+| Does an installed dependency do it? | same; never plan a new dependency for a few lines |
+| None of these | the smallest unit that does it |
+
+Never plan away checking input at a trust boundary, error handling that prevents data loss, security or accessibility. A shortcut the plan accepts on purpose is a line in that step's Technical Notes, which the builder writes into the code as a comment: `shortcut: <the limit>, <when to revisit>`.
+
+**The milestone cut, per story:**
+
+- **One test step.** `kind: feature`, `proves: [AC-1, AC-2, ...]` (every criterion of the story), writes the tests from the spec before any code exists, one test per criterion at its level tag (`tdd-cycle/references/test-economy.md`). It changes test files only. Effort by size (a story with many criteria is M or L). No `acceptance_probe`: it is proven when the milestone runs its tests.
+- **Units.** `kind: feature`, `unit: true`, **one file** in `touches:`, `effort: S`, `proved_by: [AC-n]` (the criteria whose tests prove this unit), exact `gives:` and `uses:` signatures, `rules:` it must honour, no `acceptance_probe`. A unit writes code only: no build, no test run, no decision. **If you cannot write the unit's signature, the design is not finished:** settle it here, in the plan (Step 3.7 decision, or a `foundation: true` step that defines the type), never inside the unit.
+- **Foundation.** The shared base several units use (types, interfaces, a schema, a route table) goes in `foundation: true` steps in the first wave. That wave is a milestone: it is built and tested before anything is coded against it, so a wrong base is found before twenty units copy it. A foundation step exists only when stories or units really share a base; a sprint with none has no foundation wave.
+- **Wiring.** A `uses:` entry that a step of this sprint gives comes from an **earlier** wave, and this step lists the giver in `dependencies:`. A symbol the code already has needs no giver: it is a `uses:` line alone. The symbol key is the text before `(` (`src/cart/tax.ts#taxFor`); the rest is the signature the builder sees.
+- **Rules.** `rules: ["project-api"]` names `.claude/rules/project-api.md`; `rules: ["ux:touch-target-size"]` names a bundled UX page (`shipyard-data ux find <words>` finds one, `shipyard-data ux brief <page>` shows it). Name only the rules the unit can break.
+
+**Keep a self-proving step (acceptance probe, Red step, its own tests) even in milestone mode when** a wrong guess would poison the units after it:
+
+- a migration or any change to stored data;
+- a risky change to existing behaviour (the impact map lists `high` reaches it changes);
+- a step whose result the next steps depend on in ways a signature cannot state (a protocol, a timing, a third-party call).
+
+Such a step has no `unit: true` and keeps its `acceptance_probe`; `shipyard-data milestone status` counts it as `self-proving`, and its wave is built and tested at its own boundary.
+
+**Worked example.** S012 "The cart shows its total with tax". Criteria: AC-1 the total is the sum of the lines, AC-2 tax is added by the buyer's region, AC-3 an empty cart shows 0.00.
+
+```yaml
+# P101  foundation step (wave 1)
+kind: feature
+foundation: true
+effort: S
+touches: [src/cart/types.ts]
+gives: ["src/cart/types.ts#Money(type { cents: number; currency: string })",
+        "src/cart/types.ts#CartLine(type { sku: string; qty: number; price: Money })",
+        "src/cart/types.ts#TaxRule(type { region: string; rate: number })"]
+
+# P102  unit (wave 2)
+kind: feature
+unit: true
+effort: S
+touches: [src/cart/subtotal.ts]
+dependencies: [P101]
+uses: ["src/cart/types.ts#CartLine(type { sku: string; qty: number; price: Money })",
+       "src/cart/types.ts#Money(type { cents: number; currency: string })"]
+gives: ["src/cart/subtotal.ts#subtotal(lines: CartLine[], currency: string): Money"]
+proved_by: [AC-1, AC-3]
+rules: ["project-money"]
+
+# P103  unit (wave 2)
+kind: feature
+unit: true
+effort: S
+touches: [src/cart/tax.ts]
+dependencies: [P101]
+uses: ["src/cart/types.ts#Money(type { cents: number; currency: string })",
+       "src/cart/types.ts#TaxRule(type { region: string; rate: number })"]
+gives: ["src/cart/tax.ts#taxFor(amount: Money, region: string, rules: TaxRule[]): Money"]
+proved_by: [AC-2]
+
+# P104  unit (wave 3)
+kind: feature
+unit: true
+effort: S
+touches: [src/cart/total.ts]
+dependencies: [P102, P103]
+uses: ["src/cart/subtotal.ts#subtotal(lines: CartLine[], currency: string): Money",
+       "src/cart/tax.ts#taxFor(amount: Money, region: string, rules: TaxRule[]): Money"]
+gives: ["src/cart/total.ts#cartTotal(lines: CartLine[], region: string, rules: TaxRule[]): Money"]
+proved_by: [AC-1, AC-2, AC-3]
+
+# P105  test step (wave 2)
+kind: feature
+effort: M
+touches: [tests/cart/total.test.ts]
+dependencies: [P101]
+proves: [AC-1, AC-2, AC-3]
+```
+
+```
+Wave 1  P101                 foundation: built and tested here (milestone)
+Wave 2  P102, P103, P105     code only: two units and the test step side by side
+Wave 3  P104                 code only
+Sprint end                   build + suite once; a failure maps to its story (milestone map)
+```
+
+Each `uses:` entry repeats the giver's text exactly; a different signature behind the same key is reported as a warning. P104 sits in wave 3 because it uses what P102 and P103 give; that is a real wait. The test step calls `cartTotal` as P104's `gives:` states it, so it needs only the types and runs beside the units; it carries no `uses:` for P104 because nothing is built until the milestone.
+
 ### Stage 1: Map acceptance criteria to task drafts
 
-Check the feature's `tasks:` frontmatter array first — if tasks already exist from a prior session, verify each has a `First failing test:` entry in its Technical Notes (sign that the protocol was followed). If yes, skip to Stage 3 for any remaining `approved`-status tasks. If no Red step is present, re-decompose from here.
+Check the feature's `tasks:` frontmatter array first — if tasks already exist from a prior session, verify each self-proving step has a `First failing test:` entry in its Technical Notes (sign that the protocol was followed). If yes, skip to Stage 3 for any remaining `approved`-status tasks. If a self-proving step has none, re-decompose from here; units, test steps and foundation steps have none by design.
 
 Read the feature spec's acceptance criteria (written by `/ship-discuss` in Gherkin form). List one draft entry per criterion — no step files yet, just a named mapping:
 
@@ -22,7 +131,7 @@ Criterion: "Refresh token is invalidated after use"    → draft: "Invalidate re
 Criterion: "Expired refresh token returns 401"         → draft: "Return 401 for expired refresh token"
 ```
 
-Every final task traces to exactly one acceptance criterion or carries a label: `[infrastructure]`, `[cleanup]`, or `[spike]`.
+Every final task traces to exactly one acceptance criterion or carries a label: `[infrastructure]`, `[cleanup]`, or `[spike]`. In the milestone cut a unit traces through `proved_by:` (it may serve several criteria), the test step through `proves:`, and a foundation step through the units that use it.
 
 ### Stage 2: Extract the walking skeleton (Wave 1 foundation)
 
@@ -30,7 +139,7 @@ Before any behavior task, identify what must exist across all layers for any beh
 
 **Data features (gated):** when the feature has a `## Data Model` section or otherwise persists data, consult `${CLAUDE_PLUGIN_ROOT}/project-files/references/data-modeling-guide.md` while shaping the foundation task — ensure schema/migration, constraint (`FK`/`NOT NULL`/`UNIQUE`/`CHECK`), and index work that the feature's Data Model and Technical Notes imply are captured as explicit tasks rather than left implicit, and apply the guide's right-sizing routine to keep those tasks neither over- nor under-scoped. Skip for features with no persistence concern.
 
-**Rule:** when the sprint needs a foundation step, it is alone in Wave 1 and every behaviour step that uses it lists it in `dependencies:`. This enforces vertical slicing — each behaviour step is a thin, independently testable end-to-end slice through the foundation. Keep the foundation as small as the contract the others need (types, a route, a stub): the smaller it is, the sooner everything else starts. A sprint whose steps need nothing new underneath has no foundation step, and its behaviour steps start in Wave 1.
+**Rule:** when the sprint needs a foundation step, it goes in Wave 1 (in milestone mode marked `foundation: true`, which makes that wave a milestone) and every behaviour step that uses it lists it in `dependencies:`. Steps that need nothing from it may share Wave 1. This enforces vertical slicing — each behaviour step is a thin, independently testable end-to-end slice through the foundation. Keep the foundation as small as the contract the others need (types, a route, a stub): the smaller it is, the sooner everything else starts. A sprint whose steps need nothing new underneath has no foundation step, and its behaviour steps start in Wave 1.
 
 If the feature has no cross-layer infrastructure needs (e.g., a pure UI wording change or isolated function fix), skip this stage and place behavior tasks in Wave 1 directly.
 
@@ -48,6 +157,8 @@ The capability skill is the single source of truth for the patterns; the trigger
 - **Make-it-work vs. make-it-fast** — any mention of caching, performance, or optimization
 
 ### Stage 4: Write the Red step, author the acceptance probe, then write the step file
+
+In the milestone cut, items 1 and 2 apply only to the self-proving steps kept above. A unit has no Red step and no probe: its Technical Notes name the test that proves it (`Proved by: P105 · AC-2`). The test step's Technical Notes list one test per criterion it `proves`. Foundation steps have neither: their wave's milestone run is the check.
 
 For each draft that survived Stage 3:
 
@@ -75,9 +186,10 @@ For each draft that survived Stage 3:
    - `id`, `title`, `feature` (parent ID), `status`, `effort` (S/M/L), `dependencies`
    - **`touches`** (4.19): the files this step changes, as a list (`touches: [src/hud.c, tests/test_hud.c]`). When two steps must change the same file, name the part each one changes (`"src/app.c#render queue"`, `"src/app.c#input"`), cut the work so each has its own file, or make one wait for the other. `dependencies:` lists only what this step truly waits for: every entry adds to the chain that sets how long the sprint takes.
    - **`needs_person`** when a person has to do the step (4.0): `before` if its result changes what gets built (a spike, a device test, a decision, access to something), `after` if it only confirms what was built (a look, a manual test). With it, `person_task: "<what the person does, one line>"`, and optionally `person_minutes:` and `person_where:` (for example the device, so the end-of-sprint checks can be done in one sitting). A `before` step goes in Wave 1 and the steps that need its result list it in `dependencies:`. Nothing may depend on an `after` step. **There is no third kind:** a person is never needed in the middle of a sprint.
-   - **Size is also the model (4.10).** `effort` routes the step: **S** = straightforward, runs on the light tier (Haiku) — one or two files, an exact spec, no design choice, nothing to find out; **M** = needs reasoning (build tier, Sonnet) — several files, a choice between approaches, or behaviour to work out from the code; **L** = hard (think tier, Opus) — cross-cutting, subtle, or easy to get wrong. Size honestly: an S that is not straightforward costs a failed dispatch before it climbs. A small step that still needs judgment gets `tier: build` (or `think`) in its frontmatter; a pin only raises.
+   - **Size is also the model (4.10).** `effort` routes the step: **S** = straightforward, runs on the light tier (Haiku) — one or two files, an exact spec, no design choice, nothing to find out; **M** = needs reasoning (build tier, Sonnet) — several files, a choice between approaches, or behaviour to work out from the code; **L** = hard (think tier, Opus) — cross-cutting, subtle, or easy to get wrong. Size honestly: an S that is not straightforward costs a failed dispatch before it climbs. A small step that still needs judgment gets `tier: build` (or `think`) in its frontmatter; a pin only raises. **Units are always `effort: S`**, so the existing size rule sends them to the light model; the test step and foundation steps route by their own size.
    - **`kind`** (see Task Kinds below)
-   - **`acceptance_probe`** for `kind: feature` (the probe authored in step 2)
+   - **`acceptance_probe`** for a self-proving `kind: feature` step (the probe authored in step 2); none on a unit, a test step or a foundation step
+   - **Milestone cut fields** (4.1): `unit`, `foundation`, `gives`, `uses`, `proves`, `proved_by`, `rules`, as in "Which cut" above
    - **`verify_command`** for `kind: operational`
    - **`research_scope`** for `kind: research`
 
@@ -103,10 +215,10 @@ After all stages: populate `## Technical Notes` in each step file using findings
 
 **INVEST output check.** After all tasks are written for a feature:
 - **I (Independent):** No task in the same wave depends on another task in the same wave. Same-wave dependencies indicate a missed foundation task — revisit Stage 2.
-- **T (Testable):** Every task has exactly one specific done-condition (one Red step). Multiple or ambiguous conditions — split.
+- **T (Testable):** Every task has exactly one specific done-condition (one Red step; for a unit, its one file matching its `gives:`). Multiple or ambiguous conditions — split.
 
 **Task Kinds.** Every task has a `kind:` field that tells the executor *which agent runs it* and *what "done" means*. See `references/task-kinds.md` for the full taxonomy. Summary:
-- **`kind: feature`** (default) — task writes new code or modifies existing code. Follows the TDD cycle (Red → Green → Refactor). Dispatched via the `dispatching-task-loop` capability skill (general-purpose subagent, inline prompt). Done = atomic commit containing impl + tests. This is the implicit default if `kind:` is absent.
+- **`kind: feature`** (default) — task writes new code or modifies existing code. A self-proving step follows the TDD cycle (Red → Green → Refactor). Dispatched via the `dispatching-task-loop` capability skill (general-purpose subagent, inline prompt). Done = atomic commit: impl + tests for a self-proving step, one file of code for a unit, tests only for a test step. This is the implicit default if `kind:` is absent.
 - **`kind: operational`** — task's deliverable IS running a command and responding to its output. Examples: "run the full E2E suite and fix findings", "run `npm audit` and patch vulnerabilities", "benchmark the query planner and investigate regressions". **Requires `verify_command:`** — either a literal shell command or a config-key reference like `test_commands.e2e`. Dispatched via `dispatching-operational-task` (NOT the builder loop) because operational tasks have no Red step and no code commit. Done = `verify_output:` field populated pointing at a non-empty `shipyard-logcap` capture from a passing run.
 - **`kind: research`** — task's deliverable is written findings / a decision doc; no code expected. Dispatched via `dispatching-research-task`, which owns the research execution contract and its escalation gate.
 
@@ -151,7 +263,20 @@ A wave is a group of steps that run at the same time. The aim is the **fewest wa
      wave  3 █ 1
    ```
 
-   Fix every problem it lists by changing the plan, never by loosening the check. Then look at the chain it names and ask of each link: **is this a real wait?**
+   Fix every problem it lists by changing the plan, never by loosening the check. The milestone cut adds these problems (all but `impact:` and `probe:` fire only on steps that carry a marker, so a plan without units is otherwise scored as before):
+
+   | Problem | What the planner does |
+   |---|---|
+   | `unproved:` | give the unit `proved_by:` (the criteria its test proves), or make it self-proving with a probe |
+   | `no test:` | add the criterion to the story's test step `proves:`, or fix the id in `proved_by:` |
+   | `uses:` | move the giving step to an earlier wave and add it to `dependencies:`, or correct the key to what is really given |
+   | `wide unit:` | split the unit to one file and `effort: S`; if it cannot be, it is not a unit (drop `unit: true`, give it a probe) |
+   | `rule:` | fix the name (`shipyard-data ux find <words>`) or drop the entry; never invent a page |
+   | `foundation:` | nothing uses it, so drop `foundation: true` (and the step, if it was only a guess at a base) |
+   | `impact:` | record the story's map (`shipyard-data impact record`, plan-shared-steps.md Step 3.1), or add the shared file to the map the problem names |
+   | `probe:` | run `shipyard-data sprint probes-at-base --draft` (item 5 below), and fix every probe it says already passes |
+
+   Then look at the chain it names and ask of each link: **is this a real wait?**
 
    | The link exists because | Make it parallel by |
    |---|---|
@@ -161,7 +286,7 @@ A wave is a group of steps that run at the same time. The aim is the **fewest wa
    | The second really needs the first's behaviour | Nothing. That is the chain; say so |
 
    Re-run the score after each change. Stop when every remaining link is a real wait.
-5. **Run the probes on today's code:** `shipyard-data sprint probes-at-base --draft`, and fix every probe it says already passes (Stage 4).
+5. **Run the probes on today's code:** `shipyard-data sprint probes-at-base --draft`, and fix every probe it says already passes (Stage 4). Units, test steps and foundation steps have no probe and are skipped.
 6. **A person at the start or at the end, never in the middle.** The score's `you:` line says what the sprint needs from the person: `you: 2 things at the start (about 10 min): … · 3 checks at the end`. The CLI refuses a `needs_person: before` step outside Wave 1 and a step that waits for an `after` step. When a person step could go either way, the rule decides: its result changes what is built → `before`; it only confirms → `after`.
 7. **Show the score in the plan summary** (the first line, the bars and the `you:` line), so the owner sees how parallel the sprint is and what it needs from them before approving it.
 

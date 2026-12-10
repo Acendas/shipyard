@@ -35,7 +35,7 @@ After completing a workflow, always end with:
 | `/ship-review` (approved + retro + released) | `/ship-discuss` for new features, or `/ship-sprint` to plan next sprint |
 | `/ship-debug` (resolved) | Resume what you were doing before the bug |
 
-**Important:** Shipyard does not manage branch merging or pushing. The user handles their own git workflow (merge, squash, PR, push) outside of Shipyard.
+**Important:** Shipyard never merges. It pushes nothing unless the owner allowed per-story delivery (`shipyard-data deliver allow`, asked once per project at the sprint review); then it pushes only the per-story branches it cut and opens their pull requests. Otherwise the user handles their own git workflow (merge, squash, PR, push).
 
 ## When NOT to Suggest Clear
 

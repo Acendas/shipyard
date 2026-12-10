@@ -21,13 +21,14 @@
 
 import { execFileSync } from "node:child_process";
 import { logEvent } from "./_hook_lib.mjs";
+import { parseShortcut } from "./shortcuts.mjs";
 
 // --- pattern catalog -----------------------------------------------------
 // Each entry: { pattern, confidence, test(line, ctx) -> boolean }.
 // `ctx` carries { file, ext, prevAdded, allAddedInFile } for patterns that
 // need more than the single line.
 
-const NOT_IMPLEMENTED_RE = /\b(not[_\s-]?implemented|unimplemented)\b/i;
+const NOT_IMPLEMENTED_WORDS = /\b(not[_\s-]?implemented|unimplemented)\b/i;
 
 const EMPTY_BODY_PATTERNS = {
   py: [/^\s*pass\s*$/, /^\s*\.\.\.\s*$/],
@@ -35,7 +36,11 @@ const EMPTY_BODY_PATTERNS = {
 };
 
 const NOT_IMPL_PATTERNS = [
-  { ext: "py", re: /raise\s+NotImplementedError\b/ },
+  // Kept as it was before 4.1: `raise NotImplementedError` is how Python
+  // writes an abstract method, so it is not flagged by itself (the per-step
+  // gate would refuse correct code). This entry only fires with the words
+  // "not implemented" on the line, e.g. in the message.
+  { ext: "py", re: /raise\s+NotImplementedError\b/, needsWords: true },
   { ext: null, re: /throw\s+new\s+Error\(\s*["'`][^"'`]*not[_\s-]?implemented[^"'`]*["'`]/i },
   { ext: "rs", re: /\b(unimplemented|todo)!\s*\(/ },
   { ext: "go", re: /panic\(\s*["'`][^"'`]*not[_\s-]?implemented[^"'`]*["'`]/i },
@@ -86,12 +91,14 @@ function scanLine(line, ext) {
     findings.push({ pattern: "empty-body", confidence: "HIGH" });
   }
 
-  if (NOT_IMPLEMENTED_RE.test(line)) {
-    for (const { ext: patExt, re } of NOT_IMPL_PATTERNS) {
-      if ((patExt === null || patExt === ext) && re.test(line)) {
-        findings.push({ pattern: "not-implemented-marker", confidence: "HIGH" });
-        break;
-      }
+  // Each pattern names its own stub, so none waits on a shared word test (the
+  // old pre-check never matched Rust's `todo!()`, which went unflagged). The
+  // one exception is marked `needsWords`.
+  for (const { ext: patExt, re, needsWords } of NOT_IMPL_PATTERNS) {
+    if (needsWords && !NOT_IMPLEMENTED_WORDS.test(line)) continue;
+    if ((patExt === null || patExt === ext) && re.test(line)) {
+      findings.push({ pattern: "not-implemented-marker", confidence: "HIGH" });
+      break;
     }
   }
 
@@ -99,7 +106,15 @@ function scanLine(line, ext) {
     findings.push({ pattern: "lone-return-null", confidence: "MEDIUM" });
   }
 
-  if (TODO_RE.test(line)) {
+  // A complete shortcut marker (`shortcut: <limit>, <when to revisit>`) is a
+  // deliberate, recorded limit that the review lists, not unfinished work, so
+  // a TODO word inside it does not raise the todo finding (4.1). Only words in
+  // the marker itself: a TODO or `todo!()` in the code before it is still
+  // one, a stub on the same line is still a stub, and a marker with no "when"
+  // is still a TODO nobody will come back to.
+  const marker = parseShortcut(line);
+  const todoText = marker?.complete ? line.slice(0, marker.at) : line;
+  if (TODO_RE.test(todoText)) {
     findings.push({ pattern: "todo-marker", confidence: "HIGH" });
   }
 

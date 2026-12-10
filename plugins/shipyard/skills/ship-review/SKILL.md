@@ -249,6 +249,10 @@ Body: test summary, goal verification results (observable truths, artifacts, wir
 
 - **Cursor advance**: on `process_approved` → run `shipyard-data cursor advance review retro_decision --note "Ask whether to run retrospective"` and echo its output, unless `--skip-retro` was passed; with `--skip-retro`, run `shipyard-data cursor advance review release_step_1 --note "Skip retrospective by explicit user flag; present release plan"` and echo its output. On `process_issues` → run `shipyard-data cursor advance review terminal_issues outcome=issues reason=user_flagged_issues`. On `process_changes` → run `shipyard-data cursor advance review terminal_changes outcome=changes reason=user_requested_changes`. The CLI emits the terminal event and prints the stop marker as the final line.
 
+### Delivery: one branch and pull request per story (inside `process_approved`)
+
+After the owner approves and before the advance above, deliver the sprint's stories (no new cursor stage; `shipyard-data archive-sprint` refuses while a delivery is owed, see `shipyard-data deliver status`). **Read** `${CLAUDE_PLUGIN_ROOT}/skills/ship-review/references/deliver.md` and follow it: `deliver status` (skip silently when delivery is off, or never set and no story has a ticket; ask once per project otherwise), `deliver plan`, `deliver cut`, then in mode `pr` push each branch and open each pull request with the tools the session has, move each ticket to "in review" with the link, follow each pull request with `deliver next` until it is ready, merged or parked (a fix goes on the working branch as a land-now task, then plan and cut again; `deliver park` records the owner's word to leave a unit with its reviewer), and end with one report row per story. For the ticket move, **Read** `${CLAUDE_PLUGIN_ROOT}/skills/ship-discuss/references/tracker-sync.md` § 3 (`tracker_sync` ask, auto or off decides whether a write needs an answer). The CLI never pushes or calls a tracker, and Shipyard never merges.
+
 - **Terminal-gate enforcement.** The two **escalation** terminal advances — `terminal_changes` and `terminal_issues` — run the terminal-evidence gate in-process inside `shipyard-data cursor advance`. The advance is refused (exit 3, reasons printed) unless: (1) `pipeline_tick_completed pipeline=ship-review stage=demo_user` is in the event log (proving the user-approval step ran); **and** (2) at least one `patch_step_created` or `story_created` event was emitted in this review window (this is why process_issues/process_changes MUST emit those events — see Stage 6 in `references/review-stages-approval.md`; those non-cursor events are still emitted via `shipyard-data events emit`). If the advance exits 3, fix the missing evidence (or escalate) — do NOT try to Write the cursor directly, the hook denies it. **The approved-success path does NOT run a gated `terminal_approved` advance** — it archives the sprint (rotating `current/` away) and the terminal advance emits `pipeline_terminal outcome=approved`, so the gate's `terminal_approved` branch (per-feature approve-verdict enforcement in `bin/terminal-gate.mjs`) is a **defensive path the current flow doesn't exercise**; the approve-verdicts and the user-approval gate are enforced upstream (per-feature `verify/<F>-verdict.md` files + the demo_user tick). Run `shipyard-context terminal-gate ship-review` to inspect what would block a terminal advance right now.
 
 ## Hotfix Review
@@ -257,7 +261,7 @@ Fast-track for hotfixes:
 1. Check regression test exists and passes
 2. Check fix addresses the bug report
 3. No full demo — just test verification
-4. Report as a statement, not a question — Shipyard never merges or pushes (see Rules): *"Hotfix S### verified (regression test red→green). Merge when ready — Shipyard doesn't touch your branches."*
+4. Report as a statement, not a question. Shipyard never merges (see Rules): *"Hotfix S### verified (regression test red→green). Merge when ready. Shipyard does not merge."* A hotfix is not delivered by the per-story delivery step below.
 
 ---
 
@@ -269,7 +273,7 @@ Read `references/retro-and-release.md` § Sprint Retrospective and follow it for
 
 ## Release
 
-Read `references/retro-and-release.md` § Release and follow it for the RELEASE path: release plan approval (`release_step_1`), release record (`release_step_2`), archive (`release_step_3`). Shipyard never creates git tags, pushes, or creates GitHub releases.
+Read `references/retro-and-release.md` § Release and follow it for the RELEASE path: release plan approval (`release_step_1`), release record (`release_step_2`), archive (`release_step_3`). Shipyard never creates git tags or GitHub releases, and it pushes only the per-story branches `deliver cut` made, once the owner allowed it (`shipyard-data deliver allow`). With delivery allowed, the hook lets through only pushes of those branches; it does not see a code-host connector call.
 
 ### Wrap Up (stage_id: terminal | archive)
 
@@ -307,4 +311,5 @@ The stop marker is load-bearing and **must be the final line**. The CLI guarante
 - NEVER approve without running tests; an unverified approval ships unknown breakage. Auto-verify is mandatory.
 - NEVER skip user approval; release is the user's call. The user must explicitly approve.
 - Retro runs automatically after sprint approval unless the user explicitly passes `--skip-retro`.
-- Shipyard does not create git tags, push, or create GitHub releases — the user handles that.
+- Shipyard does not create git tags or GitHub releases, and it never merges. The user handles that.
+- Shipyard does not push unless the owner said it may (`shipyard-data deliver allow --mode pr`, recorded in their words). While the mode is off, a hook refuses a push or a pull-request command typed in the shell; a connector call is not seen by the hook, so the recorded answer is the rule there. The CLI itself never pushes.

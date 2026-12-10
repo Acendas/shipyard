@@ -89,5 +89,38 @@
     "type": "contains",
     "pattern": "Render before asking",
     "why": "S016/P063: capability skill keeps only the short reminder; full doctrine printed at startup (CANONICAL_STARTUP_RULES)."
+  },
+  {
+    "name": "scale_is_in_concerns_array",
+    "type": "contains",
+    "pattern": "\"data\", \"scale\"\\]",
+    "why": "4.1.0: code that is fine for one user and wrong for many is its own concern, passed by default."
+  },
+  {
+    "name": "scale_gated_on_expected_load",
+    "type": "contains",
+    "pattern": "skips it for a single-user tool"
+  },
+  {
+    "name": "finding_without_case_never_blocks",
+    "type": "contains",
+    "pattern": "states no case"
+  },
+  {
+    "name": "security_finding_never_dropped",
+    "type": "contains",
+    "pattern": "Never drop a `security` finding"
+  },
+  {
+    "name": "reviewer_no_case_no_finding",
+    "type": "contains",
+    "target": "agent:shipyard-code-reviewer",
+    "pattern": "No case, no finding"
+  },
+  {
+    "name": "reviewer_reads_callers",
+    "type": "contains",
+    "target": "agent:shipyard-code-reviewer",
+    "pattern": "find its callers"
   }
 ]

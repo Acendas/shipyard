@@ -1778,3 +1778,168 @@ test("stage graph: from waiting on wave N+1 the cursor may step back to wave N's
   assert.equal(validateTransition("ship-execute", "wave_3_waiting", "wave_1_build").ok, false);
   assert.equal(validateTransition("ship-execute", "wave_2_waiting", "wave_1_tests").ok, false);
 });
+
+// --- 4.1: code-only waves skip their build and tests; review after green ---
+
+const MILESTONE_CONFIG = "---\nconfig_version: 5\nexecution:\n  verify: milestone\nbuild_commands:\n  full: \"make all\"\ntest_commands:\n  unit: \"node --test\"\n---\n";
+
+/** Real step files, so the real milestoneSkips reads them (and their story: the lane is the story's, an unreadable story is "step"). */
+function writeSteps(p, steps) {
+  mkdirSync(join(p.dataDir, "spec", "steps"), { recursive: true });
+  mkdirSync(join(p.dataDir, "spec", "stories"), { recursive: true });
+  writeFileSync(join(p.dataDir, "spec", "stories", "S001-x.md"), "---\nid: S001\ntype: feature\nstatus: in-progress\n---\n");
+  for (const [id, extra] of Object.entries(steps)) {
+    writeFileSync(
+      join(p.dataDir, "spec", "steps", `${id}-x.md`),
+      `---\nid: "${id}"\ntitle: "x"\ntype: step\nkind: feature\nstory: S001\nstatus: approved\neffort: S\ndependencies: []\n${extra}---\n`,
+    );
+  }
+}
+
+/** Walk to wave 1's boundary, THEN write the config: a configured build would owe the ready check at readiness. */
+function toBoundaryThenConfig(p, config) {
+  for (const s of ["preflight", "salvage", "load", "readiness", "wave_1_dispatch", "wave_1_waiting", "wave_1_recovery", "wave_1_boundary"]) {
+    p.run(["cursor", "advance", "execute", s, "sprint=sprint-001"], { expectFail: false });
+  }
+  writeFileSync(join(p.dataDir, "config.md"), config);
+}
+
+const SKIP_LANE = ["cursor", "advance", "execute", "wave_1_verify", "--via", "wave_1_build", "--via", "wave_1_refactor", "--via", "wave_1_tests", "sprint=sprint-001", "wave_number=1"];
+
+test("4.1: a wave of code-only steps skips its build and tests; every hop still ticks, marked collapsed", () => {
+  const p = makeProject();
+  try {
+    seedSprint(p, { waves: "### Wave 1\n- P001\n- P002\n" });
+    writeSteps(p, { P001: "unit: true\n", P002: "unit: true\nproved_by: [\"AC-1\"]\n" });
+    // Same plan under verify: step: the build is configured and the steps prove themselves, so nothing is skipped.
+    toBoundaryThenConfig(p, MILESTONE_CONFIG.replace("verify: milestone", "verify: step"));
+    let r = p.run(SKIP_LANE);
+    assert.equal(r.code, 2, r.stderr);
+    assert.match(r.stderr, /--via wave_1_build is not collapsible/);
+    assert.match(r.stderr, /code-only, waiting for the next milestone/);
+
+    writeFileSync(join(p.dataDir, "config.md"), MILESTONE_CONFIG);
+    r = p.run(SKIP_LANE, { expectFail: false });
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, /collapsed 4 stages into one tick/);
+    const events = readFileSync(join(p.dataDir, ".shipyard-events.jsonl"), "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+    const testsTick = events.find((e) => e.type === "pipeline_tick_completed" && e.stage === "wave_1_tests" && e.next_stage === "wave_1_verify");
+    assert.ok(testsTick, "the skipped tests stage still leaves its tick");
+    assert.equal(testsTick.collapsed, true, "a skipped suite must never read as a milestone test run");
+    const buildTick = events.find((e) => e.type === "pipeline_tick_completed" && e.next_stage === "wave_1_build");
+    assert.equal(buildTick.collapsed, true);
+  } finally {
+    p.cleanup();
+  }
+});
+
+test("4.1: a wave with a foundation step runs its build and tests (it is a milestone)", () => {
+  const p = makeProject();
+  try {
+    seedSprint(p, { waves: "### Wave 1\n- P001\n- P002\n" });
+    writeSteps(p, { P001: "unit: true\n", P002: "foundation: true\n" });
+    toBoundaryThenConfig(p, MILESTONE_CONFIG);
+    const r = p.run(SKIP_LANE);
+    assert.equal(r.code, 2, r.stderr);
+    assert.match(r.stderr, /--via wave_1_build is not collapsible/);
+    assert.match(readFileSync(join(p.dataDir, "sprints", "current", "EXECUTE-CURSOR.md"), "utf8"), /stage: wave_1_boundary/);
+  } finally {
+    p.cleanup();
+  }
+});
+
+test("4.1: a step file that cannot be read keeps the wave's build and tests", () => {
+  const p = makeProject();
+  try {
+    seedSprint(p, { waves: "### Wave 1\n- P001\n- P003\n" });
+    writeSteps(p, { P001: "unit: true\n" }); // P003 is listed and has no file
+    toBoundaryThenConfig(p, MILESTONE_CONFIG);
+    const r = p.run(SKIP_LANE);
+    assert.equal(r.code, 2, r.stderr);
+    assert.match(r.stderr, /--via wave_1_build is not collapsible/);
+  } finally {
+    p.cleanup();
+  }
+});
+
+test("4.1: the overlap gate also fires for a chain that passes through the wave's build", () => {
+  // No build command: wave_build is collapsible today, so this chain was the hole.
+  const p = makeProject();
+  try {
+    seedSprint(p, { waves: "### Wave 1\n- T001\n\n### Wave 2\n- T002\n" });
+    toBoundaryThenConfig(p, "---\nconfig_version: 5\n---\n");
+    let r = p.run(["cursor", "advance", "execute", "wave_1_refactor", "--via", "wave_1_build", "sprint=sprint-001", "wave_number=1"]);
+    assert.equal(r.code, 3, r.stdout + r.stderr);
+    assert.match(r.stderr, /dispatch wave 2 first \(overlap\)/);
+    assert.match(readFileSync(join(p.dataDir, "sprints", "current", "EXECUTE-CURSOR.md"), "utf8"), /stage: wave_1_boundary/);
+    p.run(["cursor", "advance", "execute", "wave_2_dispatch", "sprint=sprint-001", "wave_number=2"], { expectFail: false });
+    r = p.run(["cursor", "advance", "execute", "wave_1_refactor", "--via", "wave_1_build", "sprint=sprint-001", "wave_number=1"], { expectFail: false });
+    assert.equal(r.code, 0, r.stderr);
+  } finally {
+    p.cleanup();
+  }
+});
+
+test("4.1: a code-only wave's skip chain is held by the overlap gate, then runs beside the next wave", () => {
+  const p = makeProject();
+  try {
+    seedSprint(p, { waves: "### Wave 1\n- P001\n\n### Wave 2\n- P002\n" });
+    writeSteps(p, { P001: "unit: true\n", P002: "unit: true\n" });
+    toBoundaryThenConfig(p, MILESTONE_CONFIG);
+    let r = p.run(SKIP_LANE);
+    assert.equal(r.code, 3, r.stdout + r.stderr);
+    assert.match(r.stderr, /dispatch wave 2 first \(overlap\)/);
+    p.run(["cursor", "advance", "execute", "wave_2_dispatch", "sprint=sprint-001", "wave_number=2"], { expectFail: false });
+    r = p.run(SKIP_LANE, { expectFail: false }); // dispatch(2) → build(1) is the retreat edge
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(readFileSync(join(p.dataDir, "sprints", "current", "EXECUTE-CURSOR.md"), "utf8"), /stage: wave_1_verify/);
+  } finally {
+    p.cleanup();
+  }
+});
+
+test("4.1 stage graph: review after green at the sprint end; neighbours stay illegal", () => {
+  const ok = (a, b) => assert.equal(validateTransition("ship-execute", a, b).ok, true, `${a} → ${b}`);
+  const no = (a, b) => assert.equal(validateTransition("ship-execute", a, b).ok, false, `${a} → ${b}`);
+  ok("sprint_full_build", "sprint_full_build"); // compile fixes land in place
+  ok("sprint_full_tests", "sprint_code_review"); // green opens the held reviews
+  ok("sprint_code_review", "sprint_full_tests"); // review fixes are proven by one more suite run
+  no("sprint_code_review", "sprint_demo_probes"); // review fixes cannot skip the suite
+  no("sprint_full_tests", "sprint_full_tests"); // the suite reruns through its fix iteration, not a self-loop
+  no("sprint_full_tests", "sprint_refactor");
+  no("sprint_full_build", "sprint_code_review");
+});
+
+test("4.1 stage graph: green after the fix loop also opens the held reviews", () => {
+  assert.equal(validateTransition("ship-execute", "sprint_tests_fix_iter_1", "sprint_code_review").ok, true);
+  assert.equal(validateTransition("ship-execute", "sprint_tests_fix_iter_1", "sprint_refactor").ok, false);
+});
+
+test("4.1 (R2 #11): the review-after-green edges are refused outside milestone mode; --force still passes", () => {
+  const p = makeProject();
+  try {
+    seedSprint(p, { waves: "### Wave 1\n- P001\n" });
+    p.run(["cursor", "advance", "execute", "preflight", "sprint=sprint-001"]);
+    const place = (stage) => p.run(["cursor", "advance", "execute", stage, "sprint=sprint-001", "--force"], { expectFail: false });
+    const go = (stage) => p.run(["cursor", "advance", "execute", stage, "sprint=sprint-001"]);
+    // No config: the per-step cycle.
+    for (const [from, to] of [["sprint_full_tests", "sprint_code_review"], ["sprint_code_review", "sprint_full_tests"], ["sprint_tests_fix_iter_1", "sprint_code_review"]]) {
+      assert.equal(place(from).code, 0);
+      const r = go(to);
+      assert.notEqual(r.code, 0, `${from} → ${to} in step mode`);
+      assert.match(r.stderr, /milestone-mode edge/);
+      assert.match(r.stderr, /--force/);
+    }
+    assert.equal(place("sprint_full_tests").code, 0);
+    assert.equal(place("sprint_code_review").code, 0, "--force is the recorded way through, as for any illegal hop");
+    // Milestone mode in force: the same edges are legal.
+    writeFileSync(join(p.dataDir, "config.md"), MILESTONE_CONFIG);
+    for (const [from, to] of [["sprint_full_tests", "sprint_code_review"], ["sprint_code_review", "sprint_full_tests"], ["sprint_tests_fix_iter_1", "sprint_code_review"]]) {
+      assert.equal(place(from).code, 0);
+      const r = go(to);
+      assert.equal(r.code, 0, `${from} → ${to}: ${r.stderr}`);
+    }
+  } finally {
+    p.cleanup();
+  }
+});

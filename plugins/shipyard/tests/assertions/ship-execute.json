@@ -4805,5 +4805,328 @@
     "target": "hooks:hooks.json",
     "pattern": "\"SubagentStop\"",
     "why": "4.0.8: an unnamed helper's stop arrives as SubagentStop; a named one's as Stop with agent_type (probed on CLI 2.1.327)"
+  },
+  {
+    "name": "milestone_status_decides_mode",
+    "type": "contains",
+    "pattern": "`shipyard-data milestone status` is the only thing that says which mode is in force",
+    "why": "4.1: the mode and the milestone waves come from the CLI, never from config.md or memory"
+  },
+  {
+    "name": "milestone_status_rerun_at_load",
+    "type": "contains",
+    "pattern": "Then run `shipyard-data milestone status` and print its first line",
+    "why": "4.1: the load stage reads the mode once and the boundary reads it again"
+  },
+  {
+    "name": "red_milestone_is_not_a_question",
+    "type": "contains",
+    "pattern": "A red milestone .* is not a question for anyone: `shipyard-data milestone map`",
+    "why": "4.1 (owner): a red milestone is mapped and fixed, never asked"
+  },
+  {
+    "name": "milestone_fixes_are_not_patch_steps",
+    "type": "contains",
+    "pattern": "not a patch step; `patch-budget` is untouched",
+    "why": "4.1 plan: milestone fixes are fix iterations bounded by operational_tasks.max_iterations"
+  },
+  {
+    "name": "code_only_wave_one_advance",
+    "type": "contains",
+    "target": "ref:pipeline-wave.md",
+    "pattern": "shipyard-data cursor advance execute wave_<N>_verify wave_number=<N> --via wave_<N>_build --via wave_<N>_refactor --via wave_<N>_tests",
+    "why": "4.1: a code-only wave passes its build and tests in one CLI-checked advance"
+  },
+  {
+    "name": "code_only_wave_keeps_overlap",
+    "type": "contains",
+    "target": "ref:pipeline-wave.md",
+    "pattern": "so it is refused until wave N\\+1 is dispatched",
+    "why": "4.1: the overlap rule also holds for the collapsed chain"
+  },
+  {
+    "name": "held_story_review_not_tried_at_boundary",
+    "type": "contains",
+    "target": "ref:pipeline-wave.md",
+    "pattern": "A story whose code has not passed a milestone is held.*Do not try it at this boundary",
+    "why": "4.1: story-review record refuses until the story's code passed a milestone"
+  },
+  {
+    "name": "no_held_review_after_red_milestone_wave",
+    "type": "contains",
+    "target": "ref:pipeline-wave.md",
+    "pattern": "the held reviews of item 3b run at `wave_<N>_verify` only for stories `story-review check` no longer lists as held",
+    "why": "4.1 review fix (R4 #1): the CLI decides green from recorded runs; the prose exit-0 guard is gone"
+  },
+  {
+    "name": "code_only_gate_inputs_deferred",
+    "type": "contains",
+    "target": "ref:pipeline-wave.md",
+    "pattern": "pass `wave_probe_capture: deferred` and `wave_probe_exit_code: deferred`",
+    "why": "4.1: the wave gate is told the wave is code-only, and checks it against milestone status"
+  },
+  {
+    "name": "deferred_task_return_form",
+    "type": "contains",
+    "target": "ref:pipeline-wave.md",
+    "pattern": "shipyard-data task-return <step id> status=COMPLETE commit=<sha> verify=deferred --data-dir <data_dir>",
+    "why": "4.1: a deferred step returns without a probe exit"
+  },
+  {
+    "name": "brief_carries_verify_mode_ticket",
+    "type": "contains",
+    "target": "ref:task-dispatch.md",
+    "pattern": "`Verify: deferred\\\\\\|step` \\(from `shipyard-data milestone status --json`\\)",
+    "why": "4.1: every brief names its verify shape, mode and ticket"
+  },
+  {
+    "name": "step_shapes_table",
+    "type": "contains",
+    "target": "ref:task-dispatch.md",
+    "pattern": "\\| `deferred`, `Mode: code` \\| write the code of its one file",
+    "why": "4.1: the two shapes of a step are stated side by side"
+  },
+  {
+    "name": "milestone_order_review_after_green",
+    "type": "contains",
+    "target": "ref:pipeline-sprint-complete.md",
+    "pattern": "green → sprint_code_review \\(held story reviews \\+ cross-story review, fixes\\) → sprint_full_tests once more",
+    "why": "4.1 (owner): review after green"
+  },
+  {
+    "name": "milestone_red_maps_failures",
+    "type": "contains",
+    "target": "ref:pipeline-sprint-complete.md",
+    "pattern": "shipyard-data milestone map --capture <the red tier's capture>",
+    "why": "4.1: failures are sent to their stories by the CLI"
+  },
+  {
+    "name": "milestone_rerun_failed_order",
+    "type": "contains",
+    "target": "ref:pipeline-sprint-complete.md",
+    "pattern": "`test_commands.rerun_failed` when it is set; else `test_commands.scoped` with `\\{files\\}` = the failed test files; else the tier's full command",
+    "why": "4.1: a fix is confirmed by the failed tests only"
+  },
+  {
+    "name": "milestone_red_escalates_past_cap",
+    "type": "contains",
+    "target": "ref:pipeline-sprint-complete.md",
+    "pattern": "`operational_tasks.max_iterations` fix rounds per story.*`cursor escalate execute reason=milestone_red`",
+    "why": "4.1: a bounded fix loop; parking leaves the code red, so past the cap the sprint escalates"
+  },
+  {
+    "name": "milestone_green_decided_by_cli",
+    "type": "contains",
+    "target": "ref:pipeline-sprint-complete.md",
+    "pattern": "The CLI decides what is green.*a passing run of a test tier on record",
+    "why": "4.1 review fix (R4 #1): story-review record needs a recorded passing run that included the story's code"
+  },
+  {
+    "name": "sprint_build_self_loops_on_compile_fixes",
+    "type": "contains",
+    "target": "ref:pipeline-sprint-complete.md",
+    "pattern": "self-loop \\*\\*→ `sprint_full_build iteration=<n\\+1>`\\*\\*",
+    "why": "4.1: code-only steps were never compiled; the full build loops while fixes land"
+  },
+  {
+    "name": "commit_subject_ticket_first_step_kept",
+    "type": "contains",
+    "target": "ref:git-strategy.md",
+    "pattern": "`PROJ-123: add cart total \\(P044\\)`.*never dropped",
+    "dotall": true,
+    "why": "4.1: the ticket leads, the step id stays for attribution"
+  },
+  {
+    "name": "delivery_belongs_to_ship_review",
+    "type": "contains",
+    "target": "ref:git-strategy.md",
+    "pattern": "is `/ship-review`'s job",
+    "why": "4.1: execute never cuts story branches or opens pull requests"
+  },
+  {
+    "name": "milestone_green_owner_way_through",
+    "type": "contains",
+    "target": "ref:pipeline-sprint-complete.md",
+    "pattern": "milestone_green_accepted sprint=<id> reason=\\\"<their words>\\\"`, emitted only with the owner's own words",
+    "why": "4.1 review fix: the owner's way through, never emitted by the session on its own"
+  },
+  {
+    "name": "milestone_map_exit_meaning",
+    "type": "contains",
+    "target": "ref:pipeline-sprint-complete.md",
+    "pattern": "Exit 0 means it mapped steps, found unmapped files, or both.*Exit 3 means it found nothing at all",
+    "why": "4.1 review fix (R4 #6): unmapped files are fixed, not escalated"
+  },
+  {
+    "name": "milestone_fix_probe_never_whole_tier",
+    "type": "contains",
+    "target": "ref:pipeline-sprint-complete.md",
+    "pattern": "failed test files run by name.*never the whole tier.*For a red build it is the build command",
+    "why": "4.1 review fix (R4 #9): a fix builder never runs the full suite; a red build's check is the build"
+  },
+  {
+    "name": "milestone_ladder_exhausted_escalates",
+    "type": "contains",
+    "target": "ref:pipeline-sprint-complete.md",
+    "pattern": "`ladder=exhausted` before the cap, that counts as past it: escalate the same way, never park",
+    "why": "4.1 review fix (R4 #8)"
+  },
+  {
+    "name": "fix_iter_full_run_goes_to_code_review",
+    "type": "contains",
+    "target": "ref:pipeline-sprint-complete.md",
+    "pattern": "advance straight \\*\\*→ `sprint_code_review`\\*\\*",
+    "why": "4.1 review fix: sprint_tests_fix_iter -> sprint_code_review when the rerun was the full suite"
+  },
+  {
+    "name": "held_story_record_needs_recorded_run",
+    "type": "contains",
+    "target": "ref:pipeline-wave.md",
+    "pattern": "until a test run that really passed and included its code is on record",
+    "why": "4.1 review fix (R4 #1)"
+  },
+  {
+    "name": "track_mode_tasks_carry_verify",
+    "type": "contains",
+    "target": "ref:track-mode.md",
+    "pattern": "`verify`, `mode` and `ticket` are resolved by main per task",
+    "why": "4.1 review fix (R4 #3)"
+  },
+  {
+    "name": "track_mode_deferred_gate",
+    "type": "contains",
+    "target": "ref:track-mode.md",
+    "pattern": "A task that `milestone status` lists as deferred is accepted with no probe evidence",
+    "why": "4.1 review fix (R4 #3)"
+  },
+  {
+    "name": "skill_intro_code_first",
+    "type": "contains",
+    "pattern": "A step that proves itself follows Red → Green → Refactor → Mutate; a code-only step is proven at its milestone",
+    "why": "4.1 review fix (R4 style 2)"
+  },
+  {
+    "name": "held_check_before_review",
+    "type": "contains",
+    "target": "ref:pipeline-wave.md",
+    "pattern": "run `story-review check` first and review only the stories it no longer lists as held",
+    "why": "4.1 review fix: record comes after the reviews, so the held check gates the start of a review"
+  },
+  {
+    "name": "first_green_routes_unsettled_story",
+    "type": "contains",
+    "target": "ref:pipeline-sprint-complete.md",
+    "pattern": "lists a held story or a complete story with no settled review, or the sprint has two or more stories",
+    "why": "4.1 review fix: a story released before the advance still gets its review"
+  },
+  {
+    "name": "red_build_is_one_fix",
+    "type": "contains",
+    "target": "ref:pipeline-sprint-complete.md",
+    "pattern": "one fix for all the groups together",
+    "why": "4.1 review fix: a per-story build fix can never pass while another story's errors remain"
+  },
+  {
+    "name": "unmapped_failures_use_operational_task",
+    "type": "contains",
+    "target": "ref:pipeline-sprint-complete.md",
+    "pattern": "sprint-fix-unmapped-",
+    "why": "4.1 review fix: a failure in a file no step owns has no builder brief; the operational playbook fixes it"
+  },
+  {
+    "name": "reuse_check_inside_the_stage",
+    "type": "contains",
+    "target": "ref:pipeline-sprint-complete.md",
+    "pattern": "Run this check after the advance into this stage, never before it",
+    "why": "4.1 review fix: a reuse recorded outside the stage would hold the story reviews forever"
+  },
+  {
+    "name": "wave_reads_run_summary_first",
+    "type": "contains",
+    "pattern": "shipyard-logcap summary <the run's name>",
+    "target": "ref:pipeline-wave.md",
+    "why": "4.1: agents tailed whole captures; one summary says what failed"
+  },
+  {
+    "name": "sprint_end_reads_run_summary_first",
+    "type": "contains",
+    "pattern": "shipyard-logcap summary <the run's name>",
+    "target": "ref:pipeline-sprint-complete.md",
+    "why": "4.1: agents tailed whole captures; one summary says what failed"
+  },
+  {
+    "name": "milestone_map_takes_the_capture_not_the_summary",
+    "type": "contains",
+    "pattern": "`milestone map` still takes the capture itself",
+    "target": "ref:pipeline-sprint-complete.md"
+  },
+  {
+    "name": "track_mode_agent_follows_verify",
+    "type": "contains",
+    "target": "ref:track-mode.md",
+    "pattern": "entry verify: deferred → \"shipyard:shipyard-unit-writer\"",
+    "why": "4.1 part two: a nested deferred task goes to the unit writer."
+  },
+  {
+    "name": "track_mode_entry_has_test_economy",
+    "type": "contains",
+    "target": "ref:track-mode.md",
+    "pattern": "one with `mode: tests` carries `test_economy`",
+    "why": "The coordinator cannot resolve a plugin path."
+  },
+  {
+    "name": "track_mode_agent_not_pinned",
+    "type": "contains",
+    "target": "ref:track-mode.md",
+    "pattern": "The coordinator's `Agent` tool is not pinned to one agent type",
+    "why": "Either builder can be spawned; the hook checks it."
+  },
+  {
+    "name": "task_dispatch_agent_row",
+    "type": "contains",
+    "target": "ref:task-dispatch.md",
+    "pattern": "`deferred` → `subagent_type: \"shipyard:shipyard-unit-writer\"`",
+    "why": "Queue workers are named builder-<step>; the step's verify picks the agent."
+  },
+  {
+    "name": "task_dispatch_test_economy_row",
+    "type": "contains",
+    "target": "ref:task-dispatch.md",
+    "pattern": "\\| `Test economy:` \\| the literal path to `skills/tdd-cycle/references/test-economy.md`",
+    "why": "The unit writer gets the test-economy path as a literal brief line."
+  },
+  {
+    "name": "wave_spawn_names_the_agent",
+    "type": "contains",
+    "target": "ref:pipeline-wave.md",
+    "pattern": "`verify: deferred` → `shipyard:shipyard-unit-writer`, anything else → `shipyard:shipyard-disciplined-builder`",
+    "why": "4.1 part two: the wave spawn names the agent type; a hook refuses the wrong one."
+  },
+  {
+    "name": "wave_story_code_review_lists_scale",
+    "type": "contains",
+    "pattern": "observability, data, scale\\)",
+    "target": "ref:pipeline-wave.md",
+    "why": "a copied concern list without scale ran the story review with no scale check"
+  },
+  {
+    "name": "wave_test_fix_of_deferred_step_runs_tests",
+    "type": "contains",
+    "pattern": "name it `fix-<story>-<step>` and dispatch it like `pipeline-sprint-complete\\.md` item 2",
+    "target": "ref:pipeline-wave.md",
+    "why": "the unit writer runs nothing, so a test fix under builder-<step> went in blind or bounced"
+  },
+  {
+    "name": "wave_verify_redispatch_keeps_unit_writer",
+    "type": "contains",
+    "pattern": "keeps the unit writer.*`Continuation:` brief line",
+    "target": "ref:pipeline-wave.md"
+  },
+  {
+    "name": "wave_opens_capture_by_last_lines",
+    "type": "contains",
+    "pattern": "shipyard-logcap tail <name> --lines <n>",
+    "target": "ref:pipeline-wave.md",
+    "why": "a bare tail prints the whole capture"
   }
 ]

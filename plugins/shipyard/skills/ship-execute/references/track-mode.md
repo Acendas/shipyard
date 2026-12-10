@@ -7,7 +7,7 @@ and only after accepting the nested-Agent platform risk documented here. If
 any Agent ownership/completion behavior is ambiguous, main falls back to flat
 queued workers; do not continue with nested dispatch.
 
-Track Mode dispatches a **wave-scoped track coordinator** per feature track. Each coordinator sequentially dispatches **nested per-task builders** — one `Agent(isolation: "worktree")` call per task, using `shipyard-disciplined-builder` **unchanged**: one worktree, one branch, one commit, one `task-return`. This supersedes the old Agent-Teams-based "Team Mode" (shared task list + mailbox); `team` is the alias that still selects this shape (see the vocabulary table in `ship-execute/SKILL.md` Step 2).
+Track Mode dispatches a **wave-scoped track coordinator** per feature track. Each coordinator sequentially dispatches **nested per-task builders** — one `Agent(isolation: "worktree")` call per task, using the agent `dispatching-task-loop` § Which agent names (`shipyard-unit-writer` for a `verify: deferred` task, `shipyard-disciplined-builder` for every other) **unchanged**: one worktree, one branch, one commit, one `task-return`. This supersedes the old Agent-Teams-based "Team Mode" (shared task list + mailbox); `team` is the alias that still selects this shape (see the vocabulary table in `ship-execute/SKILL.md` Step 2).
 
 ```
 main shell (Sonnet) ── partitions wave into tracks
@@ -69,7 +69,7 @@ The registered agent `agents/shipyard-track-coordinator.md` and its wrapper `ski
 | Parameter | Value |
 |---|---|
 | `track_id` | the feature ID, e.g. `S007` |
-| `tasks` | this wave's tasks belonging to the track, in dependency order — one entry each: `{task_id, task_file_path, acceptance_probe, …}`. **`task_file_path` is resolved by the caller, never by the coordinator** — step files are slug-suffixed (`<TASK_ID>-<slug>.md`) and the coordinator's allowlist has no `Glob`/`Bash` to discover that filename from a bare ID. This is the same resolution the caller already performs before dispatching `dispatching-task-loop` for a solo/task-mode task. See `dispatching-track-coordinator`'s Inputs for the full per-entry shape. |
+| `tasks` | this wave's tasks belonging to the track, in dependency order — one entry each: `{task_id, task_file_path, verify, mode, ticket, test_economy, acceptance_probe, …}`. **`verify`, `mode` and `ticket` are resolved by main per task, as `dispatching-task-loop` § Code first says** (`verify` copied from the step's row in `shipyard-data milestone status --json`); a `verify: deferred` entry has no `acceptance_probe`, and one with `mode: tests` carries `test_economy` (the literal path to `skills/tdd-cycle/references/test-economy.md`, the builder's `Test economy:` line). The coordinator copies them into each builder brief and never works them out. **`task_file_path` is resolved by the caller, never by the coordinator** — step files are slug-suffixed (`<TASK_ID>-<slug>.md`) and the coordinator's allowlist has no `Glob`/`Bash` to discover that filename from a bare ID. This is the same resolution the caller already performs before dispatching `dispatching-task-loop` for a solo/task-mode task. See `dispatching-track-coordinator`'s Inputs for the full per-entry shape. |
 | `sibling_track_names` | the deterministic names of this wave's other track coordinators (for the Interface Change Protocol) |
 | `working_branch` | `branch:` from SPRINT.md frontmatter |
 | `base_ref` | the working-branch HEAD at wave-dispatch time — passed through unchanged to every nested builder this coordinator spawns |
@@ -98,20 +98,22 @@ Deterministic naming (`track-<FEATURE_ID>`) is load-bearing, not cosmetic — it
 For each task in its `tasks` list, in order, the coordinator dispatches exactly what `dispatching-task-loop`'s "Dispatching the Builder" section specifies — same subagent, same inputs, same structured-return contract:
 
 ```
-Agent(subagent_type: "shipyard:shipyard-disciplined-builder",
+Agent(subagent_type: "shipyard:shipyard-disciplined-builder",   // entry verify: deferred → "shipyard:shipyard-unit-writer"
       name: "builder-{{task_id}}",
       isolation: "worktree",
       run_in_background: false,
       model: <model= from `resolve-model build`, relayed as a string, or omit>,
       effort: <effort= from `resolve-model build_trivial` for effort:S, else `resolve-model build`; omit if empty>,
       prompt: <task brief — task_id, working_branch, base_ref, data_dir,
-               task_file_path, feature_file_path, acceptance_probe,
+               task_file_path, feature_file_path, Verify, Mode (deferred only),
+               Ticket (or omit), Test economy (deferred tests only),
+               acceptance_probe (Verify: step only),
                sprint_id, wave_number, plus the running TRACK NOTES block>)
 ```
 
 `run_in_background: false` is deliberate here (unlike main's own wave-dispatch calls, which use `true`) — the coordinator needs the builder's return synchronously so it can fold the result into TRACK NOTES before deciding the next task. This does not change how main learns of task completion: the nested builder still runs `shipyard-data task-return` and emits `subagent_completed` (Cycle steps 8–9, unchanged) as part of its own work, before it returns text to the coordinator, so main's Monitor on the shared event log sees each task land in near-real time regardless of whether the coordinator's own call is foreground or background. See "Main's Monitoring Loop" below — this is `dispatching-task-loop`'s "Key invariants preserved across both modes" applied one layer down.
 
-The coordinator's constrained toolset (`Read, ToolSearch, Agent, SendMessage`, no `Bash`) is sufficient for this: every `shipyard-data` CLI call happens inside the nested builder's own fresh context (which keeps full `Read, Write, Edit, Bash, Grep, Glob, LSP`), never in the coordinator's.
+The coordinator's constrained toolset (`Read, ToolSearch, Agent, SendMessage`, no `Bash`) is sufficient for this: every `shipyard-data` CLI call happens inside the nested builder's own fresh context (which keeps `Read, Write, Edit, Bash, Grep, Glob`), never in the coordinator's. The coordinator's `Agent` tool is not pinned to one agent type, so it can spawn either builder; the `agent-ledger` hook checks the type against the entry's step at spawn.
 
 Deterministic naming (`builder-<TASK_ID>`) applies here too, for the same reason.
 
@@ -161,7 +163,7 @@ Main keeps two structures: a per-track handle/timeout list (`{track_id, coordina
 
 **Per-task wake is the persistent `Monitor` on `<SHIPYARD_DATA>/.shipyard-events.jsonl`** filtered for `subagent_completed`, as in subagent mode, not the coordinator's once-per-track completion notification: nested builders emit that event per task regardless of which coordinator dispatched them.
 
-**The verification spine is unchanged.** Every task — solo, bare subagent, or nested under a track coordinator — exits through `task-return` → main's orchestrator-side gate (sha `cat-file` + `probe_exit_code === 0` + non-empty tail + anti-stub-scan) → `anchor-commit` → `task_dispatch_returned`. A coordinator cannot self-certify (see "The Track Coordinator Contract" above) and a nested builder cannot self-certify (it has no `TaskUpdate` in its isolated context — the only way it can claim completion is through the CLI, which refuses a false COMPLETE). **A track cannot self-certify either way.**
+**The verification spine is unchanged.** Every task — solo, bare subagent, or nested under a track coordinator — exits through `task-return` → main's orchestrator-side gate (sha `cat-file` + `probe_exit_code === 0` + non-empty tail + anti-stub-scan; a deferred step instead needs `Verify: deferred` in its brief and `"verify": "deferred"` in its return file, with no probe evidence) → `anchor-commit` → `task_dispatch_returned`. A coordinator cannot self-certify (see "The Track Coordinator Contract" above) and a nested builder cannot self-certify (it has no `TaskUpdate` in its isolated context — the only way it can claim completion is through the CLI, which refuses a false COMPLETE). **A track cannot self-certify either way.**
 
 ## Liveness
 
@@ -173,7 +175,7 @@ No heartbeat file exists (the hook was retired in 2.0). Live signals are `task_l
 
 On a track timeout (no progress beyond the track's summed budget and no recent per-task evidence):
 
-1. Gate every return in `<SHIPYARD_DATA>/sprints/current/.subagent-returns/` for the track's tasks exactly as `wave_N_recovery` does (sha `cat-file` + `probe_exit_code === 0` + non-empty tail + anti-stub-scan, then `anchor-commit` + `task_dispatch_returned`).
+1. Gate every return in `<SHIPYARD_DATA>/sprints/current/.subagent-returns/` for the track's tasks exactly as `wave_N_recovery` does (sha `cat-file` + `probe_exit_code === 0` + non-empty tail + anti-stub-scan, then `anchor-commit` + `task_dispatch_returned`). A task that `milestone status` lists as deferred is accepted with no probe evidence when its return file has `"verify": "deferred"` (`dispatching-task-loop` step 2).
 2. Redispatch only tasks with no valid return, via a replacement coordinator or directly as in subagent mode; never resume the dead coordinator.
 3. If the presumed-dead coordinator's builder is still live, redispatch yields two builders and a `shipyard/wt-*` name collision (Claude Code #51596). Try `TaskStop("builder-<TASK_ID>")` first, and when ambiguous prefer waiting and anchoring over force-removing a possibly-live worktree.
 

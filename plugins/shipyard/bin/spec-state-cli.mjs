@@ -45,12 +45,15 @@ import { readDesign } from "./design.mjs";
 import { designSystemOwed } from "./design-system.mjs";
 import { planGateProblems } from "./plan-score.mjs";
 import "./probes-at-base.mjs"; // registers the probe check with the plan gate
+import "./impact.mjs"; // 4.1: registers the impact-map check with the plan gate
+import { readProfile as readAuthoringProfile, checkRecord as checkAuthoring } from "./authoring.mjs";
 import { approvalProblems as openQuestionProblems } from "./discuss-questions.mjs";
 import { ideaPromote } from "./idea-promote.mjs";
 import { storyAdd, storyRefine, taskAdd } from "./record-add.mjs";
 import { setFixVersion } from "./version.mjs";
 import { sprintStoryIds as planSprintStoryIds } from "./terminal-gate.mjs";
 import { tutorialNote } from "./tutorial.mjs";
+import { displayIds, showId } from "./display-id.mjs";
 
 /** A UI story's design decision is on record: an approval (hash) or a waiver. */
 function designDecided(block) {
@@ -606,6 +609,16 @@ function featureSetStatus(dataDir, args) {
         fail(3, `spec-state: ${fid} cannot ${toStatus === "approved" ? "be approved" : "enter a sprint"} yet — its scenarios do not start from the behaviour:\n${problems.map((p) => `  - ${p}`).join("\n")}\n  Rules: skills/tdd-cycle/references/test-economy.md. Fix the story, then run this again (shipyard-data story check-scenarios ${fid} shows the same list).`);
       }
     }
+    // 4.1: the ticket shape. Advice by default (`shipyard-data authoring check`);
+    // a gate only when the owner turned it on for the project (authoring.json
+    // enforce: true), and only at approval from proposed: never on capture.
+    if (toStatus === "approved" && fromStatus === "proposed" && !/^lane:\s*hotfix\b/m.test(fm.block)) {
+      let shape = null;
+      try { if (readAuthoringProfile(dataDir).enforce === true) shape = checkAuthoring(dataDir, fid); } catch { shape = null; }
+      if (shape && shape.problems.length) {
+        fail(3, `spec-state: ${fid} cannot be approved yet: it is not in the shape this project asked for:\n${shape.problems.map((p) => `  - ${p}`).join("\n")}\n  \`shipyard-data authoring check ${fid}\` shows the same list; \`shipyard-data authoring show\` shows the project's settings.`);
+      }
+    }
     // The question list (4.20): a story is not approved while its discussion
     // still has a question waiting, research running, or an answer the
     // researcher never read. Only the topic bound to this story counts.
@@ -622,7 +635,10 @@ function featureSetStatus(dataDir, args) {
       try { listed = planSprintStoryIds(readFileSync(join(dataDir, "sprints", "current", "SPRINT.md"), "utf8")).includes(fid); } catch { listed = false; }
       const planProblems = listed ? planGateProblems(dataDir) : [];
       if (planProblems.length) {
-        fail(3, `spec-state: ${fid} cannot enter the sprint yet — the plan can be more parallel or is not safe to run in parallel:\n${planProblems.map((p) => `  - ${p}`).join("\n")}\n  See it whole: shipyard-data sprint plan-score. Fix the plan (waves, \`dependencies:\`, \`touches:\`), never the check. The owner can turn it off with \`execution.parallel_plan: false\`.`);
+        // Each check has its own switch: name the one that turns off what was actually refused.
+        const switchFor = (p) => (p.startsWith("impact:") ? "execution.impact_map" : p.startsWith("probe:") ? "execution.probe_must_fail_first" : "execution.parallel_plan");
+        const off = [...new Set(planProblems.map(switchFor))].map((k) => `\`${k}: false\``).join(", ");
+        fail(3, `spec-state: ${fid} cannot enter the sprint yet: the plan does not pass the plan gate:\n${planProblems.map((p) => `  - ${p}`).join("\n")}\n  See it whole: shipyard-data sprint plan-score. Fix the plan (waves, \`dependencies:\`, \`touches:\`), never the check. The owner can turn it off with ${off}.`);
       }
     }
     const check = validateStatusTransition(FEATURE_TRANSITIONS, fromStatus, toStatus);
@@ -1399,12 +1415,13 @@ export function acList(text) {
 function storyAcs(dataDir, args) {
   const ids = args.filter((a) => !a.startsWith("--"));
   if (!ids.length) fail(2, "usage: story acs <id> [<id> ...]");
+  const tix = displayIds(dataDir);
   for (const id of ids) {
     const path = resolveFeatureFile(dataDir, id);
     const text = readFileSync(path, "utf8");
     const acs = acList(text);
     const title = (text.match(/^title:[ \t]*"?(.*?)"?[ \t]*$/m) || [])[1] ?? "";
-    process.stdout.write(`${id} — ${title} · ${acs.length} acceptance criteria · full text: ${path}\n`);
+    process.stdout.write(`${showId(tix, id)} — ${title} · ${acs.length} acceptance criteria · full text: ${path}\n`);
     if (!acs.length) { process.stdout.write("  (no scenario yet)\n\n"); continue; }
     process.stdout.write("| AC | What it checks |\n|---|---|\n" + acs.map((a) => `| ${a.id} | ${a.name}${a.level && a.level !== "e2e" ? ` (${a.level})` : ""} |`).join("\n") + "\n\n");
   }

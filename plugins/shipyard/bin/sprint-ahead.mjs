@@ -20,6 +20,7 @@ import { atomicWrite, logEvent } from "./_hook_lib.mjs";
 import { parseFrontmatter, parseWaves, sprintStoryIds } from "./terminal-gate.mjs";
 import { planGateProblems } from "./plan-score.mjs";
 import "./probes-at-base.mjs"; // registers the probe check with the plan gate
+import "./impact.mjs"; // 4.1: registers the impact-map check with the plan gate
 
 const SPRINT_ID_RE = /^sprint-(\d{3,})$/;
 const readIf = (p) => { try { return readFileSync(p, "utf8"); } catch { return null; } };

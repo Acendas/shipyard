@@ -25,21 +25,41 @@
  *                 `needs_person: before` outside the first wave, or a step
  *                 that waits for a `needs_person: after` step
  *
+ * Contract problems (4.1): each step is a node of a graph. They look only at
+ * steps that carry the field in question, so a plan without them scores as before.
+ *   unproved      a `unit: true` step has no `proved_by` and no `acceptance_probe`
+ *   no test       a `proved_by` id is in no `proves` of a step of the same story
+ *   uses          a used symbol is given by a step in the same or a later wave,
+ *                 or by an earlier step this one does not depend on
+ *   wide unit     a `unit: true` step does not name exactly one file in `touches`, or is not `effort: S`
+ *   rule          a `rules` entry names no bundled page and no project rule file
+ *   foundation    a `foundation: true` step that no other step depends on
+ *
  * The gate: a story cannot enter a sprint (approved → in-progress) and a
  * drafted sprint cannot be queued while the plan has a problem.
  * `execution.parallel_plan: false` turns the gate off (the score still prints).
  */
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, extname, isAbsolute, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseFrontmatter, parseWaves } from "./terminal-gate.mjs";
 import { parseFrontmatterList } from "./frontmatter-list.mjs";
 import { readMaxAgents, readParallelPlan, readExecutionIsolation, readProbeMustFailFirst } from "./config-read.mjs";
 import { globToRe } from "./risk.mjs";
 import { personPlan, personLine } from "./person-steps.mjs";
 import { tutorialNote } from "./tutorial.mjs";
+import { stepHasProbe } from "./step-probe.mjs";
+import { definitionsIn, scopeOf } from "./code-map.mjs";
 
 const WEIGHT = { S: 1, M: 2, L: 4, XL: 8 };
 const readIf = (p) => { try { return readFileSync(p, "utf8"); } catch { return null; } };
+const UX_DIR = join(dirname(fileURLToPath(import.meta.url)), "assets", "ux");
+const isTrue = (v) => String(v ?? "").replace(/["']/g, "").trim().toLowerCase() === "true";
+const listOf = (fm, key) => parseFrontmatterList(fm, key).items;
+const cleanPath = (t) => t.replace(/\\/g, "/").replace(/^\.\//, "");
+/** Symbol key for `gives`/`uses`: the text before the first "(", trimmed; the rest is the signature. */
+export const symbolKey = (s) => cleanPath(String(s).split("(")[0].trim());
+const acId = (s) => String(s).trim().replace(/^@/, "").toUpperCase();
 
 /** Which plan file to read: the running sprint, its draft, or the sprint drafted ahead. */
 export function planFile(dataDir, { next = false, draft = false } = {}) {
@@ -52,7 +72,7 @@ export function planFile(dataDir, { next = false, draft = false } = {}) {
   return text && parseWaves(text).length ? sprint : existsSync(d) && !text ? d : sprint;
 }
 
-function stepRecords(dataDir, ids) {
+export function stepRecords(dataDir, ids) {
   const out = new Map();
   for (const sub of ["steps", "tasks"]) {
     let names = [];
@@ -73,6 +93,14 @@ function stepRecords(dataDir, ids) {
         touches: parseFrontmatterList(m[1], "touches").items.map((t) => t.replace(/\\/g, "/").replace(/^\.\//, "")),
         needs_person: ["before", "after"].includes(String(fm.needs_person ?? "").replace(/["']/g, "").trim().toLowerCase()) ? String(fm.needs_person).replace(/["']/g, "").trim().toLowerCase() : null,
         declared: /^touches:/m.test(m[1]),
+        unit: isTrue(fm.unit),
+        foundation: isTrue(fm.foundation),
+        gives: listOf(m[1], "gives"),
+        uses: listOf(m[1], "uses"),
+        proves: listOf(m[1], "proves"),
+        proved_by: listOf(m[1], "proved_by"),
+        rules: listOf(m[1], "rules"),
+        probe: stepHasProbe(text),
       });
     }
   }
@@ -162,6 +190,8 @@ export function planScore(dataDir, opts = {}) {
   for (const s of person?.before ?? []) if (rank.get(s.wave) !== 1) problems.push(`person: ${s.id} needs a person before the build but is in wave ${s.wave}: put it in wave 1, where the person is still there, so nobody is called back in the middle of the sprint. If it only confirms what was built, mark it \`needs_person: after\``);
   for (const [id] of waveOf) for (const dp of deps(id)) if (recs.get(dp)?.needs_person === "after") problems.push(`person: ${id} waits for ${dp}, which a person does at the end of the sprint: a check at the end cannot hold up building. Mark ${dp} \`needs_person: before\` (wave 1), or remove the dependency`);
 
+  problems.push(...contractProblems(dataDir, { waveOf, rank, recs }));
+
   const widest = Math.max(...waves.map((w) => w.steps.length));
   const mode = String(fm.execution_mode ?? "").trim();
   const recommended = widest >= 2 ? "task" : "solo";
@@ -179,13 +209,159 @@ export function planScore(dataDir, opts = {}) {
   for (let id = tail; id; id = via.get(id)) chain.unshift(id);
 
   const steps = waveOf.size;
+  const inPlan = [...waveOf.keys()].map((id) => recs.get(id)).filter(Boolean);
+  const units = inPlan.filter((r) => r.unit).length;
+  const test_steps = inPlan.filter((r) => r.proves.length).length;
+  const milestone_waves = [...new Set(inPlan.filter((r) => r.foundation).map((r) => waveOf.get(r.id)))].sort((a, b) => a - b);
   return {
     plan: path, sprint: String(fm.id ?? "").trim(), execution_mode: mode || null, recommended_mode: recommended,
     steps, waves: waves.map((w) => ({ wave: w.wave, steps: w.steps, width: w.steps.length })), wave_count: waves.length, widest,
     depth, chain, extra_waves: Math.max(0, waves.length - depth), max_agents: cap,
-    late, overlaps, undeclared, problems,
+    late, overlaps, undeclared, problems, units, test_steps, milestone_waves,
     person: person ? { before: person.before.map((s) => ({ id: s.id, task: s.task, minutes: s.minutes })), after: person.after.map((s) => ({ id: s.id, task: s.task, where: s.where })), story_checks: person.story_checks, line: personLine(person) } : null,
   };
+}
+
+/** The project's folder, from the `.project-root` breadcrumb only, or null. */
+function projectRootOf(dataDir) {
+  try {
+    const root = readFileSync(join(dataDir, ".project-root"), "utf8").trim();
+    return root && existsSync(root) ? root : null;
+  } catch { return null; }
+}
+
+/**
+ * Does today's code already define `path#name`? Only a definition counts: a call,
+ * an import or a comment that mentions the name does not. Anything unreadable or
+ * unrecognised answers no, so the problem stays and the planner decides.
+ *
+ * What a definition looks like lives in code-map.mjs, the one reader, so the map
+ * the planner is shown and this gate learn a new language together. The gate
+ * takes every entry, indented and unlisted ones too. A path is written from the
+ * project's folder, which can sit inside the repository, so both are tried.
+ */
+function definedInCode(dataDir, root, key) {
+  const [path, name] = key.split("#");
+  // Ruby: `Shop::Cart`, `valid?`, `save!`.
+  if (!root || !path || !/^(?:[A-Za-z_$][\w$]*::)*[A-Za-z_$][\w$]*[?!]?$/.test(name ?? "")) return false;
+  const rel = normalize(path);
+  if (isAbsolute(rel) || rel.startsWith("..")) return false;
+  const scope = scopeOf(dataDir, root);
+  return (scope ? [join(root, scope), root] : [root]).some((folder) => {
+    const text = readIf(join(folder, rel));
+    return text !== null && definitionsIn(text, extname(rel)).some((d) => d.name === name);
+  });
+}
+
+/** Is there a `<parts...>.md` under `dir`, each level by its exact name? */
+function ruleFileExists(dir, parts) {
+  let at = dir;
+  for (const [i, part] of parts.entries()) {
+    const name = i === parts.length - 1 ? `${part}.md` : part;
+    if (!hasFileExactly(at, name)) return false;
+    at = join(at, name);
+  }
+  return true;
+}
+
+/** Is `ux:<page>` a bundled page, `bin/assets/ux/<group>/<page>.md`? An unreadable bundle finds nothing, so the rule is reported. */
+function uxPageExists(page) {
+  let groups = [];
+  try { groups = readdirSync(UX_DIR); } catch { return false; }
+  return groups.some((g) => hasFileExactly(join(UX_DIR, g), `${page}.md`));
+}
+
+// Exact name, not existsSync: macOS and Windows match any case, so `ux:Chunking` would pass there and fail on Linux.
+function hasFileExactly(dir, name) {
+  try { return readdirSync(dir).includes(name); } catch { return false; }
+}
+
+// A rule name becomes a path: every part must start with a letter or digit, so no "..", no leading "/" and no drive letter.
+const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/**
+ * The 4.1 contract problems: each step as a node of a graph. Every check runs
+ * only for a step that carries its field, so a plan with none of them adds nothing.
+ */
+function contractProblems(dataDir, { waveOf, rank, recs }) {
+  const out = [];
+  const plan = [...waveOf.keys()].map((id) => recs.get(id)).filter(Boolean);
+  const rankOf = (id) => rank.get(waveOf.get(id));
+
+  for (const s of plan) if (s.unit && !s.proved_by.length && !s.probe) out.push(`unproved: ${s.id} is a unit but names no test that proves it: add \`proved_by: [AC-n]\` (the criterion whose test step covers it) or an \`acceptance_probe:\``);
+
+  const provesByStory = new Map();
+  for (const s of plan) for (const ac of s.proves) {
+    if (!provesByStory.has(s.story)) provesByStory.set(s.story, new Set());
+    provesByStory.get(s.story).add(acId(ac));
+  }
+  for (const s of plan) {
+    const lacking = s.proved_by.filter((ac) => !provesByStory.get(s.story)?.has(acId(ac)));
+    if (lacking.length) out.push(`no test: ${s.id} says it is proved by ${lacking.join(", ")}, but no step of story ${s.story || "(none)"} lists ${lacking.length === 1 ? "it" : "them"} in \`proves:\`: add a test step that writes that test, or correct \`proved_by\``);
+  }
+
+  const givers = new Map();
+  for (const s of plan) for (const g of s.gives) {
+    const k = symbolKey(g);
+    if (!givers.has(k)) givers.set(k, []);
+    givers.get(k).push(s.id);
+  }
+  // Waiting is transitive: a step that waits for B, which waits for A, has A's symbols too.
+  const waitsFor = (s) => {
+    const seen = new Set(), todo = [...s.dependencies];
+    while (todo.length) {
+      const id = todo.pop();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      todo.push(...(recs.get(id)?.dependencies ?? []).filter((d) => waveOf.has(d)));
+    }
+    return seen;
+  };
+  const root = projectRootOf(dataDir);
+  for (const s of plan) for (const u of s.uses) {
+    const k = symbolKey(u);
+    const from = (givers.get(k) ?? []).filter((id) => id !== s.id);
+    if (!from.length) continue; // given by no step here: it may already be in the code
+    const earlier = from.filter((id) => rankOf(id) < rankOf(s.id));
+    const waited = waitsFor(s);
+    if (earlier.some((id) => waited.has(id))) continue;
+    // No earlier giver, and the code has it today: a later step that lists it changes it, it does not create it.
+    if (!earlier.length && definedInCode(dataDir, root, k)) continue;
+    if (earlier.length) out.push(`uses: ${s.id} uses ${k}, which ${earlier.join(", ")} gives, but does not wait for it: add ${earlier[0]} to its \`dependencies:\``);
+    else out.push(`uses: ${s.id} (wave ${waveOf.get(s.id)}) uses ${k}, which ${from.join(", ")} gives in wave ${from.map((id) => waveOf.get(id)).join(", ")}: a step can use only what an earlier wave gives; move the giver earlier, or this step later with the giver in its \`dependencies:\`. If it is already in the code, the later step changes it and does not give it: drop it from that step's \`gives:\``);
+  }
+
+  for (const s of plan) {
+    if (!s.unit) continue;
+    const files = new Set(s.touches.map((t) => t.split("#")[0].trim()).filter(Boolean));
+    // Exactly one file: none named, a pattern or a folder leaves the light model a unit with no edge.
+    const [first = ""] = files;
+    const why = !files.size ? "names no file in `touches:`"
+      : files.size > 1 ? `touches ${files.size} files (${[...files].join(", ")})`
+      : /[*?]|\/$/.test(first) ? `touches ${first}, which is a pattern or a folder and not one file`
+      : s.effort !== "S" ? `has effort ${s.effort || "(none)"}` : null;
+    if (why) out.push(`wide unit: ${s.id} is a unit but ${why}: a unit is one file at \`effort: S\`, so the light model can write it; split it, or drop \`unit: true\``);
+  }
+
+  const rulesDir = root ? join(root, ".claude", "rules") : null;
+  for (const s of plan) for (const r of s.rules) {
+    const name = String(r).trim();
+    if (name.toLowerCase().startsWith("ux:")) {
+      const page = name.slice(3).trim();
+      if (!SAFE_NAME.test(page) || !uxPageExists(page)) out.push(`rule: ${s.id} names ${name}, but there is no bundled page ${page || "(empty)"}: \`shipyard-data ux find <word>\` lists the pages`);
+      continue;
+    }
+    const parts = name.replace(/\\/g, "/").split("/");
+    if (!parts.every((p) => SAFE_NAME.test(p))) { out.push(`rule: ${s.id} names "${name}", which is not a rule file name: write the name of a file in .claude/rules/ without its .md (in a subfolder: folder/name)`); continue; }
+    if (rulesDir && !ruleFileExists(rulesDir, parts)) out.push(`rule: ${s.id} names ${name}, but the project has no .claude/rules/${name}.md: write that file, or correct the name`);
+  }
+
+  for (const s of plan) {
+    if (!s.foundation) continue;
+    const users = plan.filter((o) => o.id !== s.id && o.dependencies.includes(s.id));
+    if (!users.length) out.push(`foundation: ${s.id} is marked as a foundation, but no step of the sprint depends on it: add it to the \`dependencies:\` of the steps that build on it, or drop \`foundation: true\``);
+  }
+  return out;
 }
 
 /** Problems that stop a plan from becoming a sprint, or [] (also [] when the owner turned the gate off, or no plan exists). */
@@ -193,22 +369,39 @@ export function planGateProblems(dataDir, opts = {}) {
   let on = true;
   try { on = readParallelPlan(dataDir); } catch { on = true; }
   const s = on ? planScore(dataDir, opts) : { problems: [] };
-  const out = s.error ? [] : [...s.problems];
-  // 4.21: a probe that already passes proves nothing (set by sprint probes-at-base)
-  let probes = true;
-  try { probes = readProbeMustFailFirst(dataDir); } catch { probes = true; }
-  if (probes && probeProblemsFn) { try { out.push(...probeProblemsFn(dataDir, opts)); } catch { /* unreadable record: nothing to add */ } }
+  return [...(s.error ? [] : s.problems), ...registeredPlanProblems(dataDir, opts)];
+}
+
+/** The checks kept in other modules (the probe check, the impact check), each with its own switch. */
+export function registeredPlanProblems(dataDir, opts = {}) {
+  const out = [];
+  for (const fn of planProblemFns) {
+    try { const more = fn(dataDir, opts); if (Array.isArray(more)) out.push(...more); } catch { /* unreadable record: nothing to add */ }
+  }
   return out;
 }
-// probes-at-base.mjs imports planFile from this module; it registers its checker here to avoid an import cycle.
-let probeProblemsFn = null;
-export function registerProbeProblems(fn) { probeProblemsFn = fn; }
+// Modules that import planFile from here register their checks instead of being
+// imported (that would be a cycle). An array: one slot let a second check replace the first.
+const planProblemFns = [];
+export function registerPlanProblems(fn) { if (typeof fn === "function") planProblemFns.push(fn); }
+/** 4.21: a probe that already passes proves nothing (set by sprint probes-at-base). Keeps its own switch. */
+export function registerProbeProblems(fn) {
+  registerPlanProblems((dataDir, opts) => {
+    let on = true;
+    try { on = readProbeMustFailFirst(dataDir); } catch { on = true; }
+    return on ? fn(dataDir, opts) : [];
+  });
+}
 
 export function renderScore(s) {
   const L = [`plan score: ${s.steps} step${s.steps === 1 ? "" : "s"} in ${s.wave_count} wave${s.wave_count === 1 ? "" : "s"} · widest wave ${s.widest} · longest chain ${s.depth}${s.chain.length > 1 ? ` (${s.chain.join(" → ")})` : ""}`];
   for (const w of s.waves) L.push(`  wave ${String(w.wave).padStart(2)} ${"█".repeat(Math.min(w.width, 40))} ${w.width}`);
   L.push(s.extra_waves ? `  ${s.wave_count} waves, but the dependencies need only ${s.depth}: ${s.extra_waves} wave${s.extra_waves === 1 ? "" : "s"} could go.` : `  ${s.wave_count} wave${s.wave_count === 1 ? " is" : "s are"} the fewest these dependencies allow. To go faster, shorten the chain: is every link a real wait?`);
   if (s.person) L.push(`  ${s.person.line}`);
+  if (s.units || s.milestone_waves?.length) {
+    const after = (s.milestone_waves ?? []).map((w) => `after wave ${w} (foundation)`);
+    L.push(`  ${s.units} unit${s.units === 1 ? "" : "s"} · ${s.test_steps} test step${s.test_steps === 1 ? "" : "s"} · build and tests: ${after.length ? `${after.join(", ")}, and at the end` : "at the end"}`);
+  }
   if (s.problems.length) { L.push("", `${s.problems.length} problem${s.problems.length === 1 ? "" : "s"}:`); for (const p of s.problems) L.push(`  - ${p}`); }
   return L.join("\n") + "\n";
 }
@@ -217,8 +410,12 @@ export function main(dataDir, args = []) {
   const known = ["--draft", "--next", "--check", "--json"];
   const bad = args.find((a) => !known.includes(a));
   if (bad) { process.stderr.write(`shipyard-data sprint plan-score: unknown argument "${bad}"\n  Usage: sprint plan-score [--draft|--next] [--check] [--json]\n`); process.exit(2); }
-  const s = planScore(dataDir, { next: args.includes("--next"), draft: args.includes("--draft") });
+  const opts = { next: args.includes("--next"), draft: args.includes("--draft") };
+  const s = planScore(dataDir, opts);
   if (s.error) { process.stderr.write(`shipyard-data sprint plan-score: ${s.error}\n`); process.exit(3); }
+  // What would stop the sprint is shown here too, or the check passes and the status change then refuses.
+  // The CLI loads the registrants: shipyard-data imports sprint-ahead and spec-state-cli, which import them.
+  s.problems = [...s.problems, ...registeredPlanProblems(dataDir, opts)];
   process.stdout.write(args.includes("--json") ? JSON.stringify(s) + "\n" : renderScore(s));
   if (args.includes("--check") && s.problems.length) { tutorialNote(dataDir, "refusal:plan-score"); process.exit(3); }
 }

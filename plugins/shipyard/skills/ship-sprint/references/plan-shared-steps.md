@@ -6,6 +6,29 @@ Apply the planning checklists from `${CLAUDE_PLUGIN_ROOT}/skills/ship-sprint/ref
 
 See `references/sprint-analyst-report.md` for the full analyst-dispatch prompt template and report schema. Use the analyst output directly in Step 4 task decomposition. If a report flags low-confidence findings, the orchestrator validates them inline (LSP first, then Grep / WebSearch).
 
+### Step 3.1: Impact Map (4.1)
+
+Before any step is cut, each story's analyst has searched what the story's change reaches outside the story: callers of what it changes, files other stories of this sprint (or stories in progress) also change, and data or config both use. Its report ends with an `IMPACT` block (format in `references/sprint-analyst-report.md`). **Why:** a planner that only reads its own story misses the screen two stories both edit, and the clash shows up as a broken wave.
+
+For each story, write the block's JSON with the Write tool to `<plan folder>/impact-<story id>.json` (the plan folder is `sprints/current/`, or `sprints/next/` for a sprint drafted ahead) and record it:
+
+```bash
+shipyard-data impact record --story S012 --input <plan folder>/impact-S012.json
+shipyard-data impact record --story S013 --none "a new screen, nothing else calls it or shares its files"
+```
+
+`record` works as soon as the plan folder exists, before `SPRINT-DRAFT.md` is written. Add `--next` to both forms for a sprint drafted ahead. `--none` only when the search found nothing; its reason says what was searched. The CLI refuses an empty `searched`, an empty `reaches` and a reach with no action: send the analyst back rather than fill the gap yourself.
+
+Every reach gets one action, and the planner acts on it:
+
+| `action` | What the planner does |
+|---|---|
+| `covered by <step or story>` | the step that changes it lists the file in `touches:` (Step 4) |
+| `no change needed: <why>` | nothing; the reason is the record |
+| `follow-up: <id>` | capture it (`shipyard-data idea capture`) or name the story that owns it |
+
+`shipyard-data impact check` is part of the plan gate (Step 9.5 check 26, and the `impact:` problem of `sprint plan-score`): it refuses a story with no record, and two stories of the sprint whose steps touch the same file while the map of either does not list it. After decomposition, re-record the story the check names. `execution.impact_map: false` is the owner's switch to turn it off. Show high-risk reaches as rows under RISKS in the plan summary (`shipyard-data impact show`).
+
 ### Planning-decisions round (Steps 3.5–3.75) — confidence-gated, one card each
 
 Steps 3.5 (rule violations), 3.55 (terminology), 3.7 (implementation decisions), and 3.75 (simplification routing) all surface *decisions*. Run them through the confidence gate + kill-list from `${CLAUDE_PLUGIN_ROOT}/skills/ship-discuss/references/question-design.md` before asking anything:
@@ -47,6 +70,8 @@ Steps 4-7 (task decomposition via the 5-stage protocol, dependency graph, bottle
 
 **Model + effort (think).** Run `shipyard-data resolve-model think` — it prints exactly one line `model=<m> effort=<e>`; pass each value as a string on the Agent call and OMIT any field whose value is empty (inherit). Never hardcode a model literal or re-derive the tier from config.md by hand. Log it once: `shipyard-data events emit dispatch_model_resolved role=<role> model=<model or inherit> effort=<effort>` (a logging failure never blocks the dispatch). The resolver also returns `agent_effort.think` (default `high`).
 
+**Start from what exists (4.1).** Each decomposition, dispatched or inline, runs `shipyard-data map` for its story group and walks wave-decomposition.md § "Before any `gives:`" before it plans a unit.
+
 **Plan the plan in parallel (4.0).** Group the selected stories: stories that depend on each other or that the analysts found in the same files go in one group; every other story is its own group. One group (a single story, or stories that are all tied together) → one agent, as before. Two or more groups → one agent per group, all dispatched in one message; each decomposes only its own stories and returns its drafts with each step's `dependencies:` and `touches:`. No agent assigns sprint-wide waves: after the returns the shell writes the step files, puts every step in the earliest wave its `dependencies:` allow, and runs `shipyard-data sprint plan-score --draft`. A problem between two groups (two steps of one wave on one file) is fixed there: narrow the entry to `file#part` when the parts are really separate, else add the dependency. **Why:** a seven-story plan spent 13 of 47 minutes waiting for one agent to decompose stories that had nothing to do with each other.
 
 **Dispatch** each as `Agent(subagent_type: "general-purpose", model: <model= from resolve-model think; omit if empty>, effort: <effort= from resolve-model think; omit if empty>)` with a prompt that inlines:
@@ -54,12 +79,14 @@ Steps 4-7 (task decomposition via the 5-stage protocol, dependency graph, bottle
 - Its group's stories (their file paths under `<SHIPYARD_DATA>/spec/stories/`, plus any Step 3 analyst reports / Step 3.7 decisions already gathered).
 - Capacity (the story-point budget from Step 1).
 - Config knobs: `max_agents` and the execution-mode thresholds (from the config block).
+- The `verify:` and `why:` lines of `shipyard-data milestone status`: `milestone` means the default cut into units and one test step per story; `step` means every feature step proves itself with a probe (wave-decomposition.md § "Which cut").
+- Its stories' recorded impact maps (`shipyard-data impact show`), so every `covered by` reach becomes a `touches:` entry.
 - The literal SHIPYARD_DATA path (substitute it — the agent may Read from it, but final task writes happen in the shell after gates resolve).
 - The reference path `${CLAUDE_PLUGIN_ROOT}/skills/ship-sprint/references/wave-decomposition.md`, which the agent **Reads and follows** — it is the full protocol for all four steps (Stage 1 map AC → drafts; Stage 2 walking-skeleton foundation → Wave 1; Stage 3 splitting patterns via `splitting-stories`; Stage 4 Red step + acceptance probe via `authoring-acceptance-probe` + write step file; Stage 5 effort; then Steps 5-7 dependency graph / bottleneck / wave assignment). The agent also reads `references/task-decomposition-patterns.md`, `references/task-kinds.md`, and `references/task-tech-notes-template.md` as that protocol directs, applies the kind auto-classifier, the >8-item task-size guard, and the wave rule (every step in the earliest wave its `dependencies:` allow; a wave as wide as it comes, up to `execution.max_agents`; `execution.max_tasks_per_wave` only when the owner set it; each step declares its `touches:`; then `shipyard-data sprint plan-score --draft` until it reports no problem and every link of the longest chain is a real wait — wave COUNT is never capped), and runs the INVEST output check.
 
 **Draft-first handoff.** The deep-dive returns draft task specs, gate flags, the wave plan, the critical path, and bottleneck; it does **not** write final step files and does **not** run `shipyard-data story set-steps`. The shell resolves any required AskUserQuestion gates before writing final step files. After all gates resolve, the shell allocates IDs with `shipyard-data next-id steps`, Writes each `<SHIPYARD_DATA>/spec/steps/TNNN-<slug>.md` from the template, then updates each parent feature's CLI-owned `tasks:` frontmatter array with `shipyard-data story set-steps <SID> <PID,PID,...>` after the final step files exist; never hand-Edit `tasks:`.
 
-**Return contract (the agent's final text):** draft task specs grouped by parent feature (title, kind candidate, acceptance probe or verify/research fields, effort, dependencies, Technical Notes including `First failing test:` for feature tasks), the gate flags requiring shell AskUserQuestion, the draft wave plan, the critical path, the bottleneck, and points per wave. Use provisional labels (`draft-1`, `draft-2`) in the wave plan; the shell maps them to real TIDs after gates resolve.
+**Return contract (the agent's final text):** draft task specs grouped by parent feature (title, kind candidate, acceptance probe or verify/research fields, effort, dependencies, `touches`, Technical Notes including `First failing test:` for a self-proving feature step; for the milestone cut also `unit`, `foundation`, `gives`, `uses`, `proves`, `proved_by` and `rules`), the gate flags requiring shell AskUserQuestion, the draft wave plan, the critical path, the bottleneck, and points per wave. Use provisional labels (`draft-1`, `draft-2`) in the wave plan; the shell maps them to real TIDs after gates resolve.
 
 **Shell structural verification (on return).** Before trusting the plan: (1) resolve all gate flags with the user, (2) allocate final task IDs and write the step files, (3) run `shipyard-data story set-steps` only after every referenced step file exists and belongs to that feature, (4) confirm each selected feature has ≥1 step file (Grep `feature:` frontmatter, or check the feature's `tasks:` array is non-empty), and (5) **normalize acceptance-criteria ids**: run `shipyard-data story assign-ac-ids <SID>` for each selected feature. This idempotently tags every Gherkin scenario in the feature with a stable `@AC-<n>` id so the sprint-complete AC-coverage gate (`verify-ac-coverage`) has something to key on and builders know which `// AC-<n>` markers to emit. If these hold, follow the **Exit** line at the end of these shared steps.
 

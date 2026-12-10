@@ -40,7 +40,7 @@ Authoritative for:
 ### Step Files (`$(shipyard-data)/spec/steps/PNNN-*.md`)
 The hidden TDD builder unit `/ship-sprint` creates. Pre-v4 builder records (`spec/tasks/TNNN-*.md` with `type: task` and `kind: feature|operational|research`) read as steps until `shipyard-data migrate` renames them.
 Authoritative for:
-- `title`, `status`, `effort`, `dependencies`, `story` (parent ID; legacy key `feature`)
+- `title`, `status`, `effort`, `dependencies`, `touches`, `story` (parent ID; legacy key `feature`); milestone cut (4.1): `unit`, `foundation`, `gives`, `uses`, `proves`, `proved_by`, `rules`
 - What to build, acceptance criteria, technical notes
 
 ### Task Files (`$(shipyard-data)/spec/tasks/TNNN-*.md`)

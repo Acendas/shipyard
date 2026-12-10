@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -440,5 +440,119 @@ test("the question card holds only the question and the choices: a long card is 
     assert.equal(r.status, 0, r.stderr);
     assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "deny");
     assert.match(readFileSync(join(p.dataDir, ".shipyard-events.jsonl"), "utf8"), /"ask_shape_denied"/);
+  } finally { p.cleanup(); }
+});
+
+// 4.1 code first: a deferred step returns COMPLETE with no probe; its test runs at the next milestone.
+// P001 is a one-file unit proven by AC-1 at the milestone; P002 has its own acceptance probe.
+function deferredProject() {
+  const p = project("  verify: milestone\n");
+  const cfg = join(p.dataDir, "config.md");
+  writeFileSync(cfg, readFileSync(cfg, "utf8").replace(/^  unit: ""/m, '  unit: "npm test"'));
+  const step = (id, extra) => writeFileSync(join(p.dataDir, "spec/steps", `${id}-x.md`), `---\nid: "${id}"\ntitle: "x"\ntype: step\nkind: feature\nstory: S001\nstatus: approved\neffort: S\nunit: true\nproved_by: ["AC-1"]\n${extra}dependencies: []\n---\n`);
+  step("P001", "");
+  step("P002", 'acceptance_probe: "npm test -- src/cart.test.ts"\n');
+  const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: p.repo, encoding: "utf8" }).trim();
+  return { ...p, sha };
+}
+const returnPath = (p, id) => join(p.dataDir, "sprints", "current", ".subagent-returns", `${id}.json`);
+
+test("task-return verify=deferred: a deferred step returns COMPLETE with no probe, the record says so, and its queue item closes", () => {
+  const p = deferredProject();
+  try {
+    const items = join(p.root, "w.json"); writeFileSync(items, JSON.stringify([{ id: "P001", effort: "S" }]));
+    assert.equal(p.run(["queue", "enqueue", "--pipeline", "ship-execute", "--stage", "wave_1_dispatch", "--input", items]).code, 0);
+    assert.match(p.run(["queue", "claim", "--pipeline", "ship-execute", "--stage", "wave_1_dispatch", "--worker", "builder-P001"]).out, /"claimed":true/);
+    const r = p.run(["task-return", "P001", "status=COMPLETE", `commit=${p.sha}`, "verify=deferred", "--data-dir", p.dataDir]);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.err, /queue item P001 closed \(complete\)/);
+    const artifact = JSON.parse(readFileSync(r.out.trim(), "utf8"));
+    assert.equal(artifact.probe_exit_code, null);
+    assert.equal(artifact.verify, "deferred");
+    assert.equal(artifact.output_tail, "(code only: proven at the next milestone)");
+    assert.match(readFileSync(join(p.dataDir, ".shipyard-events.jsonl"), "utf8"), /"task_return_recorded"[^\n]*"P001"[^\n]*"verify":"deferred"/);
+  } finally { p.cleanup(); }
+});
+
+// 4.1: the builder's "not checked" line rides on the return and is never a reason to refuse it.
+test("task-return not-checked: stored on the artifact and the event; a file is read to one capped line; missing, empty and none are all accepted", () => {
+  const p = deferredProject();
+  try {
+    let r = p.run(["task-return", "P001", "status=COMPLETE", `commit=${p.sha}`, "verify=deferred", "not-checked=did not run gradle test, not pushed", "--data-dir", p.dataDir]);
+    assert.equal(r.code, 0, r.err);
+    assert.equal(JSON.parse(readFileSync(returnPath(p, "P001"), "utf8")).not_checked, "did not run gradle test, not pushed");
+    assert.match(readFileSync(join(p.dataDir, ".shipyard-events.jsonl"), "utf8"), /"task_return_recorded"[^\n]*"P001"[^\n]*"not_checked":"did not run gradle test, not pushed"/);
+    const f = join(p.root, "nc.txt");
+    writeFileSync(f, `first line\r\nsecond ${"x".repeat(800)}\n`);
+    r = p.run(["task-return", "P001", "status=COMPLETE", `commit=${p.sha}`, "verify=deferred", `not-checked-file=${f}`, "--data-dir", p.dataDir]);
+    assert.equal(r.code, 0, r.err);
+    const nc = JSON.parse(readFileSync(returnPath(p, "P001"), "utf8")).not_checked;
+    assert.ok(nc.startsWith("first line second x"), nc.slice(0, 40));
+    assert.ok(nc.length <= 500 && !/[\r\n]/.test(nc), "one line, at most 500 characters");
+    for (const extra of [[], ["not-checked="], ["not-checked=none"], [`not-checked-file=${join(p.root, "missing.txt")}`]]) {
+      r = p.run(["task-return", "P001", "status=COMPLETE", `commit=${p.sha}`, "verify=deferred", ...extra, "--data-dir", p.dataDir]);
+      assert.equal(r.code, 0, `${extra.join(" ")}: ${r.err}`);
+    }
+    assert.equal("not_checked" in JSON.parse(readFileSync(returnPath(p, "P001"), "utf8")), true, "an unreadable file is recorded as such, the return still lands");
+  } finally { p.cleanup(); }
+});
+
+test("M8: a not-checked text written without quotes is kept whole, and a file too large to read says so", () => {
+  const p = deferredProject();
+  try {
+    let r = p.run(["task-return", "P001", "status=COMPLETE", `commit=${p.sha}`, "verify=deferred", "not-checked=Windows", "paths", "untried", "--data-dir", p.dataDir]);
+    assert.equal(r.code, 0, r.err);
+    assert.equal(JSON.parse(readFileSync(returnPath(p, "P001"), "utf8")).not_checked, "Windows paths untried");
+    // a bare word after any other field is still a usage error
+    r = p.run(["task-return", "P001", "status=COMPLETE", `commit=${p.sha}`, "stray", "verify=deferred", "--data-dir", p.dataDir]);
+    assert.equal(r.code, 2);
+    const big = join(p.root, "big.txt"); writeFileSync(big, "x".repeat(70 * 1024));
+    r = p.run(["task-return", "P001", "status=COMPLETE", `commit=${p.sha}`, "verify=deferred", `not-checked-file=${big}`, "--data-dir", p.dataDir]);
+    assert.equal(r.code, 0, r.err);
+    assert.match(JSON.parse(readFileSync(returnPath(p, "P001"), "utf8")).not_checked, /over 64 KB, not read/);
+  } finally { p.cleanup(); }
+});
+
+test("task-return verify=deferred is refused for a step with its own acceptance_probe and for a task id; the old refusal text is unchanged", () => {
+  const p = deferredProject();
+  try {
+    let r = p.run(["task-return", "P002", "status=COMPLETE", `commit=${p.sha}`, "verify=deferred", "--data-dir", p.dataDir]);
+    assert.equal(r.code, 3, r.out + r.err);
+    assert.match(r.err, /P002 proves itself/);
+    assert.match(r.err, /probe-exit=0/);
+    assert.equal(existsSync(returnPath(p, "P002")), false, "a refusal writes no return");
+    r = p.run(["task-return", "T001", "status=COMPLETE", `commit=${p.sha}`, "verify=deferred", "--data-dir", p.dataDir]);
+    assert.equal(r.code, 3, r.out + r.err);
+    assert.match(r.err, /T001 proves itself/);
+    assert.equal(existsSync(returnPath(p, "T001")), false);
+    // the same deferred step with no verify= and no probe keeps the old refusal, word for word
+    r = p.run(["task-return", "P001", "status=COMPLETE", `commit=${p.sha}`, "--data-dir", p.dataDir]);
+    assert.equal(r.code, 3);
+    assert.match(r.err, /status=COMPLETE requires probe-exit=0 \(got \(missing\)\) — a COMPLETE claim with a failing probe is the false-completion class this contract exists to block/);
+    // a deferred step that did run a probe is accepted as before
+    r = p.run(["task-return", "P001", "status=COMPLETE", `commit=${p.sha}`, "probe-exit=0", "--data-dir", p.dataDir]);
+    assert.equal(r.code, 0, r.err);
+    assert.equal(JSON.parse(readFileSync(returnPath(p, "P001"), "utf8")).probe_exit_code, 0);
+    assert.equal(p.run(["task-return", "P001", "status=COMPLETE", `commit=${p.sha}`, "verify=later", "--data-dir", p.dataDir]).code, 2, "an unknown verify value is a usage error");
+  } finally { p.cleanup(); }
+});
+
+test("queue complete: an artifact with a null probe exit is accepted only with verify deferred, and only for a deferred step", () => {
+  const p = deferredProject();
+  try {
+    const items = join(p.root, "w.json"); writeFileSync(items, JSON.stringify([{ id: "P001", effort: "S" }, { id: "P002", effort: "S" }]));
+    assert.equal(p.run(["queue", "enqueue", "--pipeline", "ship-execute", "--stage", "wave_1_dispatch", "--input", items]).code, 0);
+    for (const id of ["P001", "P002"]) assert.match(p.run(["queue", "claim", "--pipeline", "ship-execute", "--stage", "wave_1_dispatch", "--worker", `builder-${id}`]).out, /"claimed":true/);
+    const art = (id, extra) => { const f = join(p.root, `${id}-${Object.keys(extra).join("-") || "plain"}.json`); writeFileSync(f, JSON.stringify({ task: id, status: "COMPLETE", commit_sha: p.sha, probe_exit_code: null, escalation_code: null, output_tail: "(code only)", ...extra })); return f; };
+    const complete = (id, file) => p.run(["queue", "complete", id, "--worker", `builder-${id}`, "--result", file]);
+    let r = complete("P001", art("P001", {}));
+    assert.equal(r.code, 3, "a null probe exit without verify deferred is still missing");
+    assert.match(r.err, /probe_exit_code/);
+    r = complete("P002", art("P002", { verify: "deferred" }));
+    assert.equal(r.code, 3, "the artifact's claim is re-checked: P002 has its own probe");
+    assert.match(r.err, /P002 proves itself/);
+    r = complete("P001", art("P001", { verify: "deferred" }));
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /"completed":true/);
   } finally { p.cleanup(); }
 });

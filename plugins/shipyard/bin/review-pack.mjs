@@ -21,6 +21,8 @@ import { getProjectRoot } from "./shipyard-resolver.mjs";
 import { readDesign } from "./design.mjs";
 import { evaluateFreshness, FULL_SUITE_KEY } from "./verify-ledger.mjs";
 import { hasConfiguredCommand } from "./config-read.mjs";
+import { displayIds, showId } from "./display-id.mjs";
+import { findShortcuts, projectFolder } from "./shortcuts.mjs";
 
 const TEST_RE = /(^|[\\/])(tests?|__tests__|spec|specs)([\\/]|$)|\.(test|spec)\.[a-z]+$|_test\.(go|py|rb|kt|java|rs|c)$|(^|[\\/])test_[^\\/]+$/i;
 
@@ -61,6 +63,16 @@ export function readQualityGates(dataDir, sprintDir = "current") {
   return out;
 }
 
+// `ticket` rides beside `id` only when the record has one, so a project with no
+// tracker keeps the exact objects it had before.
+const withTicket = (map, o) => (map.get(o.id) ? { ...o, ticket: map.get(o.id) } : o);
+// The renderers get a finished pack, so they rebuild id -> ticket from its items.
+function ticketMap(p) {
+  const m = new Map();
+  for (const o of [...(p.stories ?? []), ...(p.not_done?.stories ?? []), ...(p.not_done?.ideas_captured ?? [])]) if (o?.ticket) m.set(o.id, o.ticket);
+  return m;
+}
+
 /** Build the facts object. `events` is the full ordered log (archives included). */
 export function buildReviewPack(dataDir, { sprint = null, base = null, head = null, events = null, cwd = null } = {}) {
   const currentPath = join(dataDir, "sprints", "current", "SPRINT.md");
@@ -78,6 +90,7 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
   const of = (...names) => win.filter((e) => eventMatches(e, ...names));
 
   // ---- stories
+  const tix = displayIds(dataDir);
   const storyIds = sprintStoryIds(sprintText);
   const stories = storyIds.map((id) => {
     const f = findRecord(dataDir, ["stories", "features", "bugs"], id);
@@ -91,7 +104,7 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
     const ui = of("ui_verified").filter((e) => e.story === id);
     const risk = of("risk_scored").filter((e) => e.story === id).map((e) => String(e.level || "")).filter(Boolean);
     const order = ["low", "medium", "high", "critical"];
-    return {
+    return withTicket(tix, {
       id,
       title: String(sfm.title ?? "").replace(/^"|"$/g, ""),
       status: String(sfm.status ?? ""),
@@ -104,7 +117,7 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
       user_flow: confirmed ? `confirmed by a person (${confirmed.verdict ?? "pass"})` : probe ? String(probe.verdict ?? (num(probe.exit_code) === 0 ? "PASS" : "FAIL")) : "not run",
       ui_verify: ui.length ? { runs: ui.length, failed: ui.filter((e) => /FAIL/i.test(String(e.verdict ?? e.result ?? ""))).length, side_by_side: [...ui].reverse().find((e) => e.side_by_side)?.side_by_side ?? null } : null,
       risk: risk.length ? risk.sort((a, b) => order.indexOf(b) - order.indexOf(a))[0] : null,
-    };
+    });
   });
   const delivered = stories.filter((s) => ["done", "deployed", "released"].includes(s.status));
   // Built and reviewed (4.13.2): at review time every story is still
@@ -213,7 +226,7 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
     ideas = readdirSync(ideasDir).filter((n) => n.endsWith(".md")).map((n) => {
       const ifm = parseFrontmatter(readIf(join(ideasDir, n)) ?? "");
       const q = (v) => String(v ?? "").replace(/^"|"$/g, "");
-      return { id: String(ifm.id ?? n.split("-").slice(0, 2).join("-")), title: q(ifm.title), status: String(ifm.status ?? ""), created: String(ifm.created ?? ifm.captured ?? ""), kind: q(ifm.kind), severity: q(ifm.severity), fixed_by: q(ifm.fixed_by), reason: q(ifm.triage_reason) };
+      return withTicket(tix, { id: String(ifm.id ?? n.split("-").slice(0, 2).join("-")), title: q(ifm.title), status: String(ifm.status ?? ""), created: String(ifm.created ?? ifm.captured ?? ""), kind: q(ifm.kind), severity: q(ifm.severity), fixed_by: q(ifm.fixed_by), reason: q(ifm.triage_reason) });
     }).filter((i) => since && i.created >= since && !["promoted", "graduated", "rejected", "landed"].includes(i.status));
   } catch { ideas = []; }
   const pendingHuman = stories.filter((s) => /PENDING_HUMAN/.test(s.user_flow)).map((s) => s.id);
@@ -236,6 +249,35 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
     }
   }
 
+  // ---- debt the sprint took on knowingly (4.1)
+  // Shortcuts are read from git on the lines added since the sprint's start,
+  // inside the data folder's own project folder (a project in a subfolder of a
+  // repository does not list its siblings'), never the working directory.
+  // A new shortcut is listed for the owner; it is not a finding to triage.
+  const shortcuts = (() => {
+    const baseSha = String(fm.base_sha ?? "").replace(/^["']|["']$/g, "").trim();
+    if (!/^[0-9a-fA-F]{7,40}$/.test(baseSha)) return { counted: false, reason: "the sprint has no recorded start", rows: [] };
+    let r;
+    try { r = findShortcuts(cwd ?? projectFolder(dataDir), { base: baseSha, head: head ?? "HEAD" }); } catch (err) { r = { rows: [], error: String(err?.message ?? err).slice(0, 120) }; }
+    return r.error ? { counted: false, reason: r.error, rows: [] } : { counted: true, base: baseSha, rows: r.rows };
+  })();
+  // What each builder said it did not check, from its last return. A step that
+  // said nothing (or "none") is counted, not listed: forty "none" lines would
+  // bury the three that matter.
+  // The builder agents write "none"; nothing, n/a and a bare dash mean the same.
+  const NAMED_NOTHING = /^(?:none|nothing|n\/?a|-)\.?$/i;
+  const notChecked = (() => {
+    const last = new Map();
+    for (const e of of("task_return_recorded")) { const id = String(e.task ?? e.task_id ?? ""); if (id) last.set(id, e); }
+    const steps = [];
+    let silent = 0;
+    for (const [id, e] of last) {
+      const t = String(e.not_checked ?? "").trim();
+      if (t && !NAMED_NOTHING.test(t)) steps.push({ step: id, text: t }); else silent++;
+    }
+    return { steps, silent };
+  })();
+
   // ---- trend
   let velocity = null;
   try {
@@ -249,8 +291,8 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
     outcome: { stories_planned: stories.length, stories_delivered: delivered.length, stories_ready: ready.length, points_ready: ready.reduce((n, s) => n + s.points, 0), points_planned: stories.reduce((n, s) => n + s.points, 0), points_delivered: delivered.reduce((n, s) => n + s.points, 0), steps_planned: planned.length, steps_added: added.length, steps_parked: parked.length, steps_done: allSteps.filter((x) => x.status === "done").length, steps_total: allSteps.length },
     stories, steps_added: added, steps_parked: parked, quality, decisions, decisions_by_source: bySource, effort,
     quality_gates: readQualityGates(dataDir, sprintId === currentId ? "current" : sprintId),
-    not_done: { stories: stories.filter((s) => !["done", "deployed", "released"].includes(s.status)).map((s) => ({ id: s.id, status: s.status, title: s.title })), parked_steps: parked, ideas_captured: ideas, pending_human_probes: pendingHuman },
-    code, velocity,
+    not_done: { stories: stories.filter((s) => !["done", "deployed", "released"].includes(s.status)).map((s) => withTicket(tix, { id: s.id, status: s.status, title: s.title })), parked_steps: parked, ideas_captured: ideas, pending_human_probes: pendingHuman },
+    code, velocity, shortcuts, not_checked: notChecked,
   };
 }
 
@@ -259,6 +301,7 @@ const proofLine = (e) => !e.suite_proof ? "not evaluated" : e.suite_proof.fresh
   : `stale (${e.suite_proof.reason}) — re-run and record under ${e.suite_proof.key}`;
 
 export function renderReviewPack(p) {
+  const tix = ticketMap(p);
   const L = [];
   const row = (...c) => L.push(`| ${c.join(" | ")} |`);
   L.push(`# Sprint review facts — ${p.sprint.id}`, "", `Goal: ${p.sprint.goal || "(none recorded)"}`, "");
@@ -269,11 +312,11 @@ export function renderReviewPack(p) {
   row("Steps", p.outcome.steps_planned, "", `${p.outcome.steps_done} of ${p.outcome.steps_total} done (${p.outcome.steps_added} added in sprint, ${p.outcome.steps_parked} parked)`);
   L.push("", "## Stories and their evidence", "");
   row("Story", "Pts", "Status", "Scenarios", "Spec", "Gaps", "Code review", "User flow", "Design / UI verify", "Risk"); row("---", "---", "---", "---", "---", "---", "---", "---", "---", "---");
-  for (const s of p.stories) row(`${s.id} ${s.title}`.trim().slice(0, 60), s.points, s.status, s.scenarios, s.review?.spec || "—", s.review ? s.review.gaps : "—", s.review?.code ? `${s.review.code}${s.review.code_findings ? ` (${s.review.code_findings})` : ""}` : "—", s.user_flow, `${s.design ?? (s.ui ? "none" : "n/a")}${s.review?.design ? ` · ${s.review.design === "MATCHES" ? "matches the design" : s.review.design === "DIFFERS" ? `differs from the design${s.review.design_findings ? ` (${s.review.design_findings})` : ""}` : "NOT compared with the design"}` : s.ui_verify ? ` · ${s.ui_verify.runs - s.ui_verify.failed}/${s.ui_verify.runs} verify` : ""}`, s.risk ?? "—");
+  for (const s of p.stories) row(`${showId(tix, s.id)} ${s.title}`.trim().slice(0, 60), s.points, s.status, s.scenarios, s.review?.spec || "—", s.review ? s.review.gaps : "—", s.review?.code ? `${s.review.code}${s.review.code_findings ? ` (${s.review.code_findings})` : ""}` : "—", s.user_flow, `${s.design ?? (s.ui ? "none" : "n/a")}${s.review?.design ? ` · ${s.review.design === "MATCHES" ? "matches the design" : s.review.design === "DIFFERS" ? `differs from the design${s.review.design_findings ? ` (${s.review.design_findings})` : ""}` : "NOT compared with the design"}` : s.ui_verify ? ` · ${s.ui_verify.runs - s.ui_verify.failed}/${s.ui_verify.runs} verify` : ""}`, s.risk ?? "—");
   const looks = p.stories.filter((x) => x.ui_verify?.side_by_side);
   if (looks.length) {
     L.push("", "Design beside delivered (open each image: design left, delivered right):", "");
-    for (const x of looks) L.push(`- ${x.id}: ${x.ui_verify.side_by_side}`);
+    for (const x of looks) L.push(`- ${showId(tix, x.id)}: ${x.ui_verify.side_by_side}`);
   }
   L.push("", "## Quality work done during the sprint", "");
   const q = p.quality;
@@ -300,13 +343,13 @@ export function renderReviewPack(p) {
   L.push("", "## Not done, and found but not done", "");
   const nd = p.not_done;
   if (!nd.stories.length && !nd.parked_steps.length && !nd.ideas_captured.length && !nd.pending_human_probes.length) L.push("Nothing outstanding.");
-  for (const s of nd.stories) L.push(`- Story ${s.id} is ${s.status}: ${s.title}`);
+  for (const s of nd.stories) L.push(`- Story ${showId(tix, s.id)} is ${s.status}: ${s.title}`);
   for (const s of nd.parked_steps) L.push(`- Step ${s.id} parked (${s.status})${s.reason ? `: ${s.reason}` : ""} — ${s.title}`);
   for (const i of nd.ideas_captured) {
     const decision = !i.kind ? "not triaged" : i.kind === "defect" ? (i.fixed_by ? `defect, ${i.severity} — fixed in the sprint by ${i.fixed_by}` : `defect, ${i.severity} — left for the backlog${i.reason ? `: ${i.reason}` : ""}`) : `${i.kind}${i.reason ? ` — ${i.reason}` : ""}`;
-    L.push(`- Found, captured as ${i.id}: ${i.title} (${decision})`);
+    L.push(`- Found, captured as ${showId(tix, i.id)}: ${i.title} (${decision})`);
   }
-  for (const id of nd.pending_human_probes) L.push(`- ${id}: waiting for a person to confirm the user flow`);
+  for (const id of nd.pending_human_probes) L.push(`- ${showId(tix, id)}: waiting for a person to confirm the user flow`);
   return L.join("\n") + "\n";
 }
 
@@ -317,6 +360,15 @@ export const REVIEW_SECTIONS = Object.freeze([
   "Not verified, risks and debt", "What went well, what did not", "What to improve: proposed actions", "Next",
 ]);
 const FILL = (what) => `<!-- FILL: ${what} -->`;
+/** The basis of a number in section 6, one word each. */
+const BASIS = Object.freeze({ measured: "measured", estimated: "estimated", reported: "reported" });
+const BASIS_LEGEND = "Basis: measured = Shipyard counted it from its own records (stage ticks, captured runs, the proof ledger, git); estimated = worked out from an assumption (story points are a guess); reported = a session or an agent said it (an event a skill emitted, a builder's return).";
+// A sprint with many shortcuts still fits on a screen; the rest are one command away.
+const SHORTCUTS_SHOWN = 50;
+// A limit is code-comment text: a "<!--" in it would open an HTML comment and
+// hide the rest of section 9 when the review is rendered.
+const noHtml = (t) => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const SHORTCUT_RULE = 'A shortcut is a comment at the start of a line or after code and a space: `shortcut: <the limit>, <when to revisit>`; the limit ends at the first ", " followed by a word.';
 /** "Build and test runs: 9 runs, 44 min (31% of active time), 3 red; longest ...". Empty when nothing was captured. */
 function commandRunsLine(e) {
   const c = e.command_runs;
@@ -343,6 +395,7 @@ const settled = (s) => s.review && (s.review.verdict === "approve" || s.review.d
  * missing or a marker left.
  */
 export function renderReviewDocument(p) {
+  const tix = ticketMap(p);
   const L = [];
   const row = (...c) => L.push(`| ${c.map((x) => String(x ?? "").replace(/\|/g, "/").replace(/\n/g, " ")).join(" | ")} |`);
   const h = (n) => L.push("", `## ${n}. ${REVIEW_SECTIONS[n - 1]}`, "");
@@ -367,9 +420,9 @@ export function renderReviewDocument(p) {
 
   h(3);
   row("Story", "Pts", "Scenarios", "Spec review", "Gaps", "Code review", "User flow", "Design"); row("---", "---", "---", "---", "---", "---", "---", "---");
-  for (const s of p.stories) row(`${s.id} ${s.title}`.trim().slice(0, 60), s.points, s.scenarios, s.review?.spec || "—", s.review ? s.review.gaps : "—", s.review?.code ? `${s.review.code}${s.review.code_findings ? ` (${s.review.code_findings})` : ""}` : "—", s.user_flow, !s.ui ? "n/a" : s.review?.design === "MATCHES" ? "matches" : s.review?.design === "DIFFERS" ? "DIFFERS" : s.review?.design === "UNVERIFIED" ? "not compared" : s.design ?? "none");
+  for (const s of p.stories) row(`${showId(tix, s.id)} ${s.title}`.trim().slice(0, 60), s.points, s.scenarios, s.review?.spec || "—", s.review ? s.review.gaps : "—", s.review?.code ? `${s.review.code}${s.review.code_findings ? ` (${s.review.code_findings})` : ""}` : "—", s.user_flow, !s.ui ? "n/a" : s.review?.design === "MATCHES" ? "matches" : s.review?.design === "DIFFERS" ? "DIFFERS" : s.review?.design === "UNVERIFIED" ? "not compared" : s.design ?? "none");
   const looks = p.stories.filter((x) => x.ui_verify?.side_by_side);
-  if (looks.length) { L.push("", "Design beside delivered (design left, delivered right):"); for (const x of looks) L.push(`- ${x.id}: ${x.ui_verify.side_by_side}`); }
+  if (looks.length) { L.push("", "Design beside delivered (design left, delivered right):"); for (const x of looks) L.push(`- ${showId(tix, x.id)}: ${x.ui_verify.side_by_side}`); }
   L.push("", FILL("before and after for each story: the frame or output before the sprint beside the one now, with paths; for a fix, the failing case before and the passing case now"));
   if ((p.quality_gates ?? []).length) {
     L.push("", "Quality gates planned for this sprint:", "");
@@ -396,36 +449,58 @@ export function renderReviewDocument(p) {
   }
 
   h(6);
-  row("Measure", "Value"); row("---", "---");
-  row("Active time", `${e.active_minutes} min (over a ${e.span_minutes} min span)`);
-  row("Points per hour", hours > 0 ? `${(pts / hours).toFixed(2)} (${pts} pts in ${hours.toFixed(1)} h)` : "n/a");
-  if (p.velocity?.length) row("Points per sprint, recent", p.velocity.map((v) => `${v.sprint} ${v.points}`).join(" → "));
-  row("Builder runs", `${e.builder_dispatches} (${e.redispatches} retries, ${e.warm_fixes} warm fixes)`);
+  // Every number says where it came from (4.1), decided by who wrote the
+  // record: the CLI's own ticks, runs, ledger and git are measured; a number
+  // worked out from an assumption (story points are a guess) is estimated; an
+  // event a skill emits or a builder's return is reported. A row mixing two
+  // writers is split so each number has one basis.
+  row("Measure", "Value", "Basis"); row("---", "---", "---");
+  row("Active time", `${e.active_minutes} min (over a ${e.span_minutes} min span)`, BASIS.measured);
+  row("Points per hour", hours > 0 ? `${(pts / hours).toFixed(2)} (${pts} pts in ${hours.toFixed(1)} h)` : "n/a", BASIS.estimated);
+  // A sum of story points is still a sum of guesses: same basis as points per hour.
+  if (p.velocity?.length) row("Points per sprint, recent", p.velocity.map((v) => `${v.sprint} ${v.points}`).join(" → "), BASIS.estimated);
+  row("Builder runs", e.builder_dispatches, BASIS.measured);
+  row("Retries", `${e.redispatches} (${e.warm_fixes} warm fixes)`, BASIS.reported);
   const bm = Object.entries(e.by_model ?? {});
-  row("Steps finished by model", bm.length ? bm.map(([m, v]) => `${m} ${v.steps}${v.climbed ? ` (${v.climbed} after a failed first try)` : ""}`).join(", ") : "not recorded");
-  row("Think-tier consults", e.consults);
-  row("Full test runs", `${e.full_suite_runs} recorded, ${e.suite_reuses} reused`);
-  if (commandRunsLine(e)) row("Build and test runs", commandRunsLine(e));
-  row("Full suite proof", proofLine(e));
-  if (e.waves.length) row("Waves", e.waves.map((w) => `W${w.wave}: ${w.steps} steps${w.minutes !== null ? `, ${w.minutes} min` : ""}`).join(" · "));
-  if (p.code) row("Code", `${p.code.commits} commits, ${p.code.files} files, +${p.code.added}/−${p.code.deleted}; tests ${p.code.test_files} files, +${p.code.test_lines_added} lines`);
+  row("Steps finished by model", bm.length ? bm.map(([m, v]) => `${m} ${v.steps}${v.climbed ? ` (${v.climbed} after a failed first try)` : ""}`).join(", ") : "not recorded", BASIS.reported);
+  row("Think-tier consults", e.consults, BASIS.reported);
+  row("Full test runs", `${e.full_suite_runs} recorded, ${e.suite_reuses} reused`, BASIS.measured);
+  if (commandRunsLine(e)) row("Build and test runs", commandRunsLine(e), BASIS.measured);
+  row("Full suite proof", proofLine(e), BASIS.measured);
+  if (e.waves.length) row("Waves", e.waves.map((w) => `W${w.wave}: ${w.steps} steps${w.minutes !== null ? `, ${w.minutes} min` : ""}`).join(" · "), BASIS.measured);
+  if (p.code) row("Code", `${p.code.commits} commits, ${p.code.files} files, +${p.code.added}/−${p.code.deleted}; tests ${p.code.test_files} files, +${p.code.test_lines_added} lines`, BASIS.measured);
+  L.push("", BASIS_LEGEND);
 
   h(7);
   const undone = nd.stories.filter((s) => !ready.some((r) => r.id === s.id));
   if (!undone.length && !nd.parked_steps.length && !nd.pending_human_probes.length) L.push("Every planned story is built and reviewed; no step is parked.");
-  for (const s of undone) L.push(`- Story ${s.id} is ${s.status}: ${s.title}`);
+  for (const s of undone) L.push(`- Story ${showId(tix, s.id)} is ${s.status}: ${s.title}`);
   for (const s of nd.parked_steps) L.push(`- Step ${s.id} parked${s.reason ? `: ${s.reason}` : ""} — ${s.title}`);
-  for (const id of nd.pending_human_probes) L.push(`- ${id}: waiting for a person to confirm the user flow`);
+  for (const id of nd.pending_human_probes) L.push(`- ${showId(tix, id)}: waiting for a person to confirm the user flow`);
   if (undone.length || nd.parked_steps.length) L.push("", FILL("for each item above: why, and where it goes next"));
 
   h(8);
   if (!nd.ideas_captured.length) L.push("Nothing was captured during the sprint.");
   for (const i of nd.ideas_captured) {
     const decision = !i.kind ? "not triaged" : i.kind === "defect" ? (i.fixed_by ? `defect, ${i.severity}: fixed in the sprint by ${i.fixed_by}` : `defect, ${i.severity}: left for the backlog${i.reason ? ` because ${i.reason}` : ""}`) : `${i.kind}${i.reason ? `: ${i.reason}` : ""}`;
-    L.push(`- ${i.id} ${i.title} — ${decision}`);
+    L.push(`- ${showId(tix, i.id)} ${i.title} — ${decision}`);
   }
 
-  h(9); L.push(FILL("what was not checked on real hardware or by a person, assumptions still open, known limits shipped, what the next sprint inherits"));
+  h(9);
+  L.push(`Shortcuts added in this sprint. ${SHORTCUT_RULE} Listed for you, not triaged as findings; a security or bug finding on the same line is still triaged:`, "");
+  const sc = p.shortcuts ?? { counted: false, reason: "not read", rows: [] };
+  if (!sc.counted) L.push(`- not counted: ${sc.reason}`);
+  else if (!sc.rows.length) L.push("- none added");
+  else {
+    for (const r of sc.rows.slice(0, SHORTCUTS_SHOWN)) L.push(`- \`${r.file}:${r.line}\` ${noHtml(r.limit)}; ${r.when ? `revisit: ${noHtml(r.when)}` : "no revisit point written (no-trigger)"}`);
+    if (sc.rows.length > SHORTCUTS_SHOWN) L.push(`- and ${sc.rows.length - SHORTCUTS_SHOWN} more: \`shipyard-data shortcuts --base ${sc.base}\``);
+  }
+  const nc = p.not_checked ?? { steps: [], silent: 0 };
+  L.push("", "What the builders said they did not check:", "");
+  if (!nc.steps.length && !nc.silent) L.push("- no builder return is recorded for this sprint");
+  for (const x of nc.steps) L.push(`- ${x.step}: ${x.text}`);
+  if (nc.silent) L.push(`- ${nc.silent} ${nc.steps.length ? "other " : ""}step(s) named nothing they left unchecked`);
+  L.push("", FILL("what was not checked on real hardware or by a person, assumptions still open, known limits shipped, what the next sprint inherits"));
   h(10); L.push(FILL("two short lists from the data above: went well / did not. Name tooling (Shipyard) problems separately from project problems"));
   h(11); L.push(FILL("each action with an owner (project, plugin, owner), where it lands (idea, config, rule, plugin issue) and the evidence behind it"));
   h(12); L.push(FILL("the recommended next sprint goal with the top backlog items, release readiness, and the decisions only the owner can make"));

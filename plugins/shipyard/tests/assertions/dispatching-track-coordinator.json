@@ -207,5 +207,63 @@
     "type": "contains",
     "pattern": "Render before asking",
     "why": "S016/P063: capability skill keeps only the short reminder; full doctrine printed at startup (CANONICAL_STARTUP_RULES)."
+  },
+  {
+    "name": "track_tasks_carry_verify_mode_ticket",
+    "type": "contains",
+    "pattern": "`verify`, `mode` and `ticket` are resolved here, per task",
+    "why": "4.1 review fix (R4 #3): track tasks get the same Verify/Mode/Ticket lines as the task loop"
+  },
+  {
+    "name": "track_gate_accepts_deferred_without_probe",
+    "type": "contains",
+    "pattern": "A deferred task has no probe evidence and needs none",
+    "why": "4.1 review fix (R4 #3): a deferred COMPLETE passes the track gate on the CLI-written verify field"
+  },
+  {
+    "name": "coordinator_copies_verify_never_guesses",
+    "type": "contains",
+    "target": "agent:shipyard-track-coordinator",
+    "pattern": "never guess `deferred` from a missing probe",
+    "why": "4.1 review fix (R4 #3): the coordinator has no Bash and copies the brief's verify value"
+  },
+  {
+    "name": "coordinator_brief_has_verify_line",
+    "type": "contains",
+    "target": "agent:shipyard-track-coordinator",
+    "pattern": "`Verify:` copied from the entry, `Mode:` only when `Verify` is `deferred`",
+    "why": "4.1 review fix (R4 #3)"
+  },
+  {
+    "name": "coordinator_spawns_agent_by_verify",
+    "type": "contains",
+    "target": "agent:shipyard-track-coordinator",
+    "pattern": "verify: deferred \u2192 \"shipyard:shipyard-unit-writer\"",
+    "why": "4.1 part two: a deferred entry goes to the unit writer, named builder-<step> as before."
+  },
+  {
+    "name": "coordinator_relays_test_economy",
+    "type": "contains",
+    "target": "agent:shipyard-track-coordinator",
+    "pattern": "`Test economy:` when the entry has a `test_economy` path",
+    "why": "The coordinator has no Bash or Glob; main resolves the path."
+  },
+  {
+    "name": "track_entry_has_test_economy",
+    "type": "contains",
+    "pattern": "test_economy_or_omit",
+    "why": "The per-entry shape carries the literal path for a deferred tests step."
+  },
+  {
+    "name": "track_redispatch_names_unit_writer",
+    "type": "contains",
+    "pattern": "`subagent_type: \"shipyard:shipyard-unit-writer\"` for a `verify: deferred` task",
+    "why": "A direct redispatch of a blocked deferred task uses the unit writer."
+  },
+  {
+    "name": "track_gate_reads_not_checked",
+    "type": "contains",
+    "pattern": "Each nested return also carries `NOT_CHECKED:`",
+    "why": "Recorded by task-return; never a violation when missing."
   }
 ]

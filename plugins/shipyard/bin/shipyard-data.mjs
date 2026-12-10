@@ -84,6 +84,7 @@ import { readEvents as readEventsWithArchive, activeTime } from "./event-report.
 import { dirLooksInitialized, ensureDataDirLink, getDataDir, getProjectRoot, homeOf, ShipyardResolverError } from "./shipyard-resolver.mjs";
 import { cursorCmd } from "./cursor-cli.mjs";
 import { parseFrontmatter, parseWaves, readEvents, sprintStoryIds, sprintStoryList } from "./terminal-gate.mjs";
+import { owed as deliverOwed } from "./deliver.mjs";
 import { parseFrontmatterList } from "./frontmatter-list.mjs";
 import { specStateCmd } from "./spec-state-cli.mjs";
 import { FEATURE_TRANSITIONS } from "./spec-lifecycle.mjs";
@@ -96,6 +97,7 @@ import { bootstrapOnboarding, ensureInitializedDataDir, renderOnboardingLines } 
 import { tutorialNote } from "./tutorial.mjs";
 import { reviewPlanCmd } from "./review-plan.mjs";
 import { queueCmd, settleFromReturn } from "./worker-queue.mjs";
+import { stepVerify } from "./milestone.mjs";
 import { tierFor } from "./model-for.mjs";
 import {
   readExecutionIsolation,
@@ -452,7 +454,7 @@ function archiveSprint(sprintId, opts = {}) {
     process.exit(1);
   }
 
-  const dataDir = getDataDir({ silent: true });
+  const dataDir = opts.dataDir || getDataDir({ silent: true });
   const sprintsDir = join(dataDir, "sprints");
   const currentDir = join(sprintsDir, "current");
   const archiveDir = join(sprintsDir, sprintId);
@@ -475,6 +477,19 @@ function archiveSprint(sprintId, opts = {}) {
     process.exit(1);
   }
 
+  // 4.1: a delivery the owner asked for (`deliver allow`) is part of the sprint.
+  // Archiving before every story's branch is cut and its pull request is ready,
+  // merged or parked would close the sprint with the work still on one line of
+  // commits. --unreviewed is the operator's audited way past, as for the review.
+  if (!opts.unreviewed) {
+    let owes = null;
+    // A check that throws is owed, never passed: "could not tell" must not close the sprint.
+    try { owes = deliverOwed(dataDir, sprintId); } catch (e) { owes = `the delivery record cannot be read (${String(e?.message ?? e).slice(0, 120)})`; }
+    if (owes) {
+      process.stderr.write(`shipyard-data archive-sprint: refusing: ${owes}\n  Run \`shipyard-data deliver next\` for the next step. If a story is to wait, the owner's word: \`shipyard-data deliver park <unit|all> --answer "<their words>"\`. To stop delivering per story for the project: \`shipyard-data deliver allow --mode off --answer "<your words>"\`.\n`);
+      process.exit(3);
+    }
+  }
   // Gate before any destructive step: a refusal must change nothing.
   // --via-review is honored only while /ship-review itself is archiving
   // (review cursor at release_step_3/archive); otherwise the normal gate runs.
@@ -2577,6 +2592,21 @@ function sprintSet(key, value) {
   } else {
     newBlock = block.replace(/\s*$/, "") + `\n${key}: ${value}`;
   }
+  // 4.1: the sprint's starting commit is recorded when it starts. Delivery cuts
+  // one branch per story from this point, and a sprint built in place on the
+  // main line has no other way to know where it began. Written once, by the
+  // CLI, from the data folder's own repository (never the working directory).
+  // The start is `sprint set started_at <time>` (the build's first act, in sprints/current/, so a sprint drafted
+  // ahead gets its base when it really starts, not when it was planned); `status in-progress` counts the same.
+  const startsNow = (key === "started_at" && !/^(null|~|)$/i.test(String(value).trim())) || (key === "status" && String(value).trim() === "in-progress");
+  const baseLine = (newBlock.match(/^base_sha:[ \t]*(.*)$/m) || [])[1];
+  if (startsNow && (baseLine === undefined || /^(null|~|"")?$/i.test(baseLine.replace(/\s+#.*$/, "").trim()))) {
+    try {
+      const repo = repoFor(dataDir);
+      const head = repo ? execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() : "";
+      if (/^[0-9a-f]{40}$/.test(head)) newBlock = newBlock.replace(/^base_sha:.*\r?\n?/m, "").replace(/\s*$/, "") + `\nbase_sha: ${head}`;
+    } catch { /* no repository or no commit yet: delivery asks for --base */ }
+  }
   const newContent = open + newBlock + close + content.slice(fmMatch[0].length);
   const tmp = sprintPath + ".tmp";
   writeFileSync(tmp, newContent, "utf8");
@@ -2912,6 +2942,18 @@ function configSetMaxAgents(value, { dataDir: dataDirOverride } = {}) {
  *   shipyard-data task-return T-007 status=COMPLETE commit=<sha> \
  *     probe-exit=0 [output-tail-file=<path>] [escalation-code=<c>] \
  *     [--data-dir <path>]
+ *   shipyard-data task-return P012 status=COMPLETE commit=<sha> \
+ *     verify=deferred [output-tail-file=<path>] [not-checked="<text>" | not-checked-file=<path>] [--data-dir <path>]
+ *
+ * `verify=deferred` (4.1) stands in for `probe-exit=0` only when the CLI
+ * itself says the step is proven at the next milestone (`stepVerify` in
+ * milestone.mjs). A task, a hotfix, a step with its own acceptance_probe or
+ * a step whose file cannot be read proves itself and is refused (exit 3).
+ *
+ * `not-checked="<text>"` or `not-checked-file=<path>` (4.1): one line on what
+ * the builder did not check (a test it did not run, a device it did not try).
+ * Stored as `not_checked` on the artifact and the event, and listed in the
+ * review. Optional and never a reason to refuse: a return is a capture path.
  *
  * `--data-dir` (optional) skips git-based resolution entirely and writes
  * straight into the given data dir — see `extractDataDirFlag`'s doc comment
@@ -2927,13 +2969,19 @@ function taskReturn(args, opts = {}) {
     process.exit(2);
   }
   const kv = {};
+  let lastKey = null;
   for (const a of args.slice(1)) {
     const eq = a.indexOf("=");
+    // `not-checked` is the one free-text field: words a shell split off it
+    // (no quotes, or a quote broken by an apostrophe) are more of its text,
+    // never a reason to lose the whole return.
+    if (eq <= 0 && lastKey === "not-checked") { kv["not-checked"] = `${kv["not-checked"]} ${a}`; continue; }
     if (eq <= 0) {
       process.stderr.write(`shipyard-data task-return: unrecognized argument "${a}" — expected k=v\n`);
       process.exit(2);
     }
-    kv[a.slice(0, eq)] = a.slice(eq + 1);
+    lastKey = a.slice(0, eq);
+    kv[lastKey] = a.slice(eq + 1);
   }
   const status = (kv.status || "").toUpperCase();
   if (status !== "COMPLETE" && status !== "BLOCKED") {
@@ -2946,7 +2994,25 @@ function taskReturn(args, opts = {}) {
     process.exit(2);
   }
   const probeExit = kv["probe-exit"] !== undefined ? parseInt(kv["probe-exit"], 10) : null;
-  if (status === "COMPLETE" && probeExit !== 0) {
+  if (kv.verify !== undefined && kv.verify !== "deferred") {
+    process.stderr.write(`shipyard-data task-return: verify=${kv.verify} is not known; the only value is verify=deferred\n`);
+    process.exit(2);
+  }
+  // A deferred step writes code only; its test runs at the next milestone.
+  // The builder's word is not enough: the CLI re-derives it from the plan,
+  // and any doubt (unreadable file, a probe on the step) means "step".
+  if (kv.verify === "deferred") {
+    let mode = "step";
+    try { mode = stepVerify(opts.dataDir || getDataDir({ silent: true }), taskId); } catch { mode = "step"; }
+    if (mode !== "deferred") {
+      process.stderr.write(
+        `shipyard-data task-return: ${taskId} proves itself: it is not a step whose test runs at the next milestone, so verify=deferred does not apply. Run its probe and return probe-exit=0.\n`,
+      );
+      process.exit(3);
+    }
+  }
+  const deferred = kv.verify === "deferred" && probeExit === null;
+  if (status === "COMPLETE" && probeExit !== 0 && !deferred) {
     process.stderr.write(
       `shipyard-data task-return: status=COMPLETE requires probe-exit=0 (got ${kv["probe-exit"] ?? "(missing)"}) — a COMPLETE claim with a failing probe is the false-completion class this contract exists to block\n`,
     );
@@ -2964,6 +3030,24 @@ function taskReturn(args, opts = {}) {
     }
   }
 
+  // What the builder did not check: one line, capped, never a refusal. An
+  // unreadable file is recorded as such instead of failing the return, because
+  // losing the whole return over a note would lose the work's record too.
+  let notChecked = null;
+  {
+    let raw = kv["not-checked"];
+    if (raw === undefined && kv["not-checked-file"]) {
+      // Bounded: a file over 64 KB is not read; the line is capped at 500 characters anyway.
+      try {
+        raw = statSync(kv["not-checked-file"]).size > 64 * 1024
+          ? `(the not-checked file ${kv["not-checked-file"]} is over 64 KB, not read)`
+          : readFileSync(kv["not-checked-file"], "utf8");
+      } catch { raw = `(the not-checked file ${kv["not-checked-file"]} could not be read)`; }
+    }
+    const line = String(raw ?? "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+    if (line) notChecked = line.length > 500 ? `${line.slice(0, 499)}…` : line;
+  }
+
   const dataDir = opts.dataDir || getDataDir({ silent: true });
   const returnsDir = join(dataDir, "sprints", "current", ".subagent-returns");
   mkdirSync(returnsDir, { recursive: true });
@@ -2972,8 +3056,10 @@ function taskReturn(args, opts = {}) {
     status,
     commit_sha: sha || null,
     probe_exit_code: probeExit,
+    ...(deferred ? { verify: "deferred" } : {}),
     escalation_code: kv["escalation-code"] || null,
-    output_tail: outputTail.trim() ? outputTail : "(no probe output was recorded with this return)",
+    ...(notChecked ? { not_checked: notChecked } : {}),
+    output_tail: outputTail.trim() ? outputTail : deferred ? "(code only: proven at the next milestone)" : "(no probe output was recorded with this return)",
     // Where the evidence is: the probe tail file when one was given, else this file.
     capture_file: kv["output-tail-file"] && existsSync(resolve(kv["output-tail-file"])) ? resolve(kv["output-tail-file"]) : join(returnsDir, `${taskId}.json`),
     recorded_at: new Date().toISOString(),
@@ -2988,6 +3074,8 @@ function taskReturn(args, opts = {}) {
       status: status.toLowerCase(),
       commit_sha: sha || null,
       probe_exit_code: probeExit,
+      ...(deferred ? { verify: "deferred" } : {}),
+      ...(notChecked ? { not_checked: notChecked } : {}),
     });
   } catch { /* best-effort */ }
   // One command for the builder: the return also closes its queue item.
@@ -3611,7 +3699,7 @@ function doctor(opts = {}) {
   process.exit(1);
 }
 
-const COMMAND_SUMMARY = `(none) | init | onboarding <status|bootstrap> | with-lock <key> -- <cmd> | archive-sprint <sprint-id> [--force] [--unreviewed|--via-review] | metrics <record-retro|regenerate> ... [--data-dir <path>] | capacity [--points <P>] [--hours <H> | --until <time>] [--json] [--data-dir <path>] | migrate [--dry-run] [--reverse] [--data-dir <path>] | route-intake ... | discuss-queue <start|status|next|mark|decision|stop|clear> ... | discuss-questions <start|bind|add|revise|assume|next|answer|answer-bundle|answers|drop|sources|research|wait|status|pause|reset> ... | plugin-issue <add|list> ... | backlog board | infra <check|apply> [--json] | build-gate <status [--json]|check [--accept "<answer>"]> | sprint <set|check|plan-score|probes-at-base|needs-you|plan-dir|queue-next|promote-next> ... | tracker <pull|status|ack|plan|hold|outbox|link|unlink|synced|decided> ... | sources <list|suggest|add|remove|always|none> ... | version <add|list|show|set|clear|rename|remove|check|release> ... | risk <profile|score|drift> ... | route (--step|--task|--story|--role) ... | design <approve|check|status> ... | ui <doctor|screenshot|verify|rules> ... | agents <spawned|stopped|live|check> ... | review-pack [--sprint <id>] [--base <sha> --head <sha>] [--json] | reconcile [--fix] [--json] | patch-budget [--json] | stray <list|set-aside --reason "..."> [--json] | decide --question <q> --option <A=text> --option <B=text> [--facts-file <f>] [--stage <s>] [--subject <id>] [--json] | branches <status|sweep> [--label <name>] [--dry-run] [--json] | story-review <record|disposition|check> ... | init-sprint <sprint-id> [--data-dir <path>] | cursor <advance|pause|escalate|noop> ... | sprint <set|check [--next]|plan-dir|queue-next|promote-next> ... | task-return <task-id> k=v ... [--data-dir <path>] | events emit <type> [k=v ...] [--data-dir <path>] | next-id <kind> [--data-dir <path>] | link-data-dir [--force] | clean-worktrees [--dry-run] [--force] [--all] | ensure-worktree-baseref | ensure-shared-caches | resolve-isolation [--flag <true|false|worktree|none>] | resolve-model <role> [--override <model>] [--subject <task-id>] [--data-dir <path>] | resolve-refactor-scope | resolve-wave-caps | anchor-commit <task-id> <sha> [--data-dir <path>] | verify-wave-integrated | verify-ac-coverage [--base <sha>] [--head <sha>] | doctor [--full] | story <add|refine|set-status|set|add-ref|add-external-ref|add-dep|remove-dep|set-steps|clear-steps|record-proof|check-probes|check-scenarios|probe-command|assign-ac-ids> ... [--data-dir <path>]   (feature is an accepted alias) | backlog <add|remove|move|rank|set> ... [--data-dir <path>] | idea <capture|promote|set-status|triage|repair> ... [--data-dir <path>] | task <add|set-status|append-verify|accept-return|accept-operational> ... [--data-dir <path>] | draft <obsolete-research|set-sprint-status> ... [--data-dir <path>] | config <set-model|set-effort|set-isolation|set-max-agents|set> ... [--data-dir <path>] | lock <acquire|release|check|status> ... | scan-stubs <base>..<head> [--lang <x>] [--data-dir <path>] | verify <list|record|check|findings> ... | review plan <findings.json> [--out <path>] | queue <enqueue|claim|complete|fail|list|requeue-stale|retry-stale|park-stale> ... [--data-dir <path>] | readiness-check [--target-branch <b>] [--baseline-failing] | readiness-check --classify <path> ... | check-idea-backlog [--json] [--data-dir <path>] | report <time|cost|idle|boundary-share|stages> [--data-dir <path>] | quick <start [--tutorial [--sandbox]] <item>|pick <item>|next [--json]|finish|list [--json]|land <run> [--answer "…"]|drop <run> --reason "…"> | tutorial sandbox [--path <folder>] | tutorial sandbox --remove <folder> | wake [--minutes <n>] [--until-file <path> | --until "<command>"]`;
+const COMMAND_SUMMARY = `(none) | init | onboarding <status|bootstrap> | with-lock <key> -- <cmd> | archive-sprint <sprint-id> [--force] [--unreviewed|--via-review] [--data-dir <path>] | metrics <record-retro|regenerate> ... [--data-dir <path>] | capacity [--points <P>] [--hours <H> | --until <time>] [--json] [--data-dir <path>] | migrate [--dry-run] [--reverse] [--data-dir <path>] | route-intake ... | discuss-queue <start|status|next|mark|decision|stop|clear> ... | discuss-questions <start|bind|add|revise|assume|next|answer|answer-bundle|answers|drop|sources|research|wait|status|pause|reset> ... | plugin-issue <add|list> ... | backlog board | infra <check|apply> [--json] | build-gate <status [--json]|check [--accept "<answer>"]> | sprint <set|check|plan-score|probes-at-base|needs-you|plan-dir|queue-next|promote-next> ... | tracker <pull|status|ack|plan|hold|outbox|render|link|unlink|synced|decided> ... | sources <list|suggest|add|remove|always|none> ... | version <add|list|show|set|clear|rename|remove|check|release> ... | risk <profile|score|drift> ... | route (--step|--task|--story|--role) ... | design <approve|check|status> ... | ui <doctor|screenshot|verify|rules> ... | agents <spawned|stopped|live|check> ... | review-pack [--sprint <id>] [--base <sha> --head <sha>] [--json] | reconcile [--fix] [--json] | patch-budget [--json] | stray <list|set-aside --reason "..."> [--json] | decide --question <q> --option <A=text> --option <B=text> [--facts-file <f>] [--stage <s>] [--subject <id>] [--json] | branches <status|sweep> [--label <name>] [--dry-run] [--json] | story-review <record|disposition|check> ... | init-sprint <sprint-id> [--data-dir <path>] | cursor <advance|pause|escalate|noop> ... | sprint <set|check [--next]|plan-dir|queue-next|promote-next> ... | task-return <task-id> k=v ... [verify=deferred] [--data-dir <path>] | events emit <type> [k=v ...] [--data-dir <path>] | next-id <kind> [--data-dir <path>] | link-data-dir [--force] | clean-worktrees [--dry-run] [--force] [--all] | ensure-worktree-baseref | ensure-shared-caches | resolve-isolation [--flag <true|false|worktree|none>] | resolve-model <role> [--override <model>] [--subject <task-id>] [--data-dir <path>] | resolve-refactor-scope | resolve-wave-caps | anchor-commit <task-id> <sha> [--data-dir <path>] | verify-wave-integrated | verify-ac-coverage [--base <sha>] [--head <sha>] | doctor [--full] | story <add|refine|set-status|set|add-ref|add-external-ref|add-dep|remove-dep|set-steps|clear-steps|record-proof|check-probes|check-scenarios|probe-command|assign-ac-ids> ... [--data-dir <path>]   (feature is an accepted alias) | backlog <add|remove|move|rank|set> ... [--data-dir <path>] | idea <capture|promote|set-status|triage|repair> ... [--data-dir <path>] | task <add|set-status|append-verify|accept-return|accept-operational> ... [--data-dir <path>] | draft <obsolete-research|set-sprint-status> ... [--data-dir <path>] | config <set-model|set-effort|set-isolation|set-max-agents|set> ... [--data-dir <path>] | lock <acquire|release|check|status> ... | scan-stubs <base>..<head> [--lang <x>] [--data-dir <path>] | verify <list|record|check|findings> ... | review plan <findings.json> [--out <path>] | queue <enqueue|claim|complete|fail|list|requeue-stale|retry-stale|park-stale> ... [--data-dir <path>] | readiness-check [--target-branch <b>] [--baseline-failing] | readiness-check --classify <path> ... | check-idea-backlog [--json] [--data-dir <path>] | report <time|cost|idle|boundary-share|stages> [--data-dir <path>] | quick <start [--tutorial [--sandbox]] <item>|pick <item>|next [--json]|finish|list [--json]|land <run> [--answer "…"]|drop <run> --reason "…"> | tutorial sandbox [--path <folder>] | tutorial sandbox --remove <folder> | wake [--minutes <n>] [--until-file <path> | --until "<command>"] | milestone <status [--json]|map (--capture <file> | --files a,b) [--base <ref>] [--head <ref>] [--json]> | impact <record --story <id> (--input <file.json> | --none "<reason>")|show [--json]|check> | deliver <allow --mode off|branches|pr --answer "<words>"|plan [--base <ref>] [--head <ref>] [--onto <branch>] [--json]|cut [--dry-run]|pushed <unit...|all>|park <unit|all> --answer "<words>"|record <unit> --pr <url> --state <open|ci_failed|changes_requested|ready|merged>|status [--json]|next> | authoring <show [--json]|set <key> <value> --answer "<words>"|check <id> [--json]> | ux <find <words>|brief <page...>|page <page...>|grep <term>|numbers [page...]|coverage> | map [--budget <chars>] [--path <dir>]... [--json] | shortcuts [--base <sha>] [--json]`;
 
 /**
  * Asking a verb for help never runs it (4.13.6). `next-id steps --help`
@@ -3648,7 +3736,10 @@ function main() {
     case "archive-sprint": {
       // Parse `archive-sprint <sprint-id> [--force]`. Flag may be in
       // either position.
-      const rest = process.argv.slice(3);
+      // --data-dir is honoured (4.1). Before, the flag was silently ignored and the
+      // command archived the project of the working directory instead: a probe
+      // aimed at a temporary folder archived, and swept the branches of, a real one.
+      const { dataDir: archiveDataDir, rest } = extractDataDirFlag(process.argv.slice(3), "archive-sprint");
       const force = rest.includes("--force");
       const viaReview = rest.includes("--via-review");
       const unreviewed = rest.includes("--unreviewed");
@@ -3656,7 +3747,7 @@ function main() {
       const leaveChanges = lc !== -1 && rest[lc + 1] && !rest[lc + 1].startsWith("--") ? rest[lc + 1] : "";
       if (lc !== -1 && !leaveChanges) { process.stderr.write("shipyard-data archive-sprint: --leave-changes needs a reason\n"); process.exit(2); }
       const sprintId = rest.find((a, i) => !a.startsWith("--") && !(lc !== -1 && i === lc + 1));
-      archiveSprint(sprintId, { force, viaReview, unreviewed, leaveChanges });
+      archiveSprint(sprintId, { force, viaReview, unreviewed, leaveChanges, dataDir: archiveDataDir });
       break;
     }
     case "metrics": {
@@ -3698,11 +3789,18 @@ function main() {
     case "tutorial":
     case "version":
     case "sources":
+    case "milestone":
+    case "impact":
+    case "deliver":
+    case "authoring":
+    case "shortcuts":
+    case "map":
     case "route-intake": {
       // v4 intake verbs (F023 route-intake, F026 discuss-queue, F027 tracker)
       // live in their own leaf modules, loaded on demand like `report`.
       const { dataDir: dataDirOverride, rest } = extractDataDirFlag(process.argv.slice(3), command);
-      const file = join(dirname(fileURLToPath(import.meta.url)), `${command}.mjs`);
+      // `map` is the one verb whose module has another name (code-map.mjs).
+      const file = join(dirname(fileURLToPath(import.meta.url)), `${command === "map" ? "code-map" : command}.mjs`);
       if (!existsSync(file)) {
         process.stderr.write(`shipyard-data ${command}: module ${file} is missing\n`);
         process.exit(1);
@@ -3712,6 +3810,17 @@ function main() {
         (mod) => mod.main(dd, rest),
       ).catch((err) => {
         process.stderr.write(`shipyard-data ${command}: ${err?.message ?? err}\n`);
+        process.exit(typeof err?.exitCode === "number" ? err.exitCode : 1);
+      });
+      break;
+    }
+    case "ux": {
+      // 4.1: the bundled UX pages. No data folder: the lookup works outside any project.
+      import(pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "ux.mjs")).href).then(
+        // the verb returns its exit code (1 nothing found, 2 no such page): a skill must see it
+        (mod) => { const code = mod.main(process.argv.slice(3)); if (typeof code === "number") process.exitCode = code; },
+      ).catch((err) => {
+        process.stderr.write(`shipyard-data ux: ${err?.message ?? err}\n`);
         process.exit(typeof err?.exitCode === "number" ? err.exitCode : 1);
       });
       break;

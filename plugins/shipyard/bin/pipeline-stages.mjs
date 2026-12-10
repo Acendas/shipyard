@@ -141,7 +141,7 @@ const GRAPH = {
     // 4.6: the cross-story code review of a multi-story sprint, inside execute
     // (per-story code review already ran at each story's boundary). Self-loops
     // while its fix steps land; the full build + suite after it validate them.
-    sprint_code_review: { selfLoop: true, next: ["sprint_refactor", "sprint_full_build"] },
+    sprint_code_review: { selfLoop: true, next: ["sprint_refactor", "sprint_full_build", "sprint_full_tests"] },
     // Deliberately BEFORE the full build/suite: the sprint-wide refactor is
     // non-blocking on its own failure, so the thing that actually catches a
     // regression it introduces is sprint_full_build + sprint_full_tests
@@ -150,9 +150,22 @@ const GRAPH = {
     // test protects; its fix step needs a wave. Without this edge the
     // orchestrator had to force the cursor back (seen live).
     sprint_refactor: { next: ["wave_dispatch", "sprint_full_build"] },
-    sprint_full_build: { next: ["sprint_full_tests"] },
-    sprint_full_tests: { next: ["sprint_demo_probes", "sprint_tests_fix_iter"] },
-    sprint_tests_fix_iter: { selfLoop: true, next: ["sprint_full_tests", "sprint_demo_probes"] },
+    // 4.1 (execution.verify: milestone), review after green; see the plan
+    // section "Review after green". Steps that left their proof to the sprint
+    // end meet the compiler here first, so compile fixes land in place and the
+    // stage self-loops while they do. Only a green suite opens the held story
+    // reviews (sprint_full_tests → sprint_code_review); any fix the review
+    // makes is proven by one more suite run (sprint_code_review →
+    // sprint_full_tests) before the demo probes.
+    sprint_full_build: { selfLoop: true, next: ["sprint_full_tests"] },
+    sprint_full_tests: { next: ["sprint_demo_probes", "sprint_tests_fix_iter", "sprint_code_review"] },
+    // Green after the fix loop opens the held reviews the same way a green
+    // sprint_full_tests does (4.1). Taken to sprint_demo_probes instead, the
+    // held stories were never reviewed. The three review-after-green edges are
+    // legal only in milestone mode; cursor-cli refuses them otherwise
+    // (MILESTONE_ONLY_EDGES), because a `step` project would skip its
+    // sprint refactor and full build through them.
+    sprint_tests_fix_iter: { selfLoop: true, next: ["sprint_full_tests", "sprint_demo_probes", "sprint_code_review"] },
     sprint_demo_probes: { next: ["sprint_complete_gate"] },
     sprint_complete_gate: { next: ["terminal_handoff_to_review"] },
     terminal_handoff_to_review: { terminal: true, next: [] },

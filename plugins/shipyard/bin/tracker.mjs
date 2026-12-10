@@ -38,6 +38,7 @@ import { fileURLToPath } from "node:url";
 import { atomicWrite, logEvent, withLockfile } from "./_hook_lib.mjs";
 import { isStoryId } from "./vocab.mjs";
 import { ensureVersion, sameRelease, VERSION_RE } from "./version.mjs";
+import { renderTicket, checkRecord, readProfile } from "./authoring.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const KEY_RE = /^[A-Z][A-Z0-9_]*-\d+$/;
@@ -144,9 +145,18 @@ function upstreamSection(item) {
 function replaceUpstreamSection(body, item) {
   const start = body.indexOf(UPSTREAM_HEADING);
   if (start === -1) return body.trimEnd() + "\n\n" + upstreamSection(item);
-  const after = body.slice(start + UPSTREAM_HEADING.length);
-  const nextHeading = after.search(/^## /m);
-  const end = nextHeading === -1 ? body.length : start + UPSTREAM_HEADING.length + nextHeading;
+  // The section ends at the next heading OUTSIDE a code fence. The pulled text sits in a fence and may hold
+  // headings of its own; ending at the first "## " left the tail of the old ticket behind as the record's own text.
+  let end = body.length;
+  let fence = "";
+  let at = start + UPSTREAM_HEADING.length;
+  for (const line of body.slice(at).split("\n")) {
+    const f = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (fence) { if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !f[2].trim()) fence = ""; }
+    else if (f) fence = f[1];
+    else if (/^## /.test(line) && at > start + UPSTREAM_HEADING.length) { end = at; break; }
+    at += line.length + 1;
+  }
   return body.slice(0, start) + upstreamSection(item) + (end < body.length ? "\n" + body.slice(end) : "");
 }
 
@@ -642,6 +652,20 @@ export function outboxFiles(dataDir) {
 }
 const outboxHash = (text) => createHash("sha1").update(String(text ?? "")).digest("hex").slice(0, 10);
 /**
+ * What `tracker render` last wrote to an outbox file, kept beside it in a dot file the outbox does not list (a
+ * line inside the file would be sent with the text). A file that differs from it was changed or written by hand:
+ * render used to overwrite such a file, and the old text went to the ticket under a table that looked the same.
+ */
+const renderMark = (dataDir, name) => join(dataDir, ...OUTBOX_DIR.split("/"), `.${name}.rendered`);
+const markHash = (text) => outboxHash(String(text).replace(/\r\n/g, "\n"));
+/** True when writing `next` over the outbox file would lose something render did not write. Unreadable: true. */
+function changedByHand(dataDir, name, next) {
+  let cur;
+  try { cur = readFileSync(join(dataDir, ...OUTBOX_DIR.split("/"), name), "utf8"); } catch (e) { return e?.code !== "ENOENT"; }
+  if (markHash(cur) === markHash(next)) return false;
+  try { return readFileSync(renderMark(dataDir, name), "utf8").trim() !== markHash(cur); } catch { return true; }
+}
+/**
  * When `tracker outbox` last listed this file with this very text (an ISO time), or "".
  * After 4.0.2, live: the session reworded the outbox table and dropped its "Whole text" column, the hook looked
  * for that path in the chat, and five sends were held in red right after the person chose "send all now". The
@@ -669,6 +693,30 @@ function clearOutbox(dataDir, id) {
   }
 }
 
+/**
+ * The outbox table the person sees, and the lines that tell the session what to do with it. `tracker outbox` and
+ * `tracker render` print the same text, so a rendered ticket is shown the way the listing rule expects.
+ */
+function outboxTable(files, dir, types) {
+  const cell = (v) => String(v).replace(/\|/g, "/");
+  const L = [`OUTBOX · ${files.length} text(s) ready for the tracker · nothing is sent before the person says go`, "", "| # | Ticket | Record | Title | What is sent | Whole text |", "|---|---|---|---|---|---|"];
+  files.forEach((f, i) => L.push(`| ${i + 1} | ${f.key ? `${f.key} (update)` : f.id ? `new ${cell(types[f.type === "bug" ? "bug" : f.kind] ?? "ticket")}` : "?"} | ${f.id || "(no record with this name)"} | ${cell(f.title)} | ${cell(f.what)}, ${f.lines} lines | ${f.file} |`));
+  L.push("", `Folder: ${dir}`, "",
+    `NEXT (not part of the table): write the table in the chat under a summary of 40 words or fewer (what goes to the tracker and why), every record id in it, and name the folder. End that message with the line "Question follows." and end your turn there. Then one card: send all now / show me one in full first / not now.`,
+    "  on their go: send each file's text word for word, read the ticket back, then  shipyard-data tracker link <id> <KEY>  (created)  or  shipyard-data tracker synced <id>  (updated)",
+    "  to change a text: a record's description is fixed in the record, then `shipyard-data tracker render <id>`; a comment or a text written by hand: edit its file, then `shipyard-data tracker outbox`. Show the table again either way (render does not overwrite a file changed by hand unless given --replace)");
+  return L;
+}
+/** The listing is a logged fact (see outboxListedAt): one event per file, because a field is cut at 200 characters. */
+function logOutboxListed(dataDir, files) {
+  for (const f of files) { try { logEvent(dataDir, "tracker_outbox_listed", { file: `${f.file.split("/").pop()}=${outboxHash(f.text)}`, record: f.id }); } catch { /* best-effort */ } }
+}
+/** advisory lines from the authoring check: a string, or an object with a message; never a reason to stop */
+function toImprove(res) {
+  const list = Array.isArray(res) ? res : Array.isArray(res?.problems) ? res.problems : [];
+  return list.map((p) => (typeof p === "string" ? p : String(p?.message ?? p?.problem ?? JSON.stringify(p)))).filter(Boolean);
+}
+
 function usage(msg) {
   process.stderr.write(
     `shipyard-data tracker: ${msg}\n` +
@@ -679,6 +727,8 @@ function usage(msg) {
       "         tracker link <id> <KEY|url> | tracker unlink <id> <KEY|url> | tracker synced <id> [<id>...] [--ticket-status <the ticket's status now>]\n" +
       "         tracker hold <id>... | --under <E###> [--off]     no ticket for these for now: they leave the plan's \"no ticket yet\" list until --off\n" +
       "         tracker outbox [--json]                         the ticket texts waiting in <data>/tracker/outbox/, as the table the person sees before anything is sent\n" +
+      "         tracker render <id> [<id>...] [--replace]       write each record's ticket text to the outbox in the project's ticket shape, and print the outbox table for them\n" +
+      "                                                         (refused for a record with nothing of its own to say, and for a file changed by hand unless --replace)\n" +
       "         tracker decided --sync applied|later|none [--note \"...\"]   the owner's answer to \"sync now?\"\n",
   );
   process.exit(2);
@@ -764,20 +814,55 @@ export function main(dataDir, args = []) {
     if (sub === "outbox") {
       const files = outboxFiles(dataDir);
       // one event per file (a field is cut at 200 characters, so a joined list would lose the later files)
-      for (const f of files) { try { logEvent(dataDir, "tracker_outbox_listed", { file: `${f.file.split("/").pop()}=${outboxHash(f.text)}`, record: f.id }); } catch { /* best-effort */ } }
+      logOutboxListed(dataDir, files);
       if (json) { process.stdout.write(JSON.stringify(files.map(({ text: _t, ...f }) => f)) + "\n"); return; }
       const dir = join(dataDir, ...OUTBOX_DIR.split("/"));
       if (!files.length) {
         process.stdout.write(`the outbox is empty: ${dir}\nA text for a ticket goes there as <record id>.md (its description) or <record id>-comment.md, exactly as it will be sent.\n`);
         return;
       }
-      const cell = (v) => String(v).replace(/\|/g, "/");
-      const L = [`OUTBOX · ${files.length} text(s) ready for the tracker · nothing is sent before the person says go`, "", "| # | Ticket | Record | Title | What is sent | Whole text |", "|---|---|---|---|---|---|"];
-      files.forEach((f, i) => L.push(`| ${i + 1} | ${f.key ? `${f.key} (update)` : f.id ? `new ${f.type === "bug" ? "Bug" : TRACKER_TYPE[f.kind] ?? "ticket"}` : "?"} | ${f.id || "(no record with this name)"} | ${cell(f.title)} | ${cell(f.what)}, ${f.lines} lines | ${f.file} |`));
-      L.push("", `Folder: ${dir}`, "",
-        `NEXT (not part of the table): write the table in the chat under a summary of 40 words or fewer (what goes to the tracker and why), every record id in it, and name the folder. End that message with the line "Question follows." and end your turn there. Then one card: send all now / show me one in full first / not now.`,
-        "  on their go: send each file's text word for word, read the ticket back, then  shipyard-data tracker link <id> <KEY>  (created)  or  shipyard-data tracker synced <id>  (updated)",
-        "  to change a text: edit its file, run this again and show the table again");
+      const L = outboxTable(files, dir, readProfile(dataDir).types);
+      process.stdout.write(L.join("\n") + "\n");
+      return;
+    }
+    if (sub === "render") {
+      // The session used to write each ticket text by hand, in whatever shape it remembered. The CLI writes it in
+      // the project's ticket shape; the person still sees the table before anything is sent.
+      const ids = [...new Set(rest.filter((a) => !a.startsWith("--")))];
+      if (!ids.length) usage("render needs at least one record id");
+      const known = recordFiles(dataDir);
+      for (const id of ids) if (!known.some((r) => r.id === id)) usage(`${id} is not an epic, story, task or idea in this project`);
+      // render everything first, write after: one bad record leaves the outbox as it was
+      const replace = rest.includes("--replace");
+      const made = [], refused = [];
+      for (const id of ids) {
+        let r;
+        try { r = renderTicket(dataDir, id); } catch (e) { process.stderr.write(`shipyard-data tracker: could not render ${id}: ${e?.message ?? e}\n`); process.exit(3); }
+        const body = String(r?.body ?? "").trim();
+        if (!body) { process.stderr.write(`shipyard-data tracker: ${id} renders to an empty text, nothing written\n`); process.exit(3); }
+        if (r.damaged === true) { refused.push(`${id} has a code block that never closes after its imported ticket text, so old ticket text may be mixed into it. Look at the record file, remove what is left over, then render again; until then the ticket keeps its text.`); continue; }
+        // a stub (a title, an id) sent as a description would replace what the product owner wrote in the ticket
+        if (r.has_content !== true) { refused.push(`${id} has nothing to send yet: no user story, "What changes", acceptance criteria, bug report or demo of its own (text imported from the ticket does not count). Refine it first (/ship-discuss ${id}); until then the ticket keeps its text.`); continue; }
+        const hand = changedByHand(dataDir, `${id}.md`, body + "\n");
+        if (hand && !replace) { refused.push(`${OUTBOX_DIR}/${id}.md was changed or written by hand, so render will not overwrite it. To send that text: shipyard-data tracker outbox. To write the record's text over it: shipyard-data tracker render ${id} --replace`); continue; }
+        let problems = [];
+        try { problems = toImprove(checkRecord(dataDir, id)); } catch { /* advisory: a failed check says nothing */ }
+        made.push({ id, r, body, problems, hand });
+      }
+      if (refused.length) { process.stderr.write(refused.map((x) => `shipyard-data tracker: ${x}\n`).join("") + "nothing was written\n"); process.exit(3); }
+      for (const m of made) {
+        atomicWrite(join(dataDir, ...OUTBOX_DIR.split("/"), `${m.id}.md`), m.body + "\n");
+        atomicWrite(renderMark(dataDir, `${m.id}.md`), markHash(m.body + "\n") + "\n");
+        try { logEvent(dataDir, "ticket_rendered", { id: m.id, ticket: String(m.r.ticket ?? ""), chars: m.body.length, ...(m.hand ? { replaced: true } : {}) }); } catch { /* best-effort */ }
+      }
+      const files = outboxFiles(dataDir).filter((f) => made.some((m) => f.file.endsWith(`/${m.id}.md`)));
+      logOutboxListed(dataDir, files);
+      const L = outboxTable(files, join(dataDir, ...OUTBOX_DIR.split("/")), readProfile(dataDir).types);
+      for (const m of made) {
+        const labels = Array.isArray(m.r.labels) ? m.r.labels.join(", ") : "";
+        L.push("", `${m.id}: type ${m.r.type ?? ""}${labels ? `, labels ${labels}` : ""}, title "${String(m.r.title ?? "").replace(/"/g, "'")}"`);
+        for (const p of m.problems) L.push(`  to improve: ${p}`);
+      }
       process.stdout.write(L.join("\n") + "\n");
       return;
     }

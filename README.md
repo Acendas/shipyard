@@ -220,7 +220,7 @@ You do not set a goal or keep the session alive yourself. While the build only w
 
 The review always has the same twelve sections: goal and outcome · what you can do now · evidence, before and after · quality work during the sprint · decisions made without asking · numbers · not done · found but not done · not verified, risks and debt · what went well and what did not · what to improve · next.
 
-Shipyard does not push, create git tags or publish a release. You do that when you are ready.
+Shipyard does not push unless you said it may (`shipyard-data deliver allow`): then it delivers one branch and pull request per story. It never merges, creates git tags or publishes a release.
 
 ### One item, all the way: `/ship-quick`
 
@@ -294,6 +294,35 @@ At the start and at the end. Never in the middle.
 | End | "Look at the new screen on your phone" | The review lists the waiting checks grouped by where you do them |
 
 If you cannot do the start items when the sprint starts, the stories that depend on them leave the sprint; they do not stop halfway. A check done by a person is recorded only from that person's answer; accepting the sprint does not confirm it. `shipyard-data sprint needs-you` prints the current line.
+
+## What is new in 4.1.0
+
+Code first, tests at milestones. No migration is needed; a sprint already running finishes the old way.
+
+```
+plan                      build                         prove                   review        deliver
+what each story reaches   small one-file units,         build and suite once    after green   a branch and pull
+one test step per story   no build and no test      ->  per milestone;      ->  fix list  ->  request per story,
+units with exact names    in each                       failures go to steps                  followed to ready
+```
+
+| Area | What changed |
+|---|---|
+| Build and tests run at milestones | A builder writes its code, or the story's tests, and runs neither. The build and the suite run once after the shared base and once at the end of the sprint. A failed run is turned into the steps to fix (`shipyard-data milestone map`). On a real project one build and test run took over thirty minutes; paying it per step made the sprint a queue. `execution.verify: step` restores the old cycle, and a step that has its own check always keeps it |
+| Units small enough for the light model | A story is cut into one test step and one-file units with exact names for what each gives and uses. The plan score checks them: a unit nothing proves, a name used before it exists, a unit wider than one file |
+| Impact map | Before a story enters a sprint, planning records what else in the project its changes reach and what was done about each (`shipyard-data impact record`). The plan gate reads it |
+| Review after green | A story is reviewed only after a test run that passed and included its code |
+| Your tracker's ids | Lists show `PROJ-123 (S012)` for a record that has a ticket. Commits read `PROJ-123: … (P044)` |
+| Tickets in a product owner's shape | `shipyard-data tracker render <id>` writes the ticket text: outcome title, user story, what changes, cases, criteria, definition of done. Your team's own values live in a profile (`shipyard-data authoring set … --answer`) |
+| One pull request per story | After you say it may (`shipyard-data deliver allow`), the review cuts one branch per story, opens the pull requests, moves the tickets, and follows each until it is ready to merge. Shipyard never merges. Without your go, a push is refused |
+| Less code, by reuse | Before a unit is planned, planning looks at what the project already defines (`shipyard-data map`) and at the platform and installed libraries. New code is the last choice. Validation, error handling, security and accessibility are never cut |
+| A short brief for small steps | A code-only unit is written by a short agent (`shipyard-unit-writer`), about a third the size of the full builder's instructions |
+| Shortcuts are written down | A deliberate shortcut is a comment: `shortcut: <the limit>, <when to revisit>`. The review lists the ones a sprint added (`shipyard-data shortcuts`), and each step says what it did not check |
+| Review | The code review also asks what breaks with many users at once, and a finding with no concrete failing case is dropped with a logged line (a security finding is never dropped). Every number in the review says if it was measured, estimated or reported |
+| A test run in a few lines | `shipyard-logcap summary <name>`: counts, failing tests, the first error |
+| UX rules built in | 107 pages of UX rules ship with the plugin: `shipyard-data ux find <word>`, `ux brief <page>`. Design, build and review look a rule up instead of recalling it. The pages are drafts: they can warn, never fail a screen |
+
+Earlier patch releases (4.0.1 to 4.0.8) are in [UPGRADING.md](UPGRADING.md).
 
 ## What is new in 4.0.8
 
@@ -380,37 +409,6 @@ A patch release from the first day of 4.0.2 on two real projects. No migration i
 | Resumed sprints | A sprint resumed after a pause is built under its lock again, so the agent list, the model check and the question hold keep working |
 | Builders | A builder runs every command in the foreground. It can no longer return while its own test run is still going |
 
-## What is new in 4.0.2
-
-A patch release from the first full discussion run on 4.0.1. No migration is needed.
-
-| Area | What changed |
-|---|---|
-| Held questions | When a question or a ticket update is held back, you see one short line, not a block of instructions. A question whose explanation was already on screen is not explained twice |
-| Ticket texts | Descriptions for the tracker are previewed as a short table (ticket, record, what is sent, where the full text is) with one question, in place of every text pasted into the chat |
-| Tickets | A record's own ticket is a separate `ticket:` field. A ticket it only mentions (its epic's, a related one, one in another project) is never written to |
-| Breaking down | `shipyard-data story add` and `shipyard-data task add` write a coarse story or a spike in one call. `/ship-discuss --chain` takes epics |
-| Tracker plan | `shipyard-data tracker hold` keeps records you do not want tickets for off the list until you say otherwise |
-| Releases | `v4.2`, `4.2` and `v4.2.0` are one release. `version rename <a> <b> --merge` folds two versions; `version remove` deletes an empty one |
-| Health check | No longer asks every story for score fields |
-| Worktrees | Shipyard only claims worktrees made while a sprint is building. Your own are left alone |
-
-## What is new in 4.0.1
-
-A patch release from running 4.0.0 on real projects. No migration is needed.
-
-| Area | What changed |
-|---|---|
-| Questions | Every question card now comes after its own short explanation (a summary and a table or example). Acceptance criteria are shown one plain line each, not as Given/When/Then |
-| Releases | A release is a *fix version* (`shipyard-data version …`), not an epic. Epics, stories, tasks and ideas can each say which release they are expected to ship in |
-| Backlog | One list in your order: `shipyard-data backlog move <id> --top --why "<what a delay costs>"`. Nothing re-sorts it by score behind you |
-| Trackers | Tickets come in by type (an epic as an idea, a story or bug as a story, a task as a task), each keeping its link. Shipyard tells you when new work has no ticket, offers to create it, and asks to sync when a discussion, a sprint plan or a sprint review ends. `tracker_sync: ask \| auto \| off` |
-| Research | Discussion research searches your connected wiki, tracker and shared drive before the web, records where it looked, and asks once whether a document exists that it could not reach |
-| Sprint review | Asks whether the sprint does what you wanted and whether that changes what comes next, in place of "accept" |
-| Fixes | A discussion no longer stops halfway; `/clear` no longer leaves a lock behind; a story imported from a tracker keeps its own status; `/ship-backlog` always shows the board |
-
-The full list is in [docs/milestones-4.0.md](docs/milestones-4.0.md).
-
 ## What is new in 4.0.0
 
 4.0.0 is the first release after 3.26.0 and has breaking changes. Read [UPGRADING.md](UPGRADING.md) and run `shipyard-data migrate --dry-run`, then `shipyard-data migrate`. `shipyard-data migrate --reverse` undoes it. The history behind each change is in [docs/milestones-4.0.md](docs/milestones-4.0.md).
@@ -465,6 +463,8 @@ Settings live in `config.md` in the project's data folder. The file is created w
 | `execution.max_agents` | 100 | Most agents alive at once. `shipyard-data config set-max-agents <n>` |
 | `execution.wake_minutes` | 10 | How often a waiting build wakes itself to look at the work |
 | `execution.isolation` | `worktree` | `worktree`: builders work in separate copies, in parallel. `none`: one at a time, in place. `shipyard-data config set-isolation <worktree\|none>` |
+| `execution.verify` | `milestone` | `milestone`: builders run no build and no test; both run once per milestone. `step`: every step runs its own check. Needs a test command; without one it is `step` |
+| `execution.impact_map` | true | A story cannot enter a sprint without a recorded impact map |
 | `execution.parallel_plan` | true | A story cannot enter a sprint while the plan score reports a problem |
 | `execution.probe_must_fail_first` | true | A step's check must fail on today's code |
 | `execution.unattended` | true | The build does not ask questions mid-sprint |
@@ -508,7 +508,7 @@ Shipyard does not rely on a model remembering a rule. The rules that matter are 
 | Deleting a change nobody committed | Shipyard cannot prove it is not yours. It is set aside in a git stash (`shipyard-data stray set-aside`) |
 | A second copy of the same command | Two planners or two builds would write the same files |
 | Migrating while a sprint is in progress | The sprint's evidence uses the old ids |
-| Pushing, tagging, or `git add -A` on your project (Shipyard never does these) | Your history and your releases are yours |
+| Pushing without your recorded go, merging, tagging, or `git add -A` on your project | Your history and your releases are yours. With your go (`deliver allow`), only the per-story branches are pushed |
 
 ## How it is built
 
@@ -533,11 +533,12 @@ you ──► command (skill) ──► agents do the work
 | Rules | 4 | Short texts on asking questions, the data model, next-step hints and spec format. They stay in the plugin |
 | Workflows | 2 | `review-scan` and `story-review`: optional, read-only review runs, off unless `review.workflow` is true |
 
-Shipyard ships 7 registered agents. Each is started through an internal skill that hands over the brief and checks what comes back.
+Shipyard ships 8 registered agents. Each is started through an internal skill that hands over the brief and checks what comes back.
 
 | Agent | Job |
 |---|---|
 | `shipyard-disciplined-builder` | Builds one step: failing test, code, check, commit |
+| `shipyard-unit-writer` | Writes one code-only step (code, or a story's tests), runs nothing, commits |
 | `shipyard-spec-reviewer`, `shipyard-code-reviewer`, `shipyard-gap-analyst` | Read-only reviewers: scenarios against code and tests; security, bugs and silent failures in the change; what is still missing |
 | `shipyard-researcher` | Investigates one question and writes one findings document |
 | `shipyard-operational-task` | Runs a build, test or lint command until it passes |

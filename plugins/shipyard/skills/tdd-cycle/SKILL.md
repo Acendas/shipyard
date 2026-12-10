@@ -29,6 +29,18 @@ Write the test first. Watch it fail. Write minimum code to pass. Then refactor.
 
 If you find yourself thinking "skip TDD just this once" for any other reason — stop. That is rationalization. Apply the cycle.
 
+## Code first: the same cycle, spread over the sprint (4.1, the default)
+
+With `execution.verify: milestone`, a step whose brief says `Verify: deferred` runs no test. The cycle still holds, split across the story:
+
+```
+RED    the story's test step (proves: AC-n) writes the tests from the spec, before reading any code
+GREEN  the code steps (proved_by: AC-n) write the code, one file each, and run nothing
+SEEN   the milestone run builds once and runs the tests; red goes back to the step that caused it
+```
+
+Why: on a real project one build and test run takes over thirty minutes and sixteen gigabytes, so it runs once per milestone, not once per step. The CLI decides which steps work this way (`shipyard-data milestone status`). A step with an `acceptance_probe`, a task and a hotfix keep the full cycle below, run inside the step.
+
 ## The Iron Law
 
 ```
@@ -82,7 +94,7 @@ In Shipyard, REFACTOR also runs at the **wave boundary** across all merged tasks
 | Modify a test assertion to make it pass | Tests encode the spec. Modifying them defeats the contract. |
 | Skip the RED phase ("I know it would fail") | You don't know — the test might pass against existing code, hiding a duplicate. |
 | Commit a `// TODO: implement` stub | Stubs are false greens. The anti-stub-scan capability flags these. |
-| Commit code without running its tests in this turn | See `verifying-completion` Iron Law — applies here. |
+| Commit code without running its tests in this turn (a `Verify: deferred` step runs nothing; the milestone runs them) | See `verifying-completion` Iron Law — applies here. |
 | Build beyond the failing test | Acceptance > extras. Save extras for the next task or an IDEA-* file. |
 | Use a `pass`-body / `throw new Error("not implemented")` to make a different test pass | That's a stub, not an implementation. |
 | Disable a failing test to "fix later" | If it has to be skipped, mark it `xfail` with a reason and a removal date. |
@@ -123,4 +135,4 @@ Red-Green says *when* a test is written; **Read and follow** `${CLAUDE_PLUGIN_RO
 - **`verifying-completion`** runs at the boundary of "is this task done?" — TDD provides the evidence (test pass + probe pass) that completion needs.
 - **`running-acceptance-probe`** is run after green to demonstrate end-to-end wiring; tests alone don't prove integration.
 - **`anti-stub-scan`** runs on the diff before commit — second-line defense against stubs that satisfy a weak test.
-- **`shipyard-disciplined-builder`** (the builder agent `dispatching-task-loop` dispatches) inlines this skill's Iron Law in its prompt; the builder's loop only exits when probe passes AND no stubs remain.
+- **`shipyard-disciplined-builder`** (the full builder `dispatching-task-loop` dispatches for every step that proves itself; a code-only step goes to `shipyard-unit-writer`, which runs no tests) inlines this skill's Iron Law in its prompt; the builder's loop only exits when probe passes AND no stubs remain.

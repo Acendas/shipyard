@@ -672,3 +672,38 @@ export function readPresumedDeadMinutes(dataDir) {
   if (!/^[1-9]\d*$/.test(s)) return { value: 60, valid: false };
   return { value: Number(s), valid: true };
 }
+
+/**
+ * `execution.verify` (default "milestone", 4.1): when a step's code is proven.
+ * milestone = builders write code and tests and run neither; the build and the
+ * suite run once per milestone (the foundation wave, then the sprint's end).
+ * step = the pre-4.1 cycle: every step runs its own probe before it returns.
+ * Why: on a real project one build and test run takes over thirty minutes and
+ * sixteen gigabytes; paying that per step made the sprint a queue for the build.
+ */
+export function readVerifyMode(dataDir) {
+  return String(readExecutionScalar(dataDir, "verify")).toLowerCase() === "step" ? "step" : "milestone";
+}
+
+/**
+ * The mode that is really in force. Milestone needs a suite to run at the
+ * milestone: with no test command configured nothing would ever prove the
+ * code, so the project stays on the per-step cycle. Any read failure is "step"
+ * (a step that proves itself is never the unsafe answer).
+ */
+export function effectiveVerifyMode(dataDir) {
+  try {
+    if (!dataDir || !existsSync(join(dataDir, "config.md"))) return "step";
+    if (readVerifyMode(dataDir) !== "milestone") return "step";
+    for (const tier of ["unit", "integration", "e2e"]) {
+      const v = scanBlockScalar(dataDir, "test_commands", tier);
+      if (v !== undefined && v.replace(/^["']|["']$/g, "").trim().length > 0) return "milestone";
+    }
+    return "step";
+  } catch { return "step"; }
+}
+
+/** `execution.impact_map` (default true, 4.1): each sprint story needs a recorded impact map before the sprint starts. */
+export function readImpactMap(dataDir) {
+  return String(readExecutionScalar(dataDir, "impact_map")).toLowerCase() !== "false";
+}

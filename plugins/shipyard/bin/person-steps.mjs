@@ -24,6 +24,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWrite, logEvent } from "./_hook_lib.mjs";
 import { parseFrontmatter, parseWaves, sprintStoryIds } from "./terminal-gate.mjs";
+import { displayIds, ticketOf } from "./display-id.mjs";
 
 const readIf = (p) => { try { return readFileSync(p, "utf8"); } catch { return null; } };
 const clean = (v) => String(v ?? "").replace(/^["']|["']$/g, "").trim();
@@ -125,9 +126,13 @@ export function personPlan(dataDir, planPath) {
     if (f.needs || f.invalid) steps.push({ id, wave: w.wave, ...f });
   }
   const checks = [];
+  let tix = null; // the spec folders are read only when a story has a check
   for (const sid of sprintStoryIds(text)) {
     const k = flowKind(storyText(dataDir, sid));
-    if (k === "assisted" || k === "manual") checks.push({ story: sid, kind: k });
+    if (k === "assisted" || k === "manual") {
+      const ticket = ticketOf(tix ??= displayIds(dataDir), sid);
+      checks.push(ticket ? { story: sid, kind: k, ticket } : { story: sid, kind: k });
+    }
   }
   return { first_wave: first, before: steps.filter((s) => s.needs === "before"), after: steps.filter((s) => s.needs === "after"), invalid: steps.filter((s) => s.invalid), story_checks: checks };
 }
@@ -210,6 +215,6 @@ export function main(dataDir, args = []) {
     const byWhere = new Map();
     for (const s of r.after ?? []) { const k = s.where || "anywhere"; byWhere.set(k, [...(byWhere.get(k) ?? []), `${s.id} ${s.task}`.trim()]); }
     for (const [k, v] of byWhere) process.stdout.write(`  at the review, ${k}: ${v.join("; ")}\n`);
-    if ((r.story_checks ?? []).length) process.stdout.write(`  at the review, story checks: ${r.story_checks.map((c) => c.story).join(", ")}\n`);
+    if ((r.story_checks ?? []).length) process.stdout.write(`  at the review, story checks: ${r.story_checks.map((c) => (c.ticket ? `${c.ticket} (${c.story})` : c.story)).join(", ")}\n`);
   }
 }

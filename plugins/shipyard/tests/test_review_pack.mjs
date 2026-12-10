@@ -1,7 +1,7 @@
 /** 4.6: code review recorded inside execute (story-review --code), the sprint_code_review stage, and the review facts pack. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -64,7 +64,13 @@ test("sprint_code_review is a legal execute stage between the last wave gate and
   ok("sprint_code_review", "sprint_refactor");
   ok("sprint_code_review", "sprint_full_build");
   ok("wave_3_gate", "sprint_refactor"); // single-story sprints skip it
-  assert.equal(validateTransition("ship-execute", "sprint_full_tests", "sprint_code_review").ok, false);
+  // 4.1 review after green: a green sprint suite (or its fix loop) opens the held reviews, and their fixes go back
+  // through the suite. The graph has the edges; cursor-cli refuses them unless milestone mode is in force
+  // (pinned in test_cursor_cli.mjs), so a step-mode sprint cannot skip its refactor and full build through them.
+  ok("sprint_full_tests", "sprint_code_review");
+  ok("sprint_code_review", "sprint_full_tests");
+  ok("sprint_tests_fix_iter_1", "sprint_code_review");
+  assert.equal(validateTransition("ship-execute", "sprint_code_review", "sprint_demo_probes").ok, false);
 });
 
 test("review-pack: outcome, evidence, quality, decisions, effort and not-done come from the log and the spec files", () => {
@@ -251,5 +257,98 @@ test("build and test time is clock time: runs that overlap are not counted twice
     assert.equal(j.effort.command_runs.minutes, 10);
     assert.equal(j.effort.command_runs.wall_minutes, 5);
     assert.match(renderReviewDocument(buildReviewPack(d)), /2 runs, a run was going for 5 min \(\d+% of active time\); 10 run-minutes in all, because builders run side by side/);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+// 4.1: section 9 lists the shortcuts added since the sprint's start and each
+// builder's "not checked" line; section 6 gives every number one basis word.
+test("the review lists the sprint's new shortcuts and what builders did not check, and every number carries its basis", () => {
+  const { base, d } = fixture();
+  const repo = join(base, "repo");
+  mkdirSync(join(repo, "src"), { recursive: true });
+  const g = (...a) => execFileSync("git", a, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } }).trim();
+  try {
+    // no recorded start: said, not guessed
+    let doc = renderReviewDocument(buildReviewPack(d));
+    assert.match(doc, /- not counted: the sprint has no recorded start/);
+    assert.match(doc, /- no builder return is recorded for this sprint/);
+
+    g("init", "-q", "-b", "main");
+    writeFileSync(join(repo, "src/cart.ts"), "export const a = 1; // shortcut: an old one, when never\n");
+    g("add", "-A"); g("commit", "-q", "-m", "before the sprint");
+    const start = g("rev-parse", "HEAD");
+    writeFileSync(join(repo, "src/cart.ts"), "export const a = 1; // shortcut: an old one, when never\nexport const b = new Map(); // shortcut: cart kept in memory, when a second process writes carts\n# shortcut: no retry\n");
+    g("add", "-A"); g("commit", "-q", "-m", "in the sprint");
+    writeFileSync(join(d, ".project-root"), repo + "\n");
+    const sprint = join(d, "sprints/current/SPRINT.md");
+    writeFileSync(sprint, readFileSync(sprint, "utf8").replace("capacity: 24\n", `capacity: 24\nbase_sha: ${start}\n`));
+    const ev = (o, mm) => JSON.stringify({ ts: `2026-11-13T10:${String(mm).padStart(2, "0")}:30Z`, ...o });
+    writeFileSync(join(d, ".shipyard-events.jsonl"), readFileSync(join(d, ".shipyard-events.jsonl"), "utf8") + [
+      ev({ type: "task_return_recorded", task: "P001", status: "complete", not_checked: "did not run the device test" }, 3),
+      ev({ type: "task_return_recorded", task: "P002", status: "complete", not_checked: "none" }, 4),
+      ev({ type: "task_return_recorded", task: "P003", status: "complete" }, 9),
+    ].join("\n") + "\n");
+
+    const pack = buildReviewPack(d);
+    assert.equal(pack.shortcuts.counted, true);
+    assert.deepEqual(pack.shortcuts.rows.map((r) => `${r.file}:${r.line}`), ["src/cart.ts:2", "src/cart.ts:3"], "only lines added since the start");
+    assert.deepEqual(pack.not_checked, { steps: [{ step: "P001", text: "did not run the device test" }], silent: 2 });
+    doc = renderReviewDocument(pack);
+    const s9 = doc.slice(doc.indexOf("## 9. "), doc.indexOf("## 10. "));
+    assert.match(s9, /not triaged as findings/);
+    assert.match(s9, /- `src\/cart\.ts:2` cart kept in memory; revisit: when a second process writes carts/);
+    assert.match(s9, /- `src\/cart\.ts:3` no retry; no revisit point written \(no-trigger\)/);
+    assert.doesNotMatch(s9, /an old one/);
+    assert.match(s9, /- P001: did not run the device test/);
+    assert.match(s9, /- 2 other step\(s\) named nothing they left unchecked/);
+    assert.doesNotMatch(s9, /P002|P003/, "silent steps are counted, not listed");
+
+    const s6 = doc.slice(doc.indexOf("## 6. "), doc.indexOf("## 7. "));
+    assert.match(s6, /^\| Measure \| Value \| Basis \|$/m);
+    const rows = s6.split("\n").filter((l) => l.startsWith("| ") && !/^\| (Measure|---)/.test(l));
+    assert.ok(rows.length >= 8, rows.join("\n"));
+    for (const r of rows) assert.match(r, /\| (measured|estimated|reported) \|$/, r);
+    assert.match(s6, /\| Points per hour \| [^\n]* \| estimated \|/);
+    assert.match(s6, /\| Active time \| [^\n]* \| measured \|/);
+    assert.match(s6, /\| Retries \| 1 \(1 warm fixes\) \| reported \|/);
+    assert.match(s6, /^Basis: measured = .*; estimated = .*; reported = .*$/m);
+
+    // the CLI writes it, and a filled review still passes the check
+    let r = cli(d, "review-pack", "--write");
+    assert.equal(r.status, 0, r.stderr);
+    const path = join(d, "sprints/current/REVIEW-PACK.md");
+    assert.match(readFileSync(path, "utf8"), /cart kept in memory/);
+    writeFileSync(path, readFileSync(path, "utf8").replace(/<!-- FILL: [^>]*? -->/g, "Written by the reviewer."));
+    r = cli(d, "review-pack", "check");
+    assert.equal(r.status, 0, r.stderr);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+// ---- review round (4.1): M9, M10, M11, and the security note on shortcuts ----
+test("review: none-like not-checked words are counted, points per sprint is estimated, HTML in a shortcut is escaped, and security findings are still triaged", () => {
+  const { base, d } = fixture();
+  const repo = join(base, "repo");
+  mkdirSync(join(repo, "src"), { recursive: true });
+  const g = (...a) => execFileSync("git", a, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } }).trim();
+  try {
+    g("init", "-q", "-b", "main"); writeFileSync(join(repo, "src/a.ts"), "x\n"); g("add", "-A"); g("commit", "-q", "-m", "a");
+    const start = g("rev-parse", "HEAD");
+    writeFileSync(join(repo, "src/a.ts"), "x\n// shortcut: keeps <!-- in text, when <b>never</b>\n"); g("add", "-A"); g("commit", "-q", "-m", "b");
+    writeFileSync(join(d, ".project-root"), repo + "\n");
+    const sprint = join(d, "sprints/current/SPRINT.md");
+    writeFileSync(sprint, readFileSync(sprint, "utf8").replace("capacity: 24\n", `capacity: 24\nbase_sha: ${start}\n`));
+    writeFileSync(join(d, "memory/metrics.json"), JSON.stringify({ velocity: { recent: [{ sprint: "sprint-005", velocity: 8 }] } }));
+    const words = ["none", "None.", "nothing", "n/a", "N/A", "-", "", "did not try a slow network"];
+    writeFileSync(join(d, ".shipyard-events.jsonl"), readFileSync(join(d, ".shipyard-events.jsonl"), "utf8") + words.map((w, i) => JSON.stringify({ ts: `2026-11-13T10:0${i}:30Z`, type: "task_return_recorded", task: `P10${i}`, status: "complete", ...(w ? { not_checked: w } : {}) })).join("\n") + "\n");
+    const pack = buildReviewPack(d);
+    assert.deepEqual(pack.not_checked.steps, [{ step: "P107", text: "did not try a slow network" }]);
+    assert.equal(pack.not_checked.silent, 7);
+    const doc = renderReviewDocument(pack);
+    assert.match(doc, /\| Points per sprint, recent \| [^\n]* \| estimated \|/);
+    const s9 = doc.slice(doc.indexOf("## 9. "), doc.indexOf("## 10. "));
+    assert.doesNotMatch(s9.replace(/<!-- FILL: [^>]*? -->/g, ""), /<!--|<b>/, "no raw HTML from a shortcut reaches the page");
+    assert.match(s9, /keeps &lt;!-- in text; revisit: when &lt;b>never&lt;\/b>/);
+    assert.match(s9, /a security or bug finding on the same line is still triaged/);
+    assert.match(s9, /start of a line or after code and a space/);
   } finally { rmSync(base, { recursive: true, force: true }); }
 });

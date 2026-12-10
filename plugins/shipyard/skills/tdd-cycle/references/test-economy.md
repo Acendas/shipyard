@@ -25,7 +25,7 @@ Each scenario carries one **level tag** next to its id, and its test is written 
 
 - Tests that only check "the port/collaborator was called" (interaction-only), dependency-injection or wiring tests, and coverage padding.
 - A second test for a behaviour already proven at another level.
-- **The delete test:** if deleting the production line would not turn the test red, the test does not get to exist. The builder's mutation check (break the line on purpose, watch red, restore) is this rule run by hand: break each outcome channel of a journey on purpose before shipping.
+- **The delete test:** if deleting the production line would not turn the test red, the test does not get to exist. The builder's mutation check (break the line on purpose, watch red, restore) is this rule run by hand: break each outcome channel of a journey on purpose before shipping. A code-first step cannot run it; the delete test is then checked by the reviewer's `tests` concern.
 
 ## Few tests, full assertions: group on setup
 
@@ -37,6 +37,8 @@ Each scenario carries one **level tag** next to its id, and its test is written 
 ## Test first, from the spec
 
 Write the test from the scenario's words, **before reading the code it will exercise**, and watch it fail for the right reason. Then write the least code that makes it pass. Then tidy up. A test written after reading the implementation proves what the code does, not what the spec promises.
+
+**Code first (`Verify: deferred`).** The story's test step (`proves: [AC-n]`) writes these tests from the scenarios and the `gives` signatures only, and runs none of them; the code steps (`proved_by: [AC-n]`) run nothing either. The tests go red or green at the milestone run, and a failure goes back to the step that caused it. Every rule on this page still applies to the test step. A step with an `acceptance_probe`, a task and a hotfix watch the test fail inside the step, as above.
 
 ## Every scenario has a test, every test has a scenario
 

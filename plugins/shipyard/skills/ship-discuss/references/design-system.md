@@ -40,6 +40,7 @@ When the owner wants none: `design-system none --answer "<their words>"`. Never 
 
 - Choose the values in `tokens.json`. Carry existing values over before choosing a new one. A colour role named `on-X` is the text colour on `X` and is checked for contrast against it; list other pairs under `color.pairs` (`kind: "ui"` for a border or an icon).
 - Write each section of `DESIGN-SYSTEM.md` in place of its `<!-- FILL -->` marker. A `###` heading inside a section becomes a frame of its own in the book.
+- **Look the rule up before choosing a value.** `shipyard-data ux find <word>`, then `shipyard-data ux brief <page...>` (spacing: `eight-point-grid spacing-scale-tokens`; shape: `nested-corner-radius consistent-radius-family`; targets: `touch-target-size touch-target-spacing`; type: `line-height line-length`). Say which page a value follows. A rule in `rules.json` whose number comes only from a page marked `(unverified)` rests on a draft: it can warn, never fail a screen.
 - `design-system component add <name>` for each component the first screens need. Add the ones this work needs, not a catalogue.
 - Write `prototype.json`: this project's real screens and the ways between them, then remove `draft`. Shape: `{ "start": "<screen>", "screens": { "<id>": { "title": "…", "blocks": [ … ] } } }`. Anything with `to: "<screen>"` is clickable; `to: "back"` goes back; `toast: "…"` beside a `to` shows a message on arrival. The blocks and their fields:
 
@@ -84,7 +85,7 @@ The sign-off writes the book: one HTML file, a page per section, each an open ca
 Before designing a screen against an existing system:
 
 1. `shipyard-data design-system covers <each component and value the screen needs> --story <S###>`.
-2. Something is missing, or a value no longer matches what the owner decided: bring the system up to date **for this piece of work only**. Add the component page, the value, the rule.
+2. Something is missing, or a value no longer matches what the owner decided: bring the system up to date **for this piece of work only**. Add the component page, the value, the rule. Before changing a value or a component, read the page for it (`shipyard-data ux brief <page...>`; `shipyard-data ux find <word>` to find it) and name the page beside the reason. Open the whole page (`shipyard-data ux page <page>` prints its path) only for examples.
 3. `design-system check`, then `design-system changes`: show the owner that list with the reason for each line, and record the sign-off as a new version.
 4. Anything else that looks out of date and is not needed by this work: `shipyard-data idea capture`, and leave it.
 

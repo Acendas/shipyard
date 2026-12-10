@@ -163,5 +163,18 @@
     "type": "contains",
     "pattern": "onboarding\\.json[^\\n]*CLI-owned",
     "why": "the record is read, never edited, by the session"
+  },
+  {
+    "name": "help_push_claim_matches_delivery",
+    "type": "contains",
+    "pattern": "Nothing pushed unless you allow per-story delivery once",
+    "why": "4.1 review fix (R4 #11): 'nothing pushed' is false once delivery is allowed"
+  },
+  {
+    "name": "next_up_rule_names_delivery",
+    "type": "contains",
+    "target": "plugin:project-files/rules/shipyard-next-up.md",
+    "pattern": "pushes nothing unless the owner allowed per-story delivery",
+    "why": "4.1 review fix (R4 #11): the rule installed in user projects matches delivery"
   }
 ]

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -415,5 +415,192 @@ test("a record's own ticket is explicit; a key it only mentions is a reference a
     // unlinking the record's own ticket clears it
     run(d, "tracker", "unlink", "T001", "ABC-31");
     assert.doesNotMatch(readFileSync(join(d, "spec", "tasks", "T001-x.md"), "utf8"), /^ticket:/m);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+// 4.1: the session used to compose each ticket text by hand. `tracker render` writes it in the project's ticket
+// shape, prints the same table `tracker outbox` prints, and logs the listing so the write hook's rule still holds.
+test("tracker render: writes the outbox file, prints the table, logs the listing", async () => {
+  const { outboxFiles, outboxListedAt } = await import("../bin/tracker.mjs");
+  const { renderTicket } = await import("../bin/authoring.mjs");
+  const { base, d } = fixture();
+  try {
+    mkdirSync(join(d, "spec", "epics"), { recursive: true });
+    writeFileSync(join(d, "spec", "epics", "E001-x.md"), '---\nid: E001\ntitle: "Shop: pay by card"\nstatus: proposed\nticket: "ABC-7"\nexternal_refs: ["ABC-7"]\n---\n\nAs a shopper, I want to pay by card, so that I need no cash.\n');
+    writeFileSync(join(d, "spec", "epics", "E002-y.md"), '---\nid: E002\ntitle: "Shop: refunds"\nstatus: proposed\nexternal_refs: []\n---\n\nAs a shopper, I want my money back, so that a mistake costs me nothing.\n');
+    const r = run(d, "tracker", "render", "E001", "E002");
+    assert.equal(r.status, 0, r.stderr);
+    // the file is exactly the text the ticket will be given
+    const want = (id) => renderTicket(d, id).body.trim() + "\n";
+    assert.equal(readFileSync(join(d, "tracker", "outbox", "E001.md"), "utf8"), want("E001"));
+    assert.equal(readFileSync(join(d, "tracker", "outbox", "E002.md"), "utf8"), want("E002"));
+    // the same table `tracker outbox` prints, with a row per rendered file
+    assert.match(r.stdout, /^OUTBOX · 2 text\(s\) ready for the tracker · nothing is sent before the person says go/);
+    assert.match(r.stdout, /\| 1 \| ABC-7 \(update\) \| E001 \| Shop: pay by card \| description, \d+ lines \| tracker\/outbox\/E001\.md \|/);
+    assert.match(r.stdout, /\| 2 \| new Epic \| E002 \| Shop: refunds \| description, \d+ lines \| tracker\/outbox\/E002\.md \|/);
+    assert.match(r.stdout, /NEXT \(not part of the table\)[\s\S]*Question follows\./);
+    // the render is on record, and so is the listing the write hook needs
+    const ev = events(d);
+    const rendered = ev.filter((e) => e.type === "ticket_rendered");
+    assert.deepEqual(rendered.map((e) => e.id), ["E001", "E002"]);
+    assert.equal(rendered[0].chars, want("E001").trim().length);
+    for (const f of outboxFiles(d)) assert.ok(outboxListedAt(d, f), `${f.file} is listed`);
+    // `tracker outbox` afterwards shows the same two rows (existing output unchanged)
+    const out = run(d, "tracker", "outbox").stdout;
+    assert.match(out, /\| 1 \| ABC-7 \(update\) \| E001 \|/);
+    assert.match(out, /\| 2 \| new Epic \| E002 \|/);
+    // only the row and the path are printed, never the text itself (a pasted criteria list holds the next question)
+    assert.ok(!r.stdout.includes("so that I need no cash") && !r.stderr.includes("so that I need no cash"));
+    // rendering again replaces the file; a repeated id is rendered once
+    assert.equal(run(d, "tracker", "render", "E001", "E001").status, 0);
+    assert.equal(events(d).filter((e) => e.type === "ticket_rendered").length, 3);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test("tracker render: an unknown id or no id is a usage error and writes nothing", () => {
+  const { base, d } = fixture();
+  try {
+    mkdirSync(join(d, "spec", "epics"), { recursive: true });
+    writeFileSync(join(d, "spec", "epics", "E001-x.md"), '---\nid: E001\ntitle: "Shop: pay by card"\nstatus: proposed\nexternal_refs: []\n---\n\nbody\n');
+    const none = run(d, "tracker", "render");
+    assert.equal(none.status, 2);
+    assert.match(none.stderr, /render needs at least one record id/);
+    // one good id and one unknown: nothing is written, not even for the good one
+    const bad = run(d, "tracker", "render", "E001", "E999");
+    assert.equal(bad.status, 2);
+    assert.match(bad.stderr, /E999 is not an epic, story, task or idea in this project/);
+    const outbox = join(d, "tracker", "outbox");
+    assert.equal(existsSync(outbox) ? readdirSync(outbox).length : 0, 0, "nothing written");
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test("tracker render: authoring problems are advice under the table, never a stop", () => {
+  const { base, d } = fixture();
+  try {
+    mkdirSync(join(d, "spec", "epics"), { recursive: true });
+    const long = "Shop: " + "a very long epic title that goes on and on ".repeat(4).trim();
+    writeFileSync(join(d, "spec", "epics", "E001-x.md"), `---\nid: E001\ntitle: "${long}"\nstatus: proposed\nexternal_refs: []\n---\n\n## Description\n\nPaying by card, without a story line.\n`);
+    const r = run(d, "tracker", "render", "E001");
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(existsSync(join(d, "tracker", "outbox", "E001.md")), "the text is written even though the check has advice");
+    // advice sits under the table as "to improve:" lines (the exact wording belongs to the authoring check)
+    assert.match(r.stdout, /\n  to improve: .+/);
+    assert.ok(r.stdout.indexOf("to improve:") > r.stdout.indexOf("| E001 |"), "advice comes after the row");
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+// The text of an imported ticket is its owner's. A record that says nothing of its own yet must not replace it.
+test("tracker render: an imported ticket that is not refined yet is refused, and nothing is written", () => {
+  const { base, d } = fixture();
+  try {
+    const input = join(base, "pull.json");
+    const description = "As a clerk, I want a CSV, so that I can total it.\n\n## What changes\nA button.\n\nScenario: Export\n  Given orders\n  When exporting\n  Then a file";
+    writeFileSync(input, JSON.stringify({ source: "jira", items: [
+      { key: "ABC-1", title: "Export orders", type: "Story", description },
+      { key: "ABC-2", title: "Faster reports", type: "Epic", description },
+    ] }));
+    assert.equal(run(d, "tracker", "pull", "--input", input).status, 0);
+    mkdirSync(join(d, "spec", "epics"), { recursive: true });
+    writeFileSync(join(d, "spec", "epics", "E001-x.md"), '---\nid: E001\ntitle: "Shop: pay by card"\n---\n\n## Description\n\nPaying by card.\n');
+    const r = run(d, "tracker", "render", "E001", "S001", "IDEA-001");
+    assert.equal(r.status, 3, r.stdout);
+    assert.match(r.stderr, /S001 has nothing to send yet[\s\S]*\/ship-discuss S001[\s\S]*IDEA-001 has nothing to send yet[\s\S]*nothing was written/);
+    const outbox = join(d, "tracker", "outbox");
+    assert.equal(existsSync(outbox) ? readdirSync(outbox).length : 0, 0, "not even the good one");
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test("tracker render: a file changed by hand is kept unless --replace is given", () => {
+  const { base, d } = fixture();
+  try {
+    mkdirSync(join(d, "spec", "epics"), { recursive: true });
+    const record = join(d, "spec", "epics", "E001-x.md");
+    const write = (line) => writeFileSync(record, `---\nid: E001\ntitle: "Shop: pay by card"\n---\n\n## Description\n\n${line}\n`);
+    const file = join(d, "tracker", "outbox", "E001.md");
+    write("Paying by card.");
+    assert.equal(run(d, "tracker", "render", "E001").status, 0);
+    // the record changed, the file did not: written again, also after an editor turned the line ends into CRLF
+    writeFileSync(file, readFileSync(file, "utf8").replace(/\n/g, "\r\n"));
+    write("Paying by card or phone.");
+    assert.equal(run(d, "tracker", "render", "E001").status, 0);
+    assert.match(readFileSync(file, "utf8"), /card or phone/);
+    // changed by hand: refused, and kept
+    writeFileSync(file, "My own words for the ticket.\n");
+    let r = run(d, "tracker", "render", "E001");
+    assert.equal(r.status, 3);
+    assert.match(r.stderr, /changed or written by hand[\s\S]*tracker render E001 --replace/);
+    assert.equal(readFileSync(file, "utf8"), "My own words for the ticket.\n");
+    // the table says what to run, and lists only the text (the mark render keeps is not a text to send)
+    const out = run(d, "tracker", "outbox").stdout;
+    assert.match(out, /OUTBOX · 1 text\(s\)/);
+    assert.match(out, /does not overwrite a file changed by hand unless given --replace/);
+    r = run(d, "tracker", "render", "E001", "--replace");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(readFileSync(file, "utf8"), /card or phone/);
+    assert.equal(events(d).filter((e) => e.type === "ticket_rendered").at(-1).replaced, true);
+    // a file written by hand, never rendered, is not overwritten either
+    rmSync(join(d, "tracker", "outbox"), { recursive: true, force: true });
+    mkdirSync(join(d, "tracker", "outbox"), { recursive: true });
+    writeFileSync(file, "Typed before any render.\n");
+    assert.equal(run(d, "tracker", "render", "E001").status, 3);
+    assert.equal(readFileSync(file, "utf8"), "Typed before any render.\n");
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test("tracker outbox: a new ticket is shown with the project's own ticket type name", () => {
+  const { base, d } = fixture();
+  try {
+    writeFileSync(join(d, "authoring.json"), JSON.stringify({ types: { story: "User Story" } }));
+    writeFileSync(join(d, "spec", "stories", "S001-x.md"), '---\nid: S001\ntitle: "Shop: pay by card"\n---\n\nAs a shopper, I want to pay by card, so that I need no cash.\n');
+    const r = run(d, "tracker", "render", "S001");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /\| new User Story \| S001 \|/);
+    assert.match(run(d, "tracker", "outbox").stdout, /\| new User Story \| S001 \|/);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test("tracker render: old ticket text left behind by a re-pull is never sent back", () => {
+  const { base, d } = fixture();
+  try {
+    const input = join(base, "pull.json");
+    const pullWith = (description) => {
+      writeFileSync(input, JSON.stringify({ items: [{ key: "ABC-1", title: "Export", type: "Story", description }] }));
+      assert.equal(run(d, "tracker", "pull", "--input", input).status, 0);
+    };
+    pullWith("Intro\n\n## What changes\nOld text");
+    pullWith("New text");
+    const r = run(d, "tracker", "render", "S001");
+    assert.equal(r.status, 3, r.stdout);
+    assert.match(r.stderr, /S001 (has a code block that never closes|has nothing to send yet)/);
+    assert.equal(existsSync(join(d, "tracker", "outbox", "S001.md")), false);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+// authoring.json is CLI-owned, so a broken one that blocked approval would leave no way through.
+test("a corrupt authoring.json does not block an approval", () => {
+  const { base, d } = fixture();
+  try {
+    writeFileSync(join(d, "spec", "stories", "S001-x.md"), '---\nid: S001\ntitle: "Cart: totals include tax"\nstatus: proposed\nepic: ""\n---\n\nAs a shopper, I want tax, so that I know.\n\n## Paths\n\n| Ending | Covered by |\n|---|---|\n| ok | @AC-1 |\n\n```gherkin\n  @AC-1 @e2e\n  Scenario: Tax is added\n    Given a cart of 10.00\n    When opened\n    Then the total shows 10.80\n```\n');
+    writeFileSync(join(d, "authoring.json"), "{");
+    const r = run(d, "story", "set-status", "S001", "approved");
+    assert.equal(r.status, 0, r.stderr);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test("4.1: a re-pull replaces the whole pulled section, also when the old text held headings of its own", () => {
+  const { base, d } = fixture();
+  try {
+    const input = join(base, "pull.json");
+    const item = (description) => ({ source: "jira", items: [{ key: "ABC-7", title: "Refund a paid order", type: "Story", status: "To Do", description }] });
+    writeFileSync(input, JSON.stringify(item("Intro.\n\n## What changes\n\nOLD-TICKET-TEXT about refunds.\n\n## Notes\n\nOLD-NOTES")));
+    assert.equal(run(d, "tracker", "pull", "--input", input).status, 0);
+    writeFileSync(input, JSON.stringify(item("NEW-TICKET-TEXT only.")));
+    const r = run(d, "tracker", "pull", "--input", input);
+    assert.equal(r.status, 0, r.stderr);
+    const text = readFileSync(join(d, "spec", "stories", stories(d)[0]), "utf8");
+    assert.match(text, /NEW-TICKET-TEXT/);
+    // before the fix the section ended at the first "## " inside the fence, and the old tail stayed as the record's own text
+    assert.doesNotMatch(text, /OLD-TICKET-TEXT|OLD-NOTES/);
+    assert.equal(text.split("## Upstream ticket").length, 2, "one pulled section");
   } finally { rmSync(base, { recursive: true, force: true }); }
 });

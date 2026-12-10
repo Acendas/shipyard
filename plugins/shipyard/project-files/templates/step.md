@@ -12,6 +12,14 @@ dependencies: []       # only the steps this one truly waits for: each entry len
 # person_task: ""          # one line: what the person does
 # person_minutes: 10       # optional
 # person_where: ""         # optional, e.g. the device: groups the end-of-sprint checks into one sitting
+# --- 4.1: the step as a node of the plan graph (all optional; a step with none of them works as before) ---
+# unit: true               # a one-file unit small enough for the light model: exact file, exact signatures, no decisions left
+# foundation: true         # shared base other steps build on; its wave is a milestone (build and suite run there)
+# gives: ["src/cart.ts#addItem(cart: Cart, item: Item): Cart"]     # what this step defines, as "path#name(signature)"
+# uses: ["src/money.ts#add(a: Money, b: Money): Money"]            # what it relies on; the step that gives it is in dependencies
+# proved_by: [AC-1]        # on a unit: the criteria whose test proves it (the story's test step writes that test)
+# proves: [AC-1, AC-2]     # on the story's test step: the criteria whose tests it writes, from the spec, before the code is read
+# rules: ["project-api", "ux:touch-target-size"]   # rules this step must honour: .claude/rules/<name>.md, or ux:<page> (shipyard-data ux brief <page>)
 touches: []            # the files this step changes; "path#part" when another step of the same wave changes the same file
 external_refs: []           # links to external systems: "JIRA-123", "GH-456", "https://..."
 created: null

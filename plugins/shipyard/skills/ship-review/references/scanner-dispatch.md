@@ -16,7 +16,7 @@ The default review path is:
 Run all read-only review scanners before dispatching any fixer. The code-review scanner may split high-stakes concerns into parallel dispatches:
 
 - security
-- bugs / silent-failures / data
+- bugs / scale / silent-failures / data
 - patterns / tests
 - spec compliance
 - quality-gate gaps
@@ -35,6 +35,7 @@ Normalize all scanner returns into `<SHIPYARD_DATA>/sprints/current/REVIEW-FINDI
     {
       "id": "R001",
       "title": "Session expiry path can silently fail",
+      "case": "<the input or situation, and the wrong result>",
       "severity": "high",
       "files": ["src/auth/session.ts", "tests/auth/session.test.ts"],
       "required_validation": ["npm test -- auth"],

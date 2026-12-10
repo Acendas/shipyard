@@ -135,5 +135,19 @@
     "type": "contains",
     "pattern": "Render before asking",
     "why": "S016/P064: capability skill keeps only the short reminder; full doctrine printed at startup (CANONICAL_STARTUP_RULES)."
+  },
+  {
+    "name": "code_only_wave_proof_is_the_milestone",
+    "type": "contains",
+    "target": "ref:invariants.md",
+    "pattern": "Those collapsed ticks are expected and prove nothing by themselves; the proof of this wave's code is the next milestone's run",
+    "why": "4.1: a collapsed build/test tick is never read as a test pass"
+  },
+  {
+    "name": "code_only_wave_keyed_on_cli",
+    "type": "contains",
+    "target": "ref:invariants.md",
+    "pattern": "A missing capture is never a pass: only the CLI's word that the wave is code-only",
+    "why": "a gate keyed on 'no capture passed' would turn a lost capture into a pass"
   }
 ]

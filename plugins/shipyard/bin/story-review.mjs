@@ -13,7 +13,16 @@
  *     → event `story_review_dispositioned` (a `changes` verdict is settled only once dispositioned).
  *   check [--sprint <id>] [--json]
  *     → one line per story in SPRINT.md: steps done/total, verdict, disposition, settled?;
- *       exit 3 naming stories that are COMPLETE (every step done or parked) but not settled.
+ *       exit 3 naming stories that are COMPLETE (every step done or parked) but not settled;
+ *       a story held until the next milestone is listed as held and does not fail the check.
+ *
+ * Review after green (4.1): a story whose steps were deferred (code only, the
+ * test runs at a milestone) is not reviewed until a milestone test run that
+ * held its code went green, on record, after its last deferred return
+ * (milestoneGreenFor; the owner's `milestone_green_accepted` stands in for a
+ * run that cannot be recorded). Until then `record` refuses and
+ * `check` lists the story as held, not unsettled. The terminal rule is not
+ * relaxed: a held story is still not settled there.
  *
  * Settled = verdict approve, or verdict changes with a later disposition.
  * The terminal gate and sprint-complete invariant 9 use the same `storySettled`
@@ -29,6 +38,7 @@ import { eventMatches, inSprintWindow, isBuilderRecord, isStoryId, WAVE_UNIT_ID_
 import { parseFlags } from "./cli-flags.mjs";
 import { readExecuteCodeReview, readExecuteDesignReview } from "./config-read.mjs";
 import { readDesign } from "./design.mjs";
+import { isMilestoneWave, milestoneGreenFor, GREEN_ACCEPTED_EVENT } from "./milestone.mjs";
 
 export const LEDGER_BASENAME = ".story-reviews.json";
 const VERDICTS = ["approve", "changes"];
@@ -94,10 +104,40 @@ export function stepOwners(dataDir, stepIds) {
   return owners;
 }
 
+/**
+ * Has the story's code been built and tested at a milestone? A read failure
+ * answers false: a review must never be recorded on code nobody tested.
+ */
+function greenFor(dataDir, story) {
+  try { return milestoneGreenFor(dataDir, story) === true; } catch { return false; }
+}
+
+/**
+ * Where the story's code is next built and tested, in words for a refusal.
+ * The same rule milestoneGreenFor uses: a milestone wave at or after the last
+ * wave holding one of the story's steps, else the sprint's full suite. An
+ * earlier wave's run never held this story's code.
+ */
+function nextMilestone(dataDir, info, story) {
+  const waves = info?.waves ?? [];
+  const stepIds = waves.flatMap((w) => w.tasks);
+  const owners = stepOwners(dataDir, stepIds);
+  const mine = waves.filter((w) => w.tasks.some((t) => owners.get(t)?.story === story)).map((w) => w.wave);
+  const last = mine.length ? Math.max(...mine) : null;
+  if (last !== null) {
+    for (const w of waves.map((x) => x.wave).filter((n) => n >= last).sort((a, b) => a - b)) {
+      let milestone = false;
+      try { milestone = isMilestoneWave(dataDir, w) === true; } catch { milestone = false; }
+      if (milestone) return `the tests of wave ${w} (wave_${w}_tests), with a green test run on record`;
+    }
+  }
+  return "the sprint's full suite (sprint_full_tests), with a green test run on record";
+}
+
 /** Per-story status for the current sprint. Pure over inputs read from disk. */
 export function computeStoryReviewStatus(dataDir, { sprint = null } = {}) {
   const info = sprintInfo(dataDir);
-  if (!info) return { sprint: null, stories: [], unsettled: [] };
+  if (!info) return { sprint: null, stories: [], unsettled: [], held: [] };
   const sprintId = sprint ?? info.id;
   const stepIds = info.waves.flatMap((w) => w.tasks);
   const owners = stepOwners(dataDir, stepIds);
@@ -107,9 +147,17 @@ export function computeStoryReviewStatus(dataDir, { sprint = null } = {}) {
     const done = mine.filter((s) => ["done", "blocked", "needs-attention"].includes(owners.get(s)?.status));
     const { verdict, settled } = storySettled(events, story, sprintId);
     const complete = mine.length > 0 && done.length === mine.length;
-    return { story, steps: mine.length, done: done.length, complete, verdict, settled };
+    // Held: complete but its code waits for a milestone's tests, so it cannot
+    // be reviewed yet. It is owed a review, not missing one.
+    const held = complete && !settled && !greenFor(dataDir, story);
+    return { story, steps: mine.length, done: done.length, complete, verdict, settled, held };
   });
-  return { sprint: sprintId, stories: rows, unsettled: rows.filter((r) => r.complete && !r.settled).map((r) => r.story) };
+  return {
+    sprint: sprintId,
+    stories: rows,
+    unsettled: rows.filter((r) => r.complete && !r.settled && !r.held).map((r) => r.story),
+    held: rows.filter((r) => r.held).map((r) => r.story),
+  };
 }
 
 function usage(msg) {
@@ -137,6 +185,17 @@ export function main(dataDir, args = []) {
     const gaps = o.gaps === undefined ? null : Number(o.gaps);
     if (gaps !== null && (!Number.isInteger(gaps) || gaps < 0)) usage("--gaps must be a non-negative integer");
     if (o.head !== undefined && !/^[0-9a-fA-F]{7,40}$/.test(o.head)) usage("--head must be a 7-40 hex sha");
+    // 4.1: review after green. A deferred story's code was written without a
+    // build or a test; reviewing it before a milestone ran its tests would
+    // approve code nobody has seen work.
+    if (!greenFor(dataDir, story)) {
+      process.stderr.write(
+        `shipyard-data story-review: ${story}'s code has not been built and tested yet — its review waits for the next milestone, ${nextMilestone(dataDir, info, story)}. ` +
+          "Green means every configured test command (test_commands.*) run inside that stage ended green through `shipyard-logcap run`, in the project's own checkout with its changes committed (a run on a changed tree, or in a worktree, leaves no proof). Record the review after that run. " +
+          `If this project's test runs cannot be recorded that way, the owner's word stands in for the record: \`shipyard-data events emit ${GREEN_ACCEPTED_EVENT} sprint=${sprintId} reason="<the owner's words>"\` after the story's steps came back.\n`,
+      );
+      process.exit(3);
+    }
     if (o.code !== undefined && !["CLEAN", "FINDINGS"].includes(o.code)) usage("--code must be CLEAN or FINDINGS");
     const codeFindings = o["code-findings"] === undefined ? null : Number(o["code-findings"]);
     if (codeFindings !== null && (!Number.isInteger(codeFindings) || codeFindings < 0)) usage("--code-findings must be a non-negative integer");
@@ -211,7 +270,8 @@ export function main(dataDir, args = []) {
     else {
       if (!r.sprint) process.stdout.write("no current sprint\n");
       for (const s of r.stories) {
-        process.stdout.write(`${s.story}: steps ${s.done}/${s.steps}${s.complete ? " complete" : ""}; review ${s.verdict ?? "none"}${s.settled ? " (settled)" : s.verdict ? " (unsettled)" : ""}\n`);
+        const state = s.settled ? " (settled)" : s.held ? " (held until the next milestone)" : s.verdict ? " (unsettled)" : "";
+        process.stdout.write(`${s.story}: steps ${s.done}/${s.steps}${s.complete ? " complete" : ""}; review ${s.verdict ?? "none"}${state}\n`);
       }
     }
     if (r.unsettled.length) {

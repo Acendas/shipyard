@@ -6,7 +6,7 @@ Every Shipyard task has a `kind:` field in its frontmatter. The `kind:` determin
 
 | Kind | Executor | "Done" means | Required fields |
 |---|---|---|---|
-| `feature` (default) | `dispatching-task-loop` | Atomic commit containing impl + tests (Red → Green → Refactor) | `acceptance_probe:` + `First failing test:` in Technical Notes |
+| `feature` (default) | `dispatching-task-loop` | Atomic commit containing impl + tests (Red → Green → Refactor); in the milestone cut, a unit's or test step's commit, proven at the next milestone | `acceptance_probe:` + `First failing test:` in Technical Notes, or one milestone marker and no probe (below) |
 | `operational` | `dispatching-operational-task` | `verify_output:` points at a non-empty logcap capture from a passing run | `verify_command:` |
 | `research` | `dispatching-research-task` | `research_output:` points at a findings doc under `<SHIPYARD_DATA>/research/` | — |
 
@@ -23,9 +23,13 @@ acceptance_probe: |
   <single smoke command that proves this task's wiring>
 ```
 
-The task body must also include a Technical Notes entry beginning with `First failing test:` so the builder knows what RED means before implementation. Without `acceptance_probe:`, `dispatching-task-loop` refuses to dispatch the task.
+The task body must also include a Technical Notes entry beginning with `First failing test:` so the builder knows what RED means before implementation. Without `acceptance_probe:` (or one milestone marker, below), `dispatching-task-loop` refuses to dispatch the task.
 
 Don't use this kind when the work is primarily "run something and respond to output" — that's `operational`.
+
+### Units, test steps and foundation steps are `kind: feature` (4.1)
+
+There is no unit kind. A unit is `kind: feature` with `unit: true` (one file, `effort: S`, `proved_by:`, `gives:` / `uses:`); a test step is `kind: feature` with `proves:`; a shared base is `kind: feature` with `foundation: true`. None of them has an `acceptance_probe:`. **Why:** routing sends an unknown kind up to the think tier and three dispatch paths read `kind:`; a marker on a feature step keeps all of them as they are. `shipyard-data milestone status` counts, per wave, the steps checked at a milestone (`deferred`) and those that prove themselves; a feature step with no probe and no marker is not deferred and is refused like before. The cut is in `wave-decomposition.md` § "Which cut".
 
 ## `kind: operational`
 

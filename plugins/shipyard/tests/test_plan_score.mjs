@@ -29,7 +29,7 @@ function fixture(execution = "") {
 const run = (d, ...args) => spawnSync("node", [CLI, ...args, "--data-dir", d], { encoding: "utf8" });
 
 test("the score: steps, waves, the widest wave and the longest chain of steps that must wait for each other", () => {
-  const f = fixture();
+  const f = fixture("  impact_map: false\n"); // the shape of the plan is under test, not the impact maps
   try {
     f.step("P001", { touches: ["src/a.c"] }); f.step("P002", { touches: ["src/b.c"] }); f.step("P003", { touches: ["src/c.c"], effort: "M" });
     f.step("P004", { deps: ["P001"], touches: ["src/d.c"] }); f.step("P005", { deps: ["P004", "P003"], touches: ["src/e.c"] });
@@ -50,7 +50,7 @@ test("the score: steps, waves, the widest wave and the longest chain of steps th
 });
 
 test("a step that sits later than its dependencies require is a problem, and so is one that waits for its own wave", () => {
-  const f = fixture();
+  const f = fixture("  impact_map: false\n"); // the shape of the plan is under test, not the impact maps
   try {
     f.step("P001", { touches: ["src/a.c"] }); f.step("P002", { touches: ["src/b.c"] }); f.step("P003", { deps: ["P001"], touches: ["src/c.c"] });
     f.sprint([["P001"], ["P002"], ["P003"]]); // P002 waits for nothing; P003 only for wave 1
@@ -125,10 +125,14 @@ test("the gate: a story cannot enter a sprint whose plan has a problem; the owne
     // a story that is not in this sprint is not held by its plan
     assert.equal(run(f.d, "story", "set-status", "S002", "in-progress").status, 0);
     f.step("P002", { touches: ["src/b.c"] });
+    // 4.1: the gate also wants the story's impact map
+    r = run(f.d, "story", "set-status", "S001", "in-progress");
+    assert.equal(r.status, 3); assert.match(r.stderr, /impact: S001 has no impact map/);
+    assert.equal(run(f.d, "impact", "record", "--story", "S001", "--none", "two new files nothing else reads").status, 0);
     r = run(f.d, "story", "set-status", "S001", "in-progress");
     assert.equal(r.status, 0, r.stderr);
   } finally { rmSync(f.base, { recursive: true, force: true }); }
-  const g = fixture("  parallel_plan: false\n");
+  const g = fixture("  parallel_plan: false\n  impact_map: false\n");
   try {
     g.story("S001", "approved"); g.step("P001", { touches: ["src/a.c"] }); g.step("P002", { touches: ["src/a.c"] }); g.sprint([["P001", "P002"]]);
     assert.deepEqual(planGateProblems(g.d), []);

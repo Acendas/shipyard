@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { atomicWrite, EVENTS_LOG_NAME, logEvent, withLockfile } from "./_hook_lib.mjs";
 import { readExecutionIsolation, normalizeIsolationToken, readDispatchOrder } from "./config-read.mjs";
+import { stepVerify } from "./milestone.mjs";
 
 const QUEUE_BASENAME = ".worker-queue.json";
 const DEFAULT_TTL_SECONDS = 30 * 60;
@@ -417,6 +418,18 @@ function validateArtifact(dataDir, task, result) {
   }
   const status = normalizeStatus(artifact.status);
 
+  // A deferred return (4.1) has no probe exit code: its test runs at the next
+  // milestone. The artifact's own claim is not trusted; the step must still be
+  // one the CLI defers, and any doubt refuses (a refusal never logs proof).
+  const deferred = artifact.verify === "deferred";
+  if (deferred) {
+    let mode = "step";
+    try { mode = stepVerify(dataDir, task.id); } catch { mode = "step"; }
+    if (mode !== "deferred") {
+      throw Object.assign(new Error(`shipyard-data queue complete: result artifact says verify deferred, but ${task.id} proves itself (it is not a step whose test runs at the next milestone); return it with probe_exit_code 0`), { exitCode: 3 });
+    }
+  }
+
   // capture_file is optional (4.9.2): the artifact itself carries output_tail,
   // and the CLI-written return (`task-return`) never set the field, so every
   // builder return failed this check unless the builder hand-edited its file.
@@ -426,12 +439,14 @@ function validateArtifact(dataDir, task, result) {
   if (status === "COMPLETE") required.push("commit_sha");
   const missing = required.filter((field) => {
     if (field === "escalation_code") return artifact[field] === undefined;
+    if (field === "probe_exit_code" && deferred) return artifact[field] === undefined || artifact[field] === "";
     return artifact[field] === undefined || artifact[field] === null || artifact[field] === "";
   });
   if (missing.length) {
     throw Object.assign(new Error(`shipyard-data queue complete: result artifact missing required field(s): ${missing.join(", ")}`), { exitCode: 3 });
   }
-  if (!Number.isInteger(Number(artifact.probe_exit_code))) {
+  const noProbe = deferred && artifact.probe_exit_code === null;
+  if (!noProbe && (artifact.probe_exit_code === null || !Number.isInteger(Number(artifact.probe_exit_code)))) {
     throw Object.assign(new Error("shipyard-data queue complete: result artifact probe_exit_code must be an integer"), { exitCode: 3 });
   }
   if (typeof artifact.output_tail !== "string" || artifact.output_tail.trim() === "") {

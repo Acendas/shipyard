@@ -29,6 +29,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWrite, logEvent, withLockfile } from "./_hook_lib.mjs";
+import { displayIds, showId, ticketOf } from "./display-id.mjs";
 
 export const VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
 const FINISHED = new Set(["done", "deployed", "released", "landed"]);
@@ -189,6 +190,9 @@ export function versionView(dataDir, name) {
  */
 export function sprintReadiness(dataDir, name) {
   const out = { ready: [], not_ready: [], building: [], closed: [] };
+  const tix = displayIds(dataDir);
+  // `ticket` rides beside `id` only when the story has one.
+  const tk = (id) => (ticketOf(tix, id) ? { ticket: ticketOf(tix, id) } : {});
   for (const it of items(dataDir)) {
     if (it.version !== name || it.kind !== "story") continue;
     let block = "";
@@ -196,24 +200,25 @@ export function sprintReadiness(dataDir, name) {
     if (GONE.has(it.status)) {
       const into = (block.match(/^replaced_by:[ \t]*\[([^\]]*)\]/m) || [])[1]?.split(",").map((x) => unq(x.trim())).filter(Boolean) ?? [];
       const reason = scalar(block, "status_reason");
-      out.closed.push({ id: it.id, why: into.length ? `merged into ${into.join(", ")}` : reason || it.status });
+      out.closed.push({ id: it.id, ...tk(it.id), why: into.length ? `merged into ${into.join(", ")}` : reason || it.status });
     } else if (FINISHED.has(it.status)) continue;
-    else if (it.status === "approved") out.ready.push({ id: it.id, points: it.points });
+    else if (it.status === "approved") out.ready.push({ id: it.id, ...tk(it.id), points: it.points });
     else if (it.status === "in-progress") out.building.push(it.id);
-    else out.not_ready.push({ id: it.id, why: /^refined:[ \t]*false\b/m.test(block) ? "not refined yet" : "not approved yet" });
+    else out.not_ready.push({ id: it.id, ...tk(it.id), why: /^refined:[ \t]*false\b/m.test(block) ? "not refined yet" : "not approved yet" });
   }
   return out;
 }
-const readinessLines = (r) => {
+const readinessLines = (r, tix = new Map()) => {
+  const sh = (id) => showId(tix, id);
   if (!r.ready.length && !r.not_ready.length && !r.closed.length && !r.building.length) return [];
   const L = ["", "For a sprint:"];
-  if (r.ready.length) L.push(`  ready (${r.ready.length}, ${r.ready.reduce((n, x) => n + x.points, 0)} pts): ${r.ready.map((x) => x.id).join(", ")}`);
-  if (r.building.length) L.push(`  in a sprint (${r.building.length}): ${r.building.join(", ")}`);
+  if (r.ready.length) L.push(`  ready (${r.ready.length}, ${r.ready.reduce((n, x) => n + x.points, 0)} pts): ${r.ready.map((x) => sh(x.id)).join(", ")}`);
+  if (r.building.length) L.push(`  in a sprint (${r.building.length}): ${r.building.map(sh).join(", ")}`);
   for (const why of [...new Set(r.not_ready.map((x) => x.why))]) {
     const ids = r.not_ready.filter((x) => x.why === why).map((x) => x.id);
-    L.push(`  not ready (${ids.length}): ${ids.join(", ")}: ${why}${why === "not refined yet" ? ` (/ship-discuss ${ids.join(" ")})` : ""}`);
+    L.push(`  not ready (${ids.length}): ${ids.map(sh).join(", ")}: ${why}${why === "not refined yet" ? ` (/ship-discuss ${ids.join(" ")})` : ""}`);
   }
-  for (const c of r.closed) L.push(`  closed: ${c.id}: ${c.why}`);
+  for (const c of r.closed) L.push(`  closed: ${sh(c.id)}: ${c.why}`);
   return L;
 };
 
@@ -271,7 +276,8 @@ export function main(dataDir, args = []) {
       const w = versionView(dataDir, name);
       if (!w) { process.stderr.write(`shipyard-data version: no version "${name}"\n`); process.exit(3); }
       const ready = sprintReadiness(dataDir, name);
-      if (o.json) { process.stdout.write(JSON.stringify({ ...w, rows: w.rows.map(({ path: _p, ...r }) => r), open: w.open.map((r) => r.id), done: w.done.map((r) => r.id), not_refined: w.not_refined.map((r) => r.id), for_sprint: ready }) + "\n"); return; }
+      const tix = displayIds(dataDir);
+      if (o.json) { process.stdout.write(JSON.stringify({ ...w, rows: w.rows.map(({ path: _p, ...r }) => (ticketOf(tix, r.id) ? { ...r, ticket: ticketOf(tix, r.id) } : r)), open: w.open.map((r) => r.id), done: w.done.map((r) => r.id), not_refined: w.not_refined.map((r) => r.id), for_sprint: ready }) + "\n"); return; }
       const v = w.version, L = [];
       L.push(`VERSION ${v.name}${v.title ? ` — ${v.title}` : ""} · ${v.status}${v.released_at ? ` ${v.released_at}` : ""}${v.target_date ? ` · expected ${v.target_date}` : ""}`);
       L.push(`${bar(w.done.length, w.done.length + w.open.length)} ${w.done.length}/${w.done.length + w.open.length} items done · ${w.points.done}/${w.points.total} points`);
@@ -279,10 +285,11 @@ export function main(dataDir, args = []) {
         const rows = w.rows.filter((r) => r.kind === kind);
         if (!rows.length) continue;
         L.push("", `${label}:`);
-        for (const r of rows) L.push(`  ${r.id.padEnd(9)} ${String(r.status || "?").padEnd(12)} ${r.kind === "story" ? `${String(r.points).padStart(2)} pts  ` : ""}${r.title}${r.inherited ? `  (from ${r.epic})` : ""}`);
+        const idWidth = rows.some((r) => ticketOf(tix, r.id)) ? Math.max(9, ...rows.map((r) => showId(tix, r.id).length)) : 9; // a ticket key is wider than E001
+        for (const r of rows) L.push(`  ${showId(tix, r.id).padEnd(idWidth)} ${String(r.status || "?").padEnd(12)} ${r.kind === "story" ? `${String(r.points).padStart(2)} pts  ` : ""}${r.title}${r.inherited ? `  (from ${r.epic})` : ""}`);
       }
       if (!w.rows.length) L.push("", "Nothing is in this version yet.");
-      L.push(...readinessLines(ready));
+      L.push(...readinessLines(ready, tix));
       L.push("", "Release checks:");
       if (!v.checks.length) L.push("  (none listed; add what a finished item does not cover to the version file)");
       for (const c of v.checks) L.push(`  ${c.n}. [${c.done ? "x" : " "}] ${c.text}`);
@@ -366,16 +373,17 @@ export function main(dataDir, args = []) {
       const w = versionView(dataDir, name);
       if (!w) { process.stderr.write(`shipyard-data version: no version "${name}"\n`); process.exit(3); }
       if (w.version.status === "released") { process.stdout.write(`${name} is already released (${w.version.released_at})\n`); return; }
+      const tix = displayIds(dataDir);
       const why = [];
-      if (w.open.length) why.push(`${w.open.length} item(s) are not finished (${w.open.map((r) => `${r.id} ${r.status}`).join(", ")}): finish them, or move them openly to the next version (shipyard-data version set <next> <id> --reason "...")`);
-      if (w.not_refined.length) why.push(`${w.not_refined.length} item(s) were never broken down (${w.not_refined.map((r) => r.id).join(", ")}): move them to the next version or take them out`);
+      if (w.open.length) why.push(`${w.open.length} item(s) are not finished (${w.open.map((r) => `${showId(tix, r.id)} ${r.status}`).join(", ")}): finish them, or move them openly to the next version (shipyard-data version set <next> <id> --reason "...")`);
+      if (w.not_refined.length) why.push(`${w.not_refined.length} item(s) were never broken down (${w.not_refined.map((r) => showId(tix, r.id)).join(", ")}): move them to the next version or take them out`);
       const openChecks = w.version.checks.filter((c) => !c.done);
       if (openChecks.length) why.push(`${openChecks.length} release check(s) are open (${openChecks.map((c) => `${c.n}. ${c.text}`).join("; ")}): shipyard-data version check ${name} <n> --answer "..."`);
       if (why.length) { process.stderr.write(`shipyard-data version: ${name} cannot be released yet:\n  - ${why.join("\n  - ")}\n`); process.exit(3); }
       const v = readVersion(dataDir, name);
       atomicWrite(versionPath(dataDir, name), `${v.fm.open}${setScalar(setScalar(v.fm.block, "status", "released"), "released_at", JSON.stringify(today()))}${v.fm.close}${v.fm.rest}`);
       try { logEvent(dataDir, "version_released", { version: name, items: w.done.length, points: w.points.done }); } catch { /* best-effort */ }
-      process.stdout.write(`${name} released: ${w.done.length} item(s), ${w.points.done} points\n${w.done.map((r) => `  ${r.id}  ${r.title}`).join("\n")}\n`);
+      process.stdout.write(`${name} released: ${w.done.length} item(s), ${w.points.done} points\n${w.done.map((r) => `  ${showId(tix, r.id)}  ${r.title}`).join("\n")}\n`);
       return;
     }
     usage(`unknown subcommand "${sub ?? ""}"`);

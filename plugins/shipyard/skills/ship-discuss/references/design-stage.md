@@ -26,6 +26,19 @@ Run `shipyard-data ui doctor`. With `ui.adapter: none` and a UI story on the tab
 ## Step D1: Prototype on the Claude Design artifact
 
 - **The design system comes first.** `shipyard-data design-system show` prints the project's values, components and rules; design **within** them. No decision on record, or the system lacks what this screen needs: settle that before the prototype, by the design-system reference the command pointed you to (define, adopt, or the owner's "none"; `design-system covers` for a system that is behind). A prototype that invents a second button style is a defect, not a design.
+- **Look up the rule; do not recall it.** Before you design or review a screen, find the page and read its rule:
+  `shipyard-data ux find <word>` lists pages, `shipyard-data ux brief <page...>` prints each rule and its key numbers, and `shipyard-data ux page <page>` prints the file's path (Read it only for its examples or checklists).
+
+  | Job | `ux brief` these |
+  |---|---|
+  | Button and target sizes | `touch-target-size touch-target-spacing fitts-law` |
+  | Spacing a screen | `eight-point-grid internal-external-spacing-rule spacing-scale-tokens` |
+  | Corners, cards, nested shapes | `nested-corner-radius consistent-radius-family` |
+  | Text readability | `line-height line-length` |
+  | Too many options | `hicks-law choice-overload` |
+  | Review a screen | `nielsen-10-usability-heuristics` |
+
+  Name the page behind a design call ("inner radius = outer minus padding, `nested-corner-radius`"). The pages are drafts: a number marked `(unverified)` is never presented as fact, and a draft page can warn about a screen but never fail it. The project's own design system wins over a page. A step that must honour a page lists it in its frontmatter as `rules: ["ux:<page>"]` (`ux:touch-target-size`); the plan gate refuses a `ux:` name that is not a bundled page.
 - **Prototype on a Claude Design artifact** (`Artifact` tool, `action: "quickstart"`, `intent: "design"`; a Design canvas for the screens, drawn with the design system's values — follow the `design-handbook` skill when it is listed). The artifact is where the user looks at and reacts to the design: give them the artifact link, iterate on the canvas from their comments, and keep the artifact private — **Never publish an artifact without the user's explicit confirmation**; do not use `DesignSync`.
 - Only when the `Artifact` tool is not available in the session (say so in one line) fall back to an HTML mock-up written with the Write tool under `<SHIPYARD_DATA>/ui/<S###>/mock.html`, rendered to a PNG for the user to open. Serve nothing from the user's repo and leave no files in it (no `.playwright-mcp/`, no stray servers).
 - Give every element the user will later verify a **stable id** (`data-testid` or an `id`), and write them into the story's Interface section: the component-level verification (`shipyard-data ui verify --level component`) addresses elements by these ids.

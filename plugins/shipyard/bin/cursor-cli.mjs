@@ -69,13 +69,21 @@ import {
   sprintStoryIds,
 } from "./terminal-gate.mjs";
 import { writeProgress } from "./progress-render.mjs";
-import { hasConfiguredCommand, readMaxSessionMinutes, readPresumedDeadMinutes, readRefactorScope, readPatchWaveTests, readOverlapWaves, readExecutionIsolation, readTriageSprintFindings } from "./config-read.mjs";
+import { effectiveVerifyMode, hasConfiguredCommand, readMaxSessionMinutes, readPresumedDeadMinutes, readRefactorScope, readPatchWaveTests, readOverlapWaves, readExecutionIsolation, readTriageSprintFindings } from "./config-read.mjs";
 import { sprintFindings } from "./sprint-findings.mjs";
 import { checkReviewDocument } from "./review-pack.mjs";
 import { detectPresumedDeadForDataDir } from "./presumed-dead.mjs";
 import { evaluateSessionBudget } from "./session-budget.mjs";
 import { reconcileSessionClock } from "./session-clock.mjs";
 import { readyOwed, readySettled } from "./build-gate.mjs";
+import { milestoneSkips } from "./milestone.mjs";
+
+/** Edges of the sprint end that only milestone mode may take (4.1, review after green). */
+const MILESTONE_ONLY_EDGES = new Set([
+  "sprint_full_tests->sprint_code_review",
+  "sprint_code_review->sprint_full_tests",
+  "sprint_tests_fix_iter->sprint_code_review",
+]);
 
 const CURSOR_FILE = {
   "ship-execute": "EXECUTE-CURSOR.md",
@@ -595,13 +603,20 @@ export function cursorAdvance(dataDir, pipelineArg, stage, rest, { now = new Dat
       const key = normalizeStage(pipeline, v)?.key;
       const allowed = collapsibleKeys(dataDir);
       const waveNo = Number((/^wave_(\d+)_/.exec(v) ?? [])[1]);
-      const fixWave = (key === "wave_tests" || key === "wave_build") && Number.isInteger(waveNo) && fixOnlyWave(dataDir, waveNo);
-      if (!key || (!allowed.has(key) && !fixWave)) {
+      // A wave's build and tests may also be skipped when every step of the
+      // wave is code-only and left its proof to the next milestone (4.1,
+      // execution.verify: milestone). Its code is built and tested at the
+      // milestone; running a build and suite here would only re-prove nothing.
+      const laneKey = key === "wave_tests" || key === "wave_build";
+      const fixWave = laneKey && Number.isInteger(waveNo) && fixOnlyWave(dataDir, waveNo);
+      const codeOnlyWave = laneKey && Number.isInteger(waveNo) && !fixWave && milestoneSkips(dataDir, waveNo);
+      if (!key || (!allowed.has(key) && !fixWave && !codeOnlyWave)) {
         usageFail(
           `cursor advance: --via ${v} is not collapsible in this project. Collapsing emits its ` +
             `pipeline_tick_completed event — which downstream gates read as proof the stage ran — so a stage ` +
             `may only be chained when its command/agent is unconfigured and it genuinely does nothing. ` +
-            `Collapsible here: ${[...allowed].join(", ") || "(none)"}; and the build and tests of a wave made only of fix steps. Advance to ${v} on its own tick.`,
+            `Collapsible here: ${[...allowed].join(", ") || "(none)"}; the build and tests of a wave made only of fix steps; ` +
+            `and the build and tests of a wave whose steps are all code-only, waiting for the next milestone (execution.verify: milestone, no foundation step in the wave). Advance to ${v} on its own tick.`,
         );
       }
     }
@@ -659,6 +674,18 @@ export function cursorAdvance(dataDir, pipelineArg, stage, rest, { now = new Dat
         gateFail(`cursor advance refused — illegal stage transition`, [
           verdict.reason,
           ...(via.length > 0 ? [`(hop ${hopFrom ?? "(fresh)"} → ${hopTo} of chain ${[from ?? "(fresh)", ...chain].join(" → ")})`] : []),
+          "If this is deliberate recovery (crash mid-pipeline, hand-repair), re-run with --force. The evidence gates still apply.",
+        ]);
+      }
+      // The review-after-green edges (4.1) exist for milestone mode only. In
+      // step mode every step proved itself, and these edges would let the
+      // sprint end skip its refactor and full build (code review straight
+      // back to the suite).
+      const edgeKey = `${normalizeStage(pipeline, hopFrom)?.key ?? hopFrom}->${normalizeStage(pipeline, hopTo)?.key ?? hopTo}`;
+      if (pipeline === "ship-execute" && MILESTONE_ONLY_EDGES.has(edgeKey) && effectiveVerifyMode(dataDir) !== "milestone") {
+        gateFail(`cursor advance refused — ${hopFrom} → ${hopTo} is a milestone-mode edge`, [
+          "This project is on the per-step cycle (execution.verify: step, or no test command configured; `shipyard-data milestone status` says why).",
+          "Take the step-mode route: sprint_full_tests → sprint_demo_probes (or the fix loop), and sprint_code_review → sprint_refactor | sprint_full_build.",
           "If this is deliberate recovery (crash mid-pipeline, hand-repair), re-run with --force. The evidence gates still apply.",
         ]);
       }
@@ -749,10 +776,13 @@ export function cursorAdvance(dataDir, pipelineArg, stage, rest, { now = new Dat
   // Found live: an orchestrator held wave 3 behind eleven fix-and-confirm
   // suite runs of waves 1 and 2 because the rule was only a paragraph.
   // In-place (isolation none) work is sequential by construction — exempt.
+  // 4.1: the gate looks at the whole chain, not only the target. A code-only
+  // wave skips its build with `--via wave_N_build`, and a chain that passed
+  // THROUGH the build to a later stage used to walk around this check.
   if (
     pipeline === "ship-execute" && prior && !terminal &&
     normalizeStage(pipeline, from)?.key === "wave_boundary" &&
-    normalizeStage(pipeline, stage)?.key === "wave_build" &&
+    chain.some((h) => normalizeStage(pipeline, h)?.key === "wave_build" && normalizeStage(pipeline, h)?.wave === normalizeStage(pipeline, from)?.wave) &&
     readOverlapWaves(dataDir) && readExecutionIsolation(dataDir) !== "none"
   ) {
     const waveNo = normalizeStage(pipeline, from)?.wave;

@@ -37,7 +37,7 @@ Unambiguous inputs skip the ladder entirely: ids (`S###`, `E###`, `IDEA-###`, ex
 ## Step L3: Land-now lane
 
 1. Allocate the id: `shipyard-data next-id tasks` → `T<id>`.
-2. Write `<SHIPYARD_DATA>/spec/tasks/T<id>-<slug>.md` from `templates/task.md` with `kind: chore` (or `spike` when the change is an experiment), `status: open`, `parent: ""` (or the story id the user named), `## What` = the request in one paragraph, `## Done When` = the observable result in one or two lines (a failing-then-passing test when the change is testable).
+2. Write `<SHIPYARD_DATA>/spec/tasks/T<id>-<slug>.md` from `templates/task.md` with `kind: chore` (or `spike` when the change is an experiment), `status: open`, `parent: ""` (or the story id the user named; a fix for a story's pull request always names that story, so the fix lands on its branch), `## What` = the request in one paragraph, `## Done When` = the observable result in one or two lines (a failing-then-passing test when the change is testable).
 3. Say exactly:
    ```
    Filed T<id> — [title] (land-now)

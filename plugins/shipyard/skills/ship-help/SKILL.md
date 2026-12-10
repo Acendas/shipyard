@@ -136,7 +136,7 @@ You talk.  Shipyard plans.  Claude builds.  You approve.
 
   ✅ Tests written before code (always)
   ✅ You approve every plan before code is written
-  ✅ Nothing pushed to remote — you push when ready
+  ✅ Nothing pushed unless you allow per-story delivery once; Shipyard never merges
   ✅ A second copy of the same command is blocked; different commands run side by side
   ✅ No questions in the middle of a build — you are needed at the start or at the end
   ✅ Crashed sessions auto-recover

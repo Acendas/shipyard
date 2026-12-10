@@ -51,6 +51,10 @@ test("while a sprint runs, the planner is sent to sprints/next/; the plan is que
     assert.equal(r.code, 3); assert.match(r.err, /S001 is "in-progress", expected approved/);
     writeFileSync(join(p.dataDir, "sprints", "next", "SPRINT-DRAFT.md"), draft("sprint-002", ["S002"]));
     assert.equal(p.run(["sprint", "check", "--next"]).code, 0);
+    // 4.1: the plan gate also wants to know what the story reaches in the rest of the product
+    r = p.run(["sprint", "queue-next"]);
+    assert.equal(r.code, 3); assert.match(r.err, /impact: S002 has no impact map/);
+    assert.equal(p.run(["impact", "record", "--story", "S002", "--none", "a new file nothing else reads", "--next"]).code, 0);
     r = p.run(["sprint", "queue-next"]);
     assert.equal(r.code, 0, r.err);
     assert.match(r.out, /sprint-002 is approved and waiting behind sprint-001/);

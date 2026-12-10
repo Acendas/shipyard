@@ -97,6 +97,12 @@ const CLI_OWNED_BASENAMES = new Set([
   // after 4.0.7: whether the guided tutorial was offered and taken — bin/init-data.mjs and
   // `shipyard-data quick finish` are the writers; the offer line is shown once because of it.
   "onboarding.json",
+  // 4.1: the owner's go for one branch or pull request per story (bin/deliver.mjs, written
+  // only with their words), the ticket-shape profile (bin/authoring.mjs, same rule) and the
+  // impact map of a plan (bin/impact.mjs validates each entry before it is stored).
+  "deliver.json",
+  "authoring.json",
+  ".impact.json",
 ]);
 
 // v3.7.0: the two skill-mutex lock files are now CLI-owned too —
@@ -402,6 +408,27 @@ export async function run(hookInput, _env) {
     // Write/Edit here is either an outdated skill body or an improvising
     // model routing around the pipeline; both get the same answer.
     const base = basename(filePath);
+    // 4.1: every sprint's delivery record (`<data>/deliver/<sprint>.json`) is CLI-owned. Its name is the
+    // sprint's, so it is guarded by folder, not by basename. A hand-written record with every unit
+    // "merged", or no units at all, would pass the archive gate on work nobody delivered.
+    if (dataDirContains(filePath, join(shipyardData, "deliver"))) {
+      logBreadcrumb(shipyardData, LOG_NAME, "deny", [toolName, filePath, "cli_owned_state"]);
+      process.stdout.write(JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason:
+            "deliver/ holds each sprint's delivery record (the plan, the cut branches and their shas, the pull requests); its single writer is the shipyard-data CLI. " +
+            "Do not Write/Edit it. Use instead:\n" +
+            "  - the plan:            shipyard-data deliver plan [--onto <branch>]\n" +
+            "  - the branches:        shipyard-data deliver cut\n" +
+            "  - what the host shows: shipyard-data deliver record <unit> --pr <url> --state <state>\n" +
+            '  - the owner says wait: shipyard-data deliver park <unit|all> --answer "<their words>"\n' +
+            "  - where it stands:     shipyard-data deliver status   |   shipyard-data deliver next",
+        },
+      }));
+      return 0;
+    }
     if (CLI_OWNED_BASENAMES.has(base)) {
       logBreadcrumb(shipyardData, LOG_NAME, "deny", [
         toolName,

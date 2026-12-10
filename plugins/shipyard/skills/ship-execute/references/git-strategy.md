@@ -1,11 +1,11 @@
 # Git Strategy
 
-Shipyard works on whatever branch the user is already on. It does not create branches, push, or manage merge strategy — the user owns their git workflow.
+Shipyard works on whatever branch the user is already on. The build does not create branches, push, or manage merge strategy: the user owns their git workflow. The one exception is per-story delivery in `/ship-review`, and only after `shipyard-data deliver allow` recorded the owner's go.
 
 ## Principles
 
-1. **Shipyard never pushes.** No `git push` anywhere. The user pushes when ready.
-2. **Shipyard never creates branches** (except worktree task branches for parallel execution, which are temporary).
+1. **The build never pushes.** No `git push` anywhere in `/ship-execute`. Pushing a story's branch happens only in `/ship-review`, and only after the owner allowed it (see the last section).
+2. **The build never creates branches** (except worktree task branches for parallel execution, which are temporary).
 3. **Shipyard never merges to main.** The user handles their own merge/squash/PR workflow.
 4. **Worktrees branch from the user's current local branch** — a WorktreeCreate hook overrides Claude Code's default (which branches from `origin/HEAD`).
 5. **Atomic commits per task.** One commit per completed task, following the project's commit convention.
@@ -35,6 +35,8 @@ git:
 | **freeform** | `Implement login form P002` |
 
 Task IDs are always included in the commit message for traceability.
+
+**The story's ticket leads when it has one (4.1).** When the brief has a `Ticket:` line (the story's `ticket:` field), the subject starts with that key and keeps the step id at the end: `PROJ-123: add cart total (P044)`. The key is what a reviewer and the tracker know; the step id is what Shipyard reads (`step-touched`, the declared-files check and the per-story delivery find a commit by it), so it is never dropped. With no ticket, the project's own form above applies unchanged.
 
 ## During Execution
 
@@ -84,7 +86,7 @@ git branch -d shipyard/wt-P003-auth-middleware
 # Repeat for each task branch...
 ```
 
-**Never fall back to regular merge** — that creates fork lines in the git graph. If rebase has conflicts, print the conflict details as chat text first — branch name, conflicting files, the relevant `git status` lines (git output is not shown to the user until printed) — then resolve it without asking: `git rebase --abort`, send the conflict to the builder that wrote the branch (`SendMessage` to `builder-<step>`: rebase onto the working branch, keep both behaviours, re-run your step's tests, return the new sha — one attempt, it is still resumable until its wave's gate), and merge the result. If that fails, park the step (`needs-attention`, branch anchored as below) and log `execute_decision source=parked`. `AskUserQuestion` only when `execution.unattended: false`. The sequential order matters: each rebase starts from the updated HEAD after the previous merge, so ff-only always succeeds.
+**Never fall back to regular merge** — that creates fork lines in the git graph. If rebase has conflicts, print the conflict details as chat text first — branch name, conflicting files, the relevant `git status` lines (git output is not shown to the user until printed) — then resolve it without asking: `git rebase --abort`, send the conflict to the builder that wrote the branch (`SendMessage` to `builder-<step>`: rebase onto the working branch, keep both behaviours, re-run your step's tests (a `Verify: deferred` step runs none: it redoes its self-check), return the new sha — one attempt, it is still resumable until its wave's gate), and merge the result. If that fails, park the step (`needs-attention`, branch anchored as below) and log `execute_decision source=parked`. `AskUserQuestion` only when `execution.unattended: false`. The sequential order matters: each rebase starts from the updated HEAD after the previous merge, so ff-only always succeeds.
 
 ### Track Mode (wave-scoped track coordinators + nested per-task builders)
 Track mode nests the same one-task-one-branch shape as Task Mode under a wave-scoped coordinator per feature track — it does **not** stack multiple task commits onto one feature-wide branch. Every task still gets its own worktree, its own branch, and exactly one commit; the coordinator adds sequencing and cross-task briefing, not a different git shape.
@@ -124,7 +126,7 @@ Between waves, the orchestrator:
 1. Rebases and merges every completed task branch onto the user's branch — one task, one branch, regardless of whether it was dispatched directly (task mode) or nested under a track coordinator (track mode); a track coordinator's own branch is removed, never merged (it never advanced)
 2. Resolves merge conflicts — for non-trivial conflicts, render the conflicting branch + file list as chat text, then hand the conflict back to the builder that wrote the branch (one warm attempt) or park the step — `AskUserQuestion` only when `execution.unattended: false`
 3. Deletes merged task branches, cleans up worktrees
-4. Delegates **wave-scoped build + tests** to a test subagent
+4. Delegates **wave-scoped build + tests** to a test subagent, except for a code-only wave (milestone mode): its code is built and tested at the next milestone (`pipeline-wave.md` Step 4)
 5. Creates worktrees for next wave from updated user branch HEAD
 
 ## Hotfix Flow
@@ -213,3 +215,7 @@ git:
 ```
 
 That's it. No sprint_branch, no merge_strategy, no pr_on_sprint_complete. The user owns their branching and merge workflow.
+
+## Branches and pull requests per story
+
+`/ship-execute` never cuts a story branch or opens a pull request. Delivering a sprint as one branch and one pull request per story is `/ship-review`'s job, after the review, and only when the owner has allowed it (`shipyard-data deliver allow`).

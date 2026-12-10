@@ -132,13 +132,21 @@ agent for how findings get scored and routed.
   - Naming convention violations.
   - Anti-patterns from project learnings (`.claude/rules/learnings/*.md` if
     present).
-  - Duplication of a function that already exists nearby.
   - Magic numbers / strings without a named constant.
-  - Dead code / commented-out blocks.
   - Unnecessary/duplicate/reinvented code that a nearby function, the
     stdlib, or an installed dependency already covers — this is
     `simplicity`'s review-side coverage (see that dimension's Verify half);
-    it lives here rather than as a separate scan.
+    it lives here rather than as a separate scan. The lean checks:
+    - delete: dead code, unused options, flags.
+    - reuse: project helper exists; name path.
+    - platform: built in, or needless dependency.
+    - one implementation: single-use interface, factory, wrapper.
+    - merge: near-copies that must change together.
+    - split: unrelated jobs, never by line count.
+  - A `shortcut: <the limit>, <when to revisit>` comment that names its limit
+    is a decision, not a finding, unless the expected load already passes that
+    limit. This covers `patterns` and `scale` only. Never for security, lost or
+    corrupted data, or a check-then-write race; those are findings.
 
 ## tests
 
@@ -173,6 +181,36 @@ agent for how findings get scored and routed.
   - Missing metrics for new code paths users will care about.
   - Missing trace context propagation across async boundaries.
   - Logged values that look like PII / secrets.
+
+## scale
+
+Code that is fine for one user and wrong for many. Applies only when the
+project is used by more than one user or process at once.
+
+### Construct
+- When two requests can arrive together, make the check and the write one step
+  (a transaction, a unique constraint, an atomic call).
+- Do shared work once (a lock, a queue, a stored result), not once in every
+  process.
+- Give every list, cache and queue held in memory a size limit or an expiry.
+- Fetch related rows in one query, not one query per item.
+- Look items up by key when the input can be large, instead of a loop inside a
+  loop.
+- Put state that two processes must agree on in a shared store, not in a
+  process variable.
+- Build for the load the project expects, not for a bigger one.
+
+### Verify
+  - Check-then-write races between requests or processes.
+  - The same work done by every process (a scheduled job or a migration that
+    runs once per instance).
+  - Memory or lists that only grow.
+  - A query per item (when `data` is in your concern list, report it there
+    only).
+  - Quadratic work on input that can be large.
+  - Per-process state that must be shared (sessions, rate limits, counters,
+    locks).
+  - A `shortcut:` comment is read as in §patterns ▸ Verify.
 
 ## simplicity
 

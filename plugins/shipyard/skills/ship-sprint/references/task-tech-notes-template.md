@@ -63,6 +63,23 @@ This is the canonical template for the `## Technical Notes` section in every ste
 - [observable behavior — e.g., "POST /api/login returns 200 with { token, expiresAt } on valid credentials"]
 ```
 
+## Units and test steps (milestone cut, 4.1)
+
+A unit's Technical Notes are short, because its contract is in the frontmatter (`gives:`, `uses:`, `rules:`). Write only:
+
+```markdown
+## Technical Notes
+
+**What this file does** — [one or two lines]
+**Code snippets** — [the pattern to mirror, from the codebase]
+**Gotchas** — [only if real]
+**Proved by:** [test step id] · [AC ids from proved_by]
+```
+
+No `First failing test:`, no Test Strategy: a unit writes no test and runs nothing. If a unit's notes need "decide", "choose" or "either", the plan is not finished: settle it before the step is written.
+
+A test step's Technical Notes list one line per criterion it `proves:`: `AC-2 · tests/cart/total.test.ts · "adds the region's tax" · @e2e`, plus the signatures it calls, copied from the units' `gives:`.
+
 ## Confidence levels
 
 - **HIGH** — verified in official docs or codebase.

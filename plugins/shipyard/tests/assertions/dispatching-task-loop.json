@@ -558,5 +558,344 @@
     "target": "agent:shipyard-disciplined-builder",
     "pattern": "Give\\ the\\ call\\ a\\ timeout\\ of\\ 600000\\ ms\\ and\\ pass\\ `\\-\\-wait\\ 8m`",
     "why": "a tool call ends after its own time limit: the default two minutes holds a 100 second wait and nothing else; a builder that waits with the default burns a call every 100 seconds"
+  },
+  {
+    "name": "brief_writes_verify_mode_ticket_lines",
+    "type": "contains",
+    "pattern": "Verify:\\s+\\{\\{deferred or step[\\s\\S]*Mode:\\s+\\{\\{tests or code[\\s\\S]*Ticket:\\s+\\{\\{the story's ticket",
+    "why": "4.1 code first: the wrapper writes the three brief lines the builder obeys."
+  },
+  {
+    "name": "verify_line_comes_from_milestone_status",
+    "type": "contains",
+    "pattern": "shipyard-data milestone status --json",
+    "why": "The CLI decides deferred or step, never the builder or the wrapper's judgment."
+  },
+  {
+    "name": "probe_required_only_for_verify_step",
+    "type": "contains",
+    "pattern": "Required for a `Verify: step` step: if missing, halt",
+    "why": "A deferred step has no acceptance_probe; the refuse-without-probe rule stays for Verify: step."
+  },
+  {
+    "name": "deferred_accept_needs_cli_written_verify",
+    "type": "contains",
+    "pattern": "`VERIFY: deferred` is accepted without probe evidence only when both hold[\\s\\S]{0,300}\\\"verify\\\": \\\"deferred\\\"",
+    "why": "A deferred COMPLETE without probe evidence is accepted only on the brief line plus the CLI-written return field."
+  },
+  {
+    "name": "no_probe_rerun_for_deferred",
+    "type": "contains",
+    "pattern": "Do not run a probe for a deferred step",
+    "why": "The milestone run is the proof; the wrapper must not re-run a probe for it."
+  },
+  {
+    "name": "routes_contract_mismatch",
+    "type": "contains",
+    "pattern": "`contract_mismatch` →",
+    "why": "A deferred step whose contract does not match the code is never redispatched unchanged."
+  },
+  {
+    "name": "task_and_hotfix_keep_full_cycle",
+    "type": "contains",
+    "pattern": "A `Verify: step` step, a task and a hotfix keep the full cycle",
+    "why": "Upgrade safety: only marked probe-less plan steps are deferred."
+  },
+  {
+    "name": "builder_code_mode_runs_nothing",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "Run no build, no test and no probe",
+    "why": "4.1: a code-first unit runs no build, test or probe. 4.1 part two: the code-only contract moved to the slim unit writer."
+  },
+  {
+    "name": "builder_deferred_return_command",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "shipyard-data task-return <task_id> status=COMPLETE commit=<sha> verify=deferred not-checked=\"<text>\" --data-dir <data_dir>",
+    "why": "The deferred return is one CLI command; the CLI re-checks the plan. 4.1 part two: the code-only contract moved to the slim unit writer."
+  },
+  {
+    "name": "builder_deferred_no_probe_exit",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "Pass no `probe-exit=`",
+    "why": "With probe-exit the CLI records a probe run instead of a deferred step. 4.1 part two: the code-only contract moved to the slim unit writer."
+  },
+  {
+    "name": "builder_contract_mismatch_not_adapted",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "do not adapt it, other steps code against it right now\\. BLOCKED `contract_mismatch`",
+    "why": "Other units code against the same gives/uses contract."
+  },
+  {
+    "name": "builder_ux_rule_brief",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "`ux:<page>` rule run `shipyard-data ux brief <page>`",
+    "why": "4.1 part two: the code-only contract moved to the slim unit writer."
+  },
+  {
+    "name": "builder_deferred_heartbeat",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "events emit task_loop_iteration task=<task_id> iteration=1 --data-dir <data_dir>",
+    "why": "A builder that runs no probe still shows it is alive to requeue-stale. 4.1 part two: the code-only contract moved to the slim unit writer."
+  },
+  {
+    "name": "builder_tests_mode_spec_first",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "Read the scenarios of every id in `proves:`[\\s\\S]{0,200}BEFORE any implementation code"
+  },
+  {
+    "name": "builder_ticket_commit_subject",
+    "type": "contains",
+    "target": "agent:shipyard-disciplined-builder",
+    "pattern": "`PROJ-123: <one-line> \\(<task_id>\\)`[\\s\\S]{0,80}step\\s+id always stays in the subject",
+    "why": "The CLI attributes commits to stories by the step id in the subject."
+  },
+  {
+    "name": "builder_return_has_verify",
+    "type": "contains",
+    "target": "agent:shipyard-disciplined-builder",
+    "pattern": "VERIFY: deferred"
+  },
+  {
+    "name": "verify_line_copied_from_milestone_status",
+    "type": "contains",
+    "pattern": "lists each step with its `verify` value: copy this step's value",
+    "why": "4.1 review fix (R4 style 1): the wrapper copies the CLI's per-step value, never works it out"
+  },
+  {
+    "name": "deferred_return_has_no_tail",
+    "type": "contains",
+    "pattern": "A deferred return has no tail; that is not a violation",
+    "why": "4.1 review fix (R4 #12): the tail rule applies to VERIFY: step only"
+  },
+  {
+    "name": "milestone_fix_ladder_exhausted_escalates",
+    "type": "contains",
+    "pattern": "Except inside a milestone fix.*`ladder=exhausted` counts as past the fix cap, so escalate",
+    "why": "4.1 review fix (R4 #8): a milestone fix never parks"
+  },
+  {
+    "name": "wrapper_dispatches_unit_writer",
+    "type": "contains",
+    "pattern": "subagent_type: \"shipyard:shipyard-unit-writer\"",
+    "why": "4.1 part two: a Verify: deferred step goes to the slim unit writer, not the 31 KB builder body."
+  },
+  {
+    "name": "which_agent_follows_verify",
+    "type": "contains",
+    "pattern": "\\| `deferred` \\(`Mode: code` or `Mode: tests`\\) \\| `shipyard:shipyard-unit-writer`",
+    "why": "The step's verify value from milestone status picks the agent; the wrapper never judges it."
+  },
+  {
+    "name": "fix_and_task_take_full_builder",
+    "type": "contains",
+    "pattern": "every task, hotfix and milestone fix \\(`fix-<story>-<step>`, which runs `Verify: step`\\) \\| `shipyard:shipyard-disciplined-builder`",
+    "why": "A milestone fix runs Verify: step on a step the plan still calls deferred, so it takes the full builder."
+  },
+  {
+    "name": "spawn_name_stays_builder_step",
+    "type": "contains",
+    "pattern": "The spawn name stays `builder-<step>` for both",
+    "why": "The name is the SendMessage address and the ledger label; the agent type changes, the name does not."
+  },
+  {
+    "name": "ladder_redispatch_keeps_unit_writer",
+    "type": "contains",
+    "pattern": "A ladder redispatch of a deferred step keeps the unit writer",
+    "why": "Climbing a rung changes the model, never the step's verify; the hook agrees."
+  },
+  {
+    "name": "gate_reads_not_checked_passes_nothing",
+    "type": "contains",
+    "pattern": "Read `NOT_CHECKED:`[\\s\\S]{0,200}Pass nothing on it[\\s\\S]{0,200}A missing line is not a violation and never a reason to redispatch",
+    "why": "NOT_CHECKED is recorded by task-return; the gate never redispatches over it."
+  },
+  {
+    "name": "misrouted_kind_covers_wrong_builder",
+    "type": "contains",
+    "pattern": "the brief's `Verify:` reached the wrong builder[\\s\\S]{0,300}with no `dispatch_attempt`",
+    "why": "A wrong-agent slip is routing, not a model failure: no rung is climbed."
+  },
+  {
+    "name": "test_economy_brief_line",
+    "type": "contains",
+    "pattern": "Test economy:\\s+\\{\\{test_economy path; only with Verify: deferred and Mode: tests",
+    "why": "The unit writer cannot resolve a plugin path; the wrapper passes the test-economy file as a literal brief line."
+  },
+  {
+    "name": "unit_writer_refuses_step_brief",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "If the brief does not say `Verify: deferred`[\\s\\S]{0,160}return BLOCKED with `misrouted_kind`",
+    "why": "Mirror guard: a step that proves itself needs the full builder."
+  },
+  {
+    "name": "unit_writer_reuse_ladder",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "a contract that the ladder shows is unnecessary is `contract_mismatch`, not a quiet change",
+    "why": "The ladder decides how to fill gives/touches, never whether to change them."
+  },
+  {
+    "name": "unit_writer_ladder_never_cuts",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "Never cut validation at a trust boundary, error handling that prevents data loss, security, or accessibility"
+  },
+  {
+    "name": "unit_writer_no_new_dependency",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "Never add a new dependency for a few lines"
+  },
+  {
+    "name": "unit_writer_shortcut_comment",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "`shortcut: <the limit>, <when to revisit>`"
+  },
+  {
+    "name": "unit_writer_not_checked_return",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "NOT_CHECKED: <one line"
+  },
+  {
+    "name": "unit_writer_not_checked_file",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "not-checked-file=<path>"
+  },
+  {
+    "name": "unit_writer_isolation_check",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "must match `shipyard/wt-\\*`[\\s\\S]{0,200}BLOCKED `isolation_failure`"
+  },
+  {
+    "name": "unit_writer_idea_capture_via_cli",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "shipyard-data next-id ideas --data-dir <data_dir>"
+  },
+  {
+    "name": "unit_writer_never_loosens_check",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "Never loosen an existing check[\\s\\S]{0,120}`check_needs_owner`"
+  },
+  {
+    "name": "unit_writer_ticket_subject",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "`PROJ-123: <what> \\(<task_id>\\)`"
+  },
+  {
+    "name": "unit_writer_completion_event",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "events emit subagent_completed pipeline=ship-execute[^\\n]*role=builder"
+  },
+  {
+    "name": "unit_writer_tests_from_spec_first",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "BEFORE any implementation code"
+  },
+  {
+    "name": "unit_writer_no_run_in_background",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "never `run_in_background`"
+  },
+  {
+    "name": "builder_refuses_deferred_brief",
+    "type": "contains",
+    "target": "agent:shipyard-disciplined-builder",
+    "pattern": "`Verify: deferred` reached the wrong agent[\\s\\S]{0,200}`ESCALATION_CODE: misrouted_kind`",
+    "why": "4.1 part two: a code-only step belongs to the unit writer."
+  },
+  {
+    "name": "builder_ticket_line_kept",
+    "type": "contains",
+    "target": "agent:shipyard-disciplined-builder",
+    "pattern": "`Ticket: PROJ-123`"
+  },
+  {
+    "name": "builder_shortcut_comment",
+    "type": "contains",
+    "target": "agent:shipyard-disciplined-builder",
+    "pattern": "`shortcut: <the limit>, <when to revisit>`"
+  },
+  {
+    "name": "builder_not_checked_return",
+    "type": "contains",
+    "target": "agent:shipyard-disciplined-builder",
+    "pattern": "NOT_CHECKED: <one line"
+  },
+  {
+    "name": "builder_task_return_not_checked",
+    "type": "contains",
+    "target": "agent:shipyard-disciplined-builder",
+    "pattern": "not-checked=\"<one line, or none>\""
+  },
+  {
+    "name": "unit_writer_exit3_records_misrouted",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "Exit 3 means the step proves itself: record `shipyard-data task-return <task_id> status=BLOCKED escalation-code=misrouted_kind",
+    "why": "Review S1 #2: without the BLOCKED record the capture file named in subagent_completed never exists."
+  },
+  {
+    "name": "unit_writer_isolation_off_touches",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "Write only the files in `touches` \\(with `Isolation: off`, also the small fix rule 8 allows\\)",
+    "why": "Review S1 #5: rule 8 and Mode: code must agree."
+  },
+  {
+    "name": "unit_writer_reads_continuation",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "A `Continuation:` line in your brief lists findings to fix",
+    "why": "Review S1 #0: a redispatch of a deferred step carries findings the unit writer must see."
+  },
+  {
+    "name": "unit_writer_not_checked_none_exact",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "exactly `none`",
+    "why": "The not-checked contract: the word for nothing left unchecked is exactly none."
+  },
+  {
+    "name": "builder_not_checked_none_exact",
+    "type": "contains",
+    "target": "agent:shipyard-disciplined-builder",
+    "pattern": "exactly `none`"
+  },
+  {
+    "name": "builder_fix_honours_contract",
+    "type": "contains",
+    "target": "agent:shipyard-disciplined-builder",
+    "pattern": "When your step file has `gives`, `uses` or `rules`[\\s\\S]{0,700}`ESCALATION_CODE: contract_mismatch`",
+    "why": "Review S1 nit: a milestone fix of a unit runs on the full builder and must not change a gives signature others rely on."
+  },
+  {
+    "name": "builder_reads_continuation",
+    "type": "contains",
+    "target": "agent:shipyard-disciplined-builder",
+    "pattern": "A `Continuation:` line in your brief"
+  },
+  {
+    "name": "wrapper_brief_continuation_line",
+    "type": "contains",
+    "pattern": "Continuation:\\s+\\{\\{continuation_note",
+    "why": "continuation_note is passed by many callers; the brief shows where it goes."
   }
 ]

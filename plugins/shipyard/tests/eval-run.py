@@ -210,6 +210,7 @@ BANNED_PATTERNS = [
 EXEMPT_FILES = {
     "eval-run.py",  # this file
     "git-strategy.md",  # documents what we DON'T do — references banned terms in negation
+    "deliver.md",  # 4.1: the one place that says how a story's branch is pushed and its pull request opened, after the owner's recorded go
 }
 
 # Patterns where the basename exemption does NOT apply except to eval-run.py
@@ -1817,6 +1818,9 @@ DISPATCH_PAIRS = {
     "shipyard-spec-reviewer": "dispatching-spec-review",
     "shipyard-code-reviewer": "dispatching-code-review",
     "shipyard-disciplined-builder": "dispatching-task-loop",
+    # 4.1: the slim agent for a code-only step shares the builder's wrapper, so
+    # its return tokens and "Required Return Shape is last" are checked the same way.
+    "shipyard-unit-writer": "dispatching-task-loop",
     "shipyard-researcher": "dispatching-research-task",
     "shipyard-operational-task": "dispatching-operational-task",
     "shipyard-track-coordinator": "dispatching-track-coordinator",

@@ -298,3 +298,105 @@ test("scan-stubs with no range prints both accepted forms", () => {
     assert.match(r.stderr, /scan-stubs --base <ref> --head <ref>/);
   } finally { p.cleanup(); }
 });
+
+// 4.1: a complete shortcut marker is a recorded limit, not a TODO. It silences
+// the todo finding on its own line and nothing else.
+test("scan-stubs: a complete shortcut marker does not raise the todo finding; one with no 'when' still does", () => {
+  const p = makeRepo();
+  try {
+    writeFileSync(join(p.repo, "cart.ts"), "export const x = 1;\n");
+    const base = p.commit("init");
+    writeFileSync(join(p.repo, "cart.ts"), "export const x = 1;\nexport const cache = new Map(); // shortcut: HACK cart kept in memory, when a second process writes carts\n");
+    const head = p.commit("complete marker");
+    let r = p.run(["scan-stubs", `${base}..${head}`]);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout).findings.filter((f) => f.pattern === "todo-marker"), []);
+
+    writeFileSync(join(p.repo, "cart.ts"), "export const x = 1;\nexport const cache = new Map(); // shortcut: HACK cart kept in memory\n");
+    const head2 = p.commit("marker with no when");
+    r = p.run(["scan-stubs", `${base}..${head2}`]);
+    assert.equal(r.code, 3, "a shortcut nobody will revisit is still a TODO");
+    assert.ok(JSON.parse(r.stdout).findings.some((f) => f.pattern === "todo-marker" && f.confidence === "HIGH"));
+  } finally { p.cleanup(); }
+});
+
+test("scan-stubs: a shortcut marker does not hide a stub on its line or next to it", () => {
+  const p = makeRepo();
+  try {
+    writeFileSync(join(p.repo, "a.ts"), "export const x = 1;\n");
+    const base = p.commit("init");
+    writeFileSync(join(p.repo, "a.ts"), [
+      "export const x = 1;",
+      "export function pay(): number {",
+      "  throw new Error(\"not implemented\"); // shortcut: TODO no payment yet, when the gateway is chosen",
+      "}",
+      "export function total() {",
+      "  // shortcut: totals are not rounded, when a second currency is added",
+      "  return null;",
+      "}",
+      "export function send() {",
+      "  // shortcut: no mail is sent, when the mail service exists",
+      "  // sendMail(user)",
+      "}",
+      "",
+    ].join("\n"));
+    writeFileSync(join(p.repo, "b.py"), "# shortcut: no retry, when a slow network is reported\ndef g():\n    pass\n");
+    const head = p.commit("stubs beside markers");
+    const r = p.run(["scan-stubs", `${base}..${head}`]);
+    const f = JSON.parse(r.stdout).findings;
+    assert.equal(r.code, 3, "the not-implemented and empty-body stubs still block");
+    assert.ok(f.some((x) => x.pattern === "not-implemented-marker" && x.file === "a.ts" && x.line === 3 && x.confidence === "HIGH"));
+    assert.ok(!f.some((x) => x.pattern === "todo-marker"), "the complete marker itself is not a todo");
+    assert.ok(f.some((x) => x.pattern === "lone-return-null" && x.line === 7));
+    assert.ok(f.some((x) => x.pattern === "commented-call-site" && x.line === 11));
+    assert.ok(f.some((x) => x.pattern === "empty-body" && x.file === "b.py" && x.confidence === "HIGH"));
+  } finally { p.cleanup(); }
+});
+
+// ---- review round (4.1): I2, M7, P1 ----
+test("I2: a shortcut comment does not hide a TODO or a Rust todo!() written before it on the same line", () => {
+  const p = makeRepo();
+  try {
+    writeFileSync(join(p.repo, "lib.rs"), "fn a() {}\n");
+    const base = p.commit("init");
+    writeFileSync(join(p.repo, "lib.rs"), "fn a() {}\nfn parse() {\n    todo!() // shortcut: parser not written, when the grammar lands\n}\n");
+    writeFileSync(join(p.repo, "a.ts"), "// TODO implement this // shortcut: a, b\n");
+    const head = p.commit("stubs before markers");
+    const r = p.run(["scan-stubs", `${base}..${head}`]);
+    assert.equal(r.code, 3, r.stdout);
+    const f = JSON.parse(r.stdout).findings;
+    assert.ok(f.some((x) => x.file === "lib.rs" && x.line === 3 && x.pattern === "not-implemented-marker" && x.confidence === "HIGH"), "todo!() is a stub by itself");
+    assert.ok(f.some((x) => x.file === "lib.rs" && x.line === 3 && x.pattern === "todo-marker"), "the todo before the marker is still a todo");
+    assert.ok(f.some((x) => x.file === "a.ts" && x.pattern === "todo-marker"));
+  } finally { p.cleanup(); }
+});
+
+test("M7: a complete shortcut in a CRLF file does not raise the todo finding", () => {
+  const p = makeRepo();
+  try {
+    execFileSync("git", ["config", "core.autocrlf", "false"], { cwd: p.repo });
+    writeFileSync(join(p.repo, "a.ts"), "export const x = 1;\r\n");
+    const base = p.commit("init");
+    writeFileSync(join(p.repo, "a.ts"), "export const x = 1;\r\n// shortcut: HACK around cache, when load grows\r\n");
+    const head = p.commit("crlf marker");
+    const r = p.run(["scan-stubs", `${base}..${head}`]);
+    assert.equal(r.code, 0, r.stdout);
+    assert.deepEqual(JSON.parse(r.stdout).findings, []);
+  } finally { p.cleanup(); }
+});
+
+test("a plain raise NotImplementedError (an abstract method) is not refused; with the words it is", () => {
+  const p = makeRepo();
+  try {
+    writeFileSync(join(p.repo, "a.py"), "x = 1\n");
+    const base = p.commit("init");
+    writeFileSync(join(p.repo, "a.py"), "x = 1\n\nclass Shape:\n    def area(self):\n        raise NotImplementedError\n");
+    const head = p.commit("abstract");
+    const r = p.run(["scan-stubs", `${base}..${head}`]);
+    assert.equal(r.code, 0, r.stdout);
+    writeFileSync(join(p.repo, "a.py"), "x = 1\n\ndef g():\n    raise NotImplementedError('not implemented')\n");
+    const head2 = p.commit("stub");
+    const r2 = p.run(["scan-stubs", `${head}..${head2}`]);
+    assert.equal(r2.code, 3, r2.stdout);
+  } finally { p.cleanup(); }
+});

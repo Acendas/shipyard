@@ -11,24 +11,25 @@ On entering PLAN mode, `TaskCreate` one task per step so the user can watch the 
 | 3 | Step 1.5: Carry-Over Scan |
 | 4 | Step 2: Select Features |
 | 5 | Step 3: Research Before Planning |
-| 6 | Step 3.5: Rules Compliance Check |
-| 7 | Step 3.55: Terminology Alignment Check |
-| 8 | Step 3.6: Definition of Ready Gate |
-| 9 | Step 3.7: Surface Implementation Decisions |
-| 10 | Step 3.75: Simplification Scan |
-| 11 | Step 4: Decompose Tasks (5-stage protocol) |
-| 12 | Step 5: Build Task Dependency Graph |
-| 13 | Step 6: Find the Bottleneck |
-| 14 | Step 7: Wave Assignment |
-| 15 | Step 8: Determine Execution Mode |
-| 16 | Step 9: Prepare Sprint Plan |
-| 17 | Step 9.5: Quality Gate (self-review loop) |
-| 18 | Step 9.7: Adversarial Critique |
-| 19 | Step 10: Generate Quality Gate Manifest |
-| 20 | Step 11: Present Sprint Plan |
-| 21 | Step 12: Create Sprint (after approval) |
+| 6 | Step 3.1: Impact Map |
+| 7 | Step 3.5: Rules Compliance Check |
+| 8 | Step 3.55: Terminology Alignment Check |
+| 9 | Step 3.6: Definition of Ready Gate |
+| 10 | Step 3.7: Surface Implementation Decisions |
+| 11 | Step 3.75: Simplification Scan |
+| 12 | Step 4: Decompose Tasks (5-stage protocol) |
+| 13 | Step 5: Build Task Dependency Graph |
+| 14 | Step 6: Find the Bottleneck |
+| 15 | Step 7: Wave Assignment |
+| 16 | Step 8: Determine Execution Mode |
+| 17 | Step 9: Prepare Sprint Plan |
+| 18 | Step 9.5: Quality Gate (self-review loop) |
+| 19 | Step 9.7: Adversarial Critique |
+| 20 | Step 10: Generate Quality Gate Manifest |
+| 21 | Step 11: Present Sprint Plan |
+| 22 | Step 12: Create Sprint (after approval) |
 
-Create all 21 in one batch (subjects prefixed with a plan slug, e.g. `[sprint-plan] Step 7: Wave Assignment`). `TaskUpdate` to `in_progress` when a step starts, `completed` when it ends. A legitimately-skipped step (nothing to carry over, no data-model concern) is marked `completed` with `skipped: <reason>` in the description — never deleted silently.
+Create all 22 in one batch (subjects prefixed with a plan slug, e.g. `[sprint-plan] Step 7: Wave Assignment`). `TaskUpdate` to `in_progress` when a step starts, `completed` when it ends. A legitimately-skipped step (nothing to carry over, no data-model concern) is marked `completed` with `skipped: <reason>` in the description — never deleted silently.
 
 **Guardrail (load-bearing): the task list is a progress surface and a recovery anchor, NEVER authority.** Do not gate any behavior on TaskList state, do not cite task status as evidence a step ran, and never mark a step's task completed before its file artifacts exist (step files, SPRINT-DRAFT.md, the manifest). SPRINT-DRAFT.md, the step files, and the event log remain the record; tasks are the user-visible mirror. (Note: /ship-execute track mode also uses the task system for *build* tasks — the `[sprint-plan] Step N:` subject prefix keeps the planning checklist distinguishable.)
 
@@ -179,9 +180,9 @@ Include a `## Risks` section derived from: critical path tasks, external deps, k
 
 ### Step 9.5: Quality Gate (self-review loop)
 
-Before presenting the plan, review your own output. Re-read each step file and the sprint draft against a 24-check table covering files-to-modify, architecture, dependency integrity, prescriptive strategy, cleanup, no-cycles, AC clarity, effort, critical path, wave/dep alignment, wave size (no wave exceeds its applicable width cap — `execution.max_tasks_per_wave`, or `execution.max_tasks_per_wave_merged` for an intact independent layer; wider layers split along track boundaries), test strategy, cross-cutting, risks, MoSCoW, PERT, kind-specific required fields (`verify_command`, `research_scope`, `First failing test:`), no nested operational loops, no "and"-titles in feature tasks, Technical Notes deliverable → task mapping, data-model decomposition (gated — data features only), and `user_flow_probe` coverage for every in-scope feature.
+Before presenting the plan, review your own output. Re-read each step file and the sprint draft against a 26-check table covering files-to-modify, architecture, dependency integrity, prescriptive strategy, cleanup, no-cycles, AC clarity, effort, critical path, wave/dep alignment, wave size (no wave exceeds its applicable width cap — `execution.max_tasks_per_wave`, or `execution.max_tasks_per_wave_merged` for an intact independent layer; wider layers split along track boundaries), test strategy, cross-cutting, risks, MoSCoW, PERT, kind-specific required fields (`verify_command`, `research_scope`, `First failing test:`), no nested operational loops, no "and"-titles in feature tasks, Technical Notes deliverable → task mapping, data-model decomposition (gated — data features only), `user_flow_probe` coverage for every in-scope feature, the milestone-cut contracts (units proved, `uses:` given earlier, one file each) and an impact map for every story.
 
-See `references/spec-validation.md` § "Step 9.5" for the full 24-row checklist with fail criteria. **Check 21 (Technical Notes → task mapping)** is load-bearing: a feature's Technical Notes section can name concrete artifacts (e.g. "Author must write a Playwright spec covering the golden path") that never become anyone's deliverable, so the sprint ships with that artifact missing. **Check 24 (`user_flow_probe`) is a hard CLI gate, not an eyeball:** run `shipyard-data story check-probes <all in-scope feature IDs>` — a non-zero exit names features with no user-facing proof and is a **planning blocker**, not a deferrable "gap". Route those to `/ship-discuss <feature-id>` and re-run until it exits 0. Iterate the rest up to 3 times, fixing failures and re-running. **The self-review is a no-input loop — run it quietly: do NOT narrate each pass or print the table. Surface only a one-line result** (`→ Quality gate: passed` or `→ Quality gate: N gaps flagged`); the gaps themselves ride into the Step 11 plan summary as "Planning gaps — review during execution" — **except a Check 24 failure, which halts planning rather than riding along as a gap.** **Check 25 (`design check`, E005) is the same kind of gate for UI stories:** `shipyard-data design check <in-scope story IDs>` must exit 0 — a `MISSING`/`DRIFTED` design is a planning blocker routed to `/ship-discuss <story-id>`, never a gap. Then proceed to Step 9.7.
+See `references/spec-validation.md` § "Step 9.5" for the full 26-row checklist with fail criteria. **Check 21 (Technical Notes → task mapping)** is load-bearing: a feature's Technical Notes section can name concrete artifacts (e.g. "Author must write a Playwright spec covering the golden path") that never become anyone's deliverable, so the sprint ships with that artifact missing. **Check 24 (`user_flow_probe`) is a hard CLI gate, not an eyeball:** run `shipyard-data story check-probes <all in-scope feature IDs>` — a non-zero exit names features with no user-facing proof and is a **planning blocker**, not a deferrable "gap". Route those to `/ship-discuss <feature-id>` and re-run until it exits 0. Iterate the rest up to 3 times, fixing failures and re-running. **The self-review is a no-input loop — run it quietly: do NOT narrate each pass or print the table. Surface only a one-line result** (`→ Quality gate: passed` or `→ Quality gate: N gaps flagged`); the gaps themselves ride into the Step 11 plan summary as "Planning gaps — review during execution" — **except a Check 24 failure, which halts planning rather than riding along as a gap.** **Check 25 (`design check`, E005) is the same kind of gate for UI stories:** `shipyard-data design check <in-scope story IDs>` must exit 0 — a `MISSING`/`DRIFTED` design is a planning blocker routed to `/ship-discuss <story-id>`, never a gap. **Check 26 (`impact check`, 4.1) is a CLI gate too:** `shipyard-data impact check` must exit 0; a story it names gets a recorded map from a real search (plan-shared-steps.md Step 3.1), never a guessed one. Then proceed to Step 9.7.
 
 ### Step 9.7: Adversarial Critique
 
@@ -206,6 +207,7 @@ Output the complete sprint plan as text. SPRINT-DRAFT.md and step files are alre
 - Tasks: [N] across [M] waves
 - Critical path: [P001 → P003 → P007]
 - Execution mode: solo/task/track
+- Verify: the `verify:` line of `shipyard-data milestone status` and, per wave, `milestone` or `code only` (in milestone mode: "3 stories → 3 test steps, 11 units, 1 foundation wave")
 
 **PROJECTIONS**
 - Time: ~M.M hrs (X.X pts/hr avg from past sprints)
@@ -227,7 +229,7 @@ Then for each wave: task IDs + titles, execution (sequential/parallel), dependen
              P005
 ```
 
-**RISKS** — from the risk register: risk, likelihood, impact, mitigation
+**RISKS** — from the risk register: risk, likelihood, impact, mitigation; plus every `high` reach from `shipyard-data impact show` (path, the story that reaches it, its action)
 **DECISIONS MADE** — from Step 3.7: key implementation choices and reasoning
 **ASSUMPTIONS MADE** — every HIGH-tier decide-and-inform from the planning-decisions round (the `ASSUMED:` Decision Log entries), listed with "flag any to change before approval". This is the single audit point for everything the gate decided without asking.
 **QUALITY GATE RESULTS** — from Step 9.5: all checks passed, or flagged gaps

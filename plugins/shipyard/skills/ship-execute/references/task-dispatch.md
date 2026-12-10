@@ -14,7 +14,7 @@ The worker brief must include the same kind refusal rules as `dispatching-task-l
 
 ## Per-task dispatch (solo + task modes — kind: feature only)
 
-For each feature task, main constructs one queued work item and one leaf-worker prompt from the `dispatching-task-loop` playbook. Read that playbook for the builder discipline, the structured-return contract, the orchestrator-side gate (sha verify + PROBE_EXIT:0 check + anti-stub-scan), the iteration cap, and the single-redispatch rule, then inline the relevant requirements into the worker prompt. Do NOT route the worker through `dispatching-task-loop` or any other wrapper skill; the worker is already the spawned Agent.
+For each feature task, main constructs one queued work item and one leaf-worker prompt from the `dispatching-task-loop` playbook. Read that playbook for the builder discipline, the structured-return contract, the orchestrator-side gate (sha verify + PROBE_EXIT:0 check, or the CLI-written `verify: deferred` for a deferred step, + anti-stub-scan), the iteration cap, and the single-redispatch rule, then inline the relevant requirements into the worker prompt. Do NOT route the worker through `dispatching-task-loop` or any other wrapper skill; the worker is already the spawned Agent.
 
 Parameters:
 
@@ -24,7 +24,10 @@ Parameters:
 | `task_file_path` | `<SHIPYARD_DATA>/spec/steps/[TASK_ID]-*.md` (literal SHIPYARD_DATA path) |
 | `feature_file_path` | `<SHIPYARD_DATA>/spec/stories/[FEATURE_ID]-*.md`, or null for hotfix |
 | `working_branch` | `branch:` from SPRINT.md frontmatter |
-| `acceptance_probe` | `acceptance_probe:` from task frontmatter (HALT and surface to user if missing — task is unauthorable without one) |
+| `acceptance_probe` | `acceptance_probe:` from task frontmatter. Required for `Verify: step` (HALT and surface to user if missing: the step is unauthorable without one). A `Verify: deferred` step has none and gets no probe line |
+| `Verify:` / `Mode:` / `Ticket:` | brief lines derived as `dispatching-task-loop` § Code first says: `Verify: deferred\|step` (from `shipyard-data milestone status --json`), `Mode: code\|tests` (only with `deferred`), `Ticket: <key>` (only when the story has a `ticket:`) |
+| `Test economy:` | the literal path to `skills/tdd-cycle/references/test-economy.md`, only with `Verify: deferred` and `Mode: tests` |
+| agent | the step's `verify` picks it (`dispatching-task-loop` § Which agent): `deferred` → `subagent_type: "shipyard:shipyard-unit-writer"`; anything else, every task, hotfix and `fix-<story>-<step>` → `subagent_type: "shipyard:shipyard-disciplined-builder"`. The worker name stays `builder-<step>`; the `agent-ledger` hook refuses a spawn whose agent does not match and names the right one |
 | `data_dir` | literal SHIPYARD_DATA path |
 | `isolation` | `on` or `off` — the resolved isolation decision (Step 2: flag > `execution.isolation` > default `worktree`). `on` → spawn with `isolation: "worktree"`; `off` → omit the arg, run in-place sequentially. Surfaced to the worker as the `Isolation:` brief line so its branch self-check knows which branch to expect. |
 | `worktree_path` | null whenever isolation is off (solo, or `task`/`track` coerced off by `--isolation false` / `execution.isolation: none`); absolute worktree path when isolation is on in task mode (track mode's nested per-task dispatch uses this same contract via the track coordinator — see `references/track-mode.md` — rather than being called directly from this table) |
@@ -32,9 +35,9 @@ Parameters:
 | `wave_number` | current wave number from the cursor |
 | `dispatch_mode` | `queue` for wave-dispatch and sprint-test-fix-redispatch; `sync` for `--task`/`--hotfix` |
 
-When isolation is on, each task-mode leaf worker is spawned with `isolation: "worktree"` (per `using-worktrees`); when isolation is off — solo, or `task`/`track` coerced off by `--isolation false` / `execution.isolation: none` — the worker is spawned with **no** `isolation:` argument and runs in-place on the working branch, sequentially. The worker writes a structured JSON artifact (`task`, `status`, `commit_sha`, `probe_exit_code`, `output_tail`, `capture_file`, `escalation_code`) at the queue item's `expected_artifact` path (relative paths resolve under `<SHIPYARD_DATA>/sprints/current/`) and reports it through `shipyard-data queue complete|fail` with the same `--pipeline` and `--stage` used for claim. The queue CLI refuses completion when the artifact is missing, not JSON, for a different task, missing required fields, carries a missing/relative `capture_file`, or does not match `expected_artifact`. **Do not parse freeform Agent output.**
+When isolation is on, each task-mode leaf worker is spawned with `isolation: "worktree"` (per `using-worktrees`); when isolation is off — solo, or `task`/`track` coerced off by `--isolation false` / `execution.isolation: none` — the worker is spawned with **no** `isolation:` argument and runs in-place on the working branch, sequentially. The worker writes a structured JSON artifact (`task`, `status`, `commit_sha`, `probe_exit_code`, `output_tail`, `capture_file`, `escalation_code`; a deferred step's has `"verify": "deferred"` and a null `probe_exit_code`) at the queue item's `expected_artifact` path (relative paths resolve under `<SHIPYARD_DATA>/sprints/current/`) and reports it through `shipyard-data queue complete|fail` with the same `--pipeline` and `--stage` used for claim. The queue CLI refuses completion when the artifact is missing, not JSON, for a different task, missing required fields, carries a missing/relative `capture_file`, or does not match `expected_artifact`. **Do not parse freeform Agent output.**
 
-Capabilities whose rules are inlined into the worker brief: `dispatching-task-loop` (builder discipline and return contract), `verifying-completion`, `tdd-cycle`, `running-acceptance-probe`, `anti-stub-scan`, `using-worktrees`.
+Capabilities whose rules are inlined into the worker brief: `dispatching-task-loop` (builder discipline and return contract; the unit writer's whole contract is its own agent file, so a deferred step's brief adds nothing to it), `verifying-completion`, `tdd-cycle`, `running-acceptance-probe`, `anti-stub-scan`, `using-worktrees`.
 
 **Background dispatch.** Queue items own task assignment; workers own execution. Spawn leaf workers with deterministic names and queue claim prompts, record worker ids in `pending_subagents`, and advance `→ wave_<N>_waiting`. Each worker records its structured result with one command, `shipyard-data task-return`, which writes the artifact and closes its queue item (`queue fail` only when it could not start). The queue ledger and result artifacts are authority; Agent notification delivery is advisory only.
 
@@ -44,7 +47,7 @@ Wrap each subagent-dispatching stage (`wave_<N>_dispatch`, `wave_<N>_redispatch_
 
 ## Post-Subagent gate (all modes)
 
-Most kind-specific gating lives inside the dispatching-* skills (sha verify, PROBE_EXIT:0 check, anti-stub-scan, exit-0 + capture checks, findings-doc + porcelain checks). Orchestrator-side checks are minimal:
+Most kind-specific gating lives inside the dispatching-* skills (sha verify, PROBE_EXIT:0 check or the CLI-written `verify: deferred`, anti-stub-scan, exit-0 + capture checks, findings-doc + porcelain checks). Orchestrator-side checks are minimal:
 
 - **`kind: feature`:** verify key files exist + commits present (`git log --grep="TASK_ID"`); **item completeness** — if Technical Notes lists discrete items (e.g., "migrate 8 calls"), grep the diff for each, <100% covered → re-dispatch with the missing list as `continuation_note`; **no-commits salvage** — dirty worktree → WIP-commit + re-dispatch with a continuation note, clean worktree (did nothing) → `shipyard-data step set-status <id> approved`; single re-dispatch per task per wave, persistent failure → `shipyard-data step set-status <id> needs-attention --reason "salvage_failed"`; **in-place clean-tree gate (isolation off only)** — after each COMPLETE task, run `shipyard-context check-dirty-tree`; non-empty means the builder left the in-place working tree dirty (partial edits that would bleed into the next sequential task). WIP-commit the residue onto the working branch (`git add -A && git commit -m "wip(<TASK_ID>): salvage in-place residue"`) before dispatching the next task — never start the next in-place task on a dirty tree. (In worktree mode this is a no-op: each builder's tree is its own worktree, covered by `check-dirty-worktrees`.); **effort-gated single-task spec check** — for `effort: M|L|XL`, follow the `dispatching-spec-review` playbook `scope: "task"` (skip `effort: S`); **merge** — rebase + ff-merge the worktree branch, remove worktree, delete merged branch.
 - **`kind: operational`** / **`kind: research`:** the capability skill's gate is authoritative; record the verdict and advance.
@@ -53,9 +56,19 @@ Most kind-specific gating lives inside the dispatching-* skills (sha verify, PRO
 
 ## Step 3: Per-Task Execution (implementation only)
 
-Each task: **write tests → write implementation → run acceptance probe → commit**. Tasks do NOT execute the test suite — wave-scoped tests run at the wave boundary (Step 4), the full suite at sprint completion (Step 5). The per-task acceptance probe is the only check that fires inside the task. Full cycle: `tdd-cycle` (canonical Iron Law + Red→Green→Refactor); `dispatching-task-loop` inlines the same Iron Law into every subagent prompt.
+A step runs one of two shapes, named by its brief's `Verify:` line. No step runs the whole suite (a hotfix runs its own regression test): the suite runs at a boundary.
 
-1. **READ SPEC** → what to build. 2. **READ CODEBASE** → existing patterns. 3. **PLAN**. 4. **RED** → write failing tests (do NOT run them). 5. **GREEN** → implement; trust the test contract. 6. **PROBE** → run `acceptance_probe:` (single command, exit 0 + observable output). 7. **COMPLETENESS** → if Technical Notes lists discrete items, grep to confirm each. 8. **COMMIT** → `feat(TASK_ID): [description]`, set task `status: done`.
+| `Verify:` | Inside the step | Proven by |
+|---|---|---|
+| `step` (a task, a hotfix, any step with an `acceptance_probe`) | **write tests → write implementation → run acceptance probe → commit** | its probe, then the wave's tests (Step 4) and the full suite (Step 5) |
+| `deferred`, `Mode: code` | write the code of its one file → self-check → commit; no build, no test, no probe | the next milestone's build and suite (a foundation wave, or the sprint end) |
+| `deferred`, `Mode: tests` | the story's test step: write the tests of the criteria in its `proves:` from the spec → commit; runs none | the same milestone run |
+
+Full cycle: `tdd-cycle` (canonical Iron Law + Red→Green→Refactor); `dispatching-task-loop` inlines the same Iron Law into every subagent prompt and the builder body holds both shapes.
+
+`Verify: step`: 1. **READ SPEC** → what to build. 2. **READ CODEBASE** → existing patterns. 3. **PLAN**. 4. **RED** → write failing tests (do NOT run them). 5. **GREEN** → implement; trust the test contract. 6. **PROBE** → run `acceptance_probe:` (single command, exit 0 + observable output). 7. **COMPLETENESS** → if Technical Notes lists discrete items, grep to confirm each. 8. **COMMIT** → the project's commit form with the step id (`git-strategy.md`), set task `status: done`.
+
+`Verify: deferred` returns with `task-return … verify=deferred` and no `probe-exit`; the CLI checks the plan again and refuses (exit 3) a step that proves itself, so a wrong brief line cannot skip a probe.
 
 Do not Write/Edit PROGRESS.md — emit events (`task_blocked`, `task_status_changed`, `patch_step_created`, `wave_check_passed`, …) and cursor CLI rendering keeps it current.
 

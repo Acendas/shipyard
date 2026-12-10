@@ -103,5 +103,35 @@
   "pattern": "checks both directions",
   "target": "ref:test-economy.md",
   "why": "4.15: every scenario has a test and every test has a scenario, by CLI"
+ },
+ {
+  "name": "code_first_shape",
+  "type": "contains",
+  "pattern": "## Code first: the same cycle, spread over the sprint",
+  "why": "4.1: test from the spec by the test step, code by units, red/green seen at the milestone."
+ },
+ {
+  "name": "code_first_keeps_full_cycle_for_probe_task_hotfix",
+  "type": "contains",
+  "pattern": "A step with an `acceptance_probe`, a task and a hotfix keep the full cycle"
+ },
+ {
+  "name": "economy_code_first_test_step",
+  "type": "contains",
+  "target": "ref:test-economy.md",
+  "pattern": "\\*\\*Code first \\(`Verify: deferred`\\)\\.\\*\\* The story's test step"
+ },
+ {
+  "name": "economy_no_component_when_unsure",
+  "type": "not_contains",
+  "target": "ref:test-economy.md",
+  "pattern": "@component.{0,20}when unsure",
+  "why": "The owner reversed the pre-4.15 default."
+ },
+ {
+  "name": "names_both_builder_agents",
+  "type": "contains",
+  "pattern": "a code-only step goes to `shipyard-unit-writer`, which runs no tests",
+  "why": "4.1: the full builder is no longer the only agent dispatching-task-loop starts."
  }
 ]

@@ -2,6 +2,34 @@
 
 > **Note:** `/ship-init` was removed in v3.20.0. Onboarding now runs automatically on the first `/ship-status` in a project. Older sections below still mention `/ship-init` as historical record.
 
+## 4.0.8 → 4.1.0
+
+No migration. One change of default: builders no longer build or test each step. Things you will notice:
+
+| What | Detail |
+|---|---|
+| Build and tests at milestones | `execution.verify: milestone` is the default when the project has a test command. Builders return with `verify=deferred` and no probe; the build and the suite run after the foundation wave and at the sprint's end. To keep the old cycle: `verify: step` under `execution:` in `config.md` |
+| A running sprint is not changed | Only steps that carry the new fields (`unit`, `foundation`, `proves`, `proved_by`) and have no `acceptance_probe` are code only. A plan made on 4.0.8 has none, so it finishes as it started |
+| The plan gate asks for an impact map | `story set-status … in-progress` and `sprint queue-next` refuse a sprint that has not started while a story has no map. Record one (`shipyard-data impact record --story <id> --input <file>`), say there is none (`--none "<reason>"`), or set `execution.impact_map: false` |
+| Story review waits | `shipyard-data story-review record` refuses a code-only story until a test run that included its code passed. `story-review check` lists it as held |
+| New step fields | `unit`, `foundation`, `gives`, `uses`, `proves`, `proved_by`, `rules`. All optional. The plan score reports `unproved:`, `no test:`, `uses:`, `wide unit:`, `rule:`, `foundation:` and `impact:` problems |
+| Ids in lists | A record with a `ticket:` is shown as `PROJ-123 (S012)`. Commands still take the Shipyard id. Output for a record with no ticket is unchanged |
+| `shipyard-data tracker render <id>` | Writes the ticket text to the outbox in the shape of `shipyard-data authoring show`. The session no longer composes a description by hand |
+| `shipyard-data deliver` | Off until you run `deliver allow --mode pr\|branches --answer "<your words>"`. Then `archive-sprint` waits until each story's branch is cut and its pull request is ready, merged or parked (`deliver park`) |
+| A push is refused without your go | Inside a Shipyard command, a push or a pull-request command typed in the shell is refused while delivery is off |
+| `base_sha` in SPRINT.md | Written once when the build starts (`sprint set started_at`): the commit the sprint started from. Delivery cuts the story branches from it. A sprint started on 4.0.8 has none; `deliver plan --base <sha>` names it |
+| A second builder agent | A step that runs no build and no test is written by `shipyard-unit-writer`, a short agent. Every other step, every fix, task and hotfix still gets `shipyard-disciplined-builder`. A hook refuses the wrong one at spawn |
+| `shipyard-data map` | What the project already defines, inside a character budget. Planning runs it before it gives a unit new code to write |
+| `shortcut:` comments | `shortcut: <the limit>, <when to revisit>` marks a deliberate shortcut. `shipyard-data shortcuts [--base <sha>]` lists them; the stub scan no longer flags a complete one as a TODO (a stub before it on the same line is still flagged, and Rust `todo!()` and `unimplemented!()` are now flagged by themselves); the review lists the ones the sprint added. They are listed, not triaged |
+| `task-return … not-checked="<text>"` | What the builder did not check. Optional; shown in the review under risks and debt |
+| Review pack | The numbers table has a Basis column: measured, estimated or reported |
+| Code review | One more concern, `scale` (only for a project used by more than one user or process at once; the reviewer says which load it assumed). It travels with `bugs`, so no extra reviewer runs. A finding with no concrete case is dropped and the drop is logged; a security finding is never dropped |
+| `shipyard-logcap summary <name>` | Counts, failing tests and the first error of a run. Each capture gets a small `.run.json` file beside it (where the last run starts, its exit code). `shipyard-logcap tail <name> --lines <n>` prints the last lines and ends |
+| `shipyard-data ux` | `find`, `brief`, `page`, `grep`, `numbers`, `coverage` over the bundled UX pages. Works outside a project |
+| `archive-sprint --data-dir` | The flag is now honoured. Before, it was ignored and the command acted on the project of the working directory |
+| New CLI-owned files | `deliver.json`, files under `deliver/`, `authoring.json` and the plan's `.impact.json`: a model edit is refused |
+| Sprint-end stages | `sprint_full_build` may repeat while compile fixes land; in milestone mode the suite and the code review may follow each other in either order |
+
 ## 4.0.7 → 4.0.8
 
 No migration and no breaking change. Things you may notice:

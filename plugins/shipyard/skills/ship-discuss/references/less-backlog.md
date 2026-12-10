@@ -8,9 +8,9 @@ Shipyard follows Large-Scale Scrum (LeSS) for the backlog: **one product, one ba
 |---|---|---|
 | **Fix version** | The release an item is expected to ship in. A forecast. `shipyard-data version …` | Not an epic. Not a sprint: the sprint is where work happens, the version is where it ships |
 | **Idea** | Something someone asked for, not yet sized or broken down (some teams say *intent*: the same thing). Keeps the link to its ticket. Refined, it becomes an epic | Not a commitment |
-| **Epic** | One capability a user would name ("pay by card"). A coarse item | Never a release, a client, a team or a phase |
+| **Epic** | One capability a user would name ("pay by card"). A coarse item; as a ticket, one demoable slice (§ Ticket shape) | Never a release, a client, a team or a phase |
 | **Story** | One slice a user, operator or technician can observe, small enough for a sprint | Not a layer ("build the API"), not "part 1 of 3" |
-| **Task** | Enabling work. A **spike** answers written questions inside a timebox; its output is a decision or a split | Not a way to hide a story's work |
+| **Task** | Enabling work. A **spike** answers written questions inside a timebox; its output is a decision or a split. In the tracker a spike is a task with a label, never an issue type | Not a way to hide a story's work |
 
 Every epic, story, task and idea has `fix_version`. A story or task with none takes its epic's.
 
@@ -62,3 +62,27 @@ Send these back: a layer or component as an item; "part 1 of 3"; a spike with no
 ## Size
 
 Points are relative and proposed until the people building confirm them. Never derive points from days, never compare people by them. 13 or more, or "no idea": split it or spike it first. Pace is measured (`shipyard-data capacity`), never assumed.
+
+## Ticket shape
+
+A ticket is read by people who were not in this discussion. It says what will be true when the work is done, in the product owner's order. The CLI writes the text (`shipyard-data tracker render <id>`, `references/tracker-sync.md`); a session never composes a description by hand. This section is what the text follows and what the discussion must settle first. Why: tickets written freehand differed by session and buried the decision.
+
+**Title:** `Subject: what is true when it is done` ("Cart: a guest can pay by card"). At most `title_max` characters (default 80).
+
+| Kind | Body, in this order |
+|---|---|
+| Story | 1. User story line (As a, I want, so that). 2. What changes, for whom, in one line. 3. Decided: what this discussion settled. 4. The flow as a text block. 5. A cases table with real values (input, output). 6. At most `criteria_max` (default 7) Given/When/Then criteria. 7. Definition of done as checkboxes |
+| Bug | Observed. Expected. Steps. The reproducing test (the red test that fails on today's code) |
+| Epic | One demoable end-to-end slice, with its demo line ("Demo: a guest pays by card and sees the receipt"), small enough for one sprint (`epic.max_points` when the profile sets it). A bigger capability is two epics |
+
+More than seven criteria means the story is too big: split it (§ Splitting), do not write a longer list.
+
+- **Children and dependencies are tracker links** (parent, blocks, is blocked by), never lines in the description.
+- **A spike is a label** (`labels.spike`, default `spike`) on a task, not an issue type.
+- **Points are a proposal** (`points_label`, default "proposed"): the team confirms them.
+- **Agent work is not backlog.** Steps (`P###`) and units are Shipyard's. They never get a ticket and never appear in a ticket as children.
+- **An idea taken in as an epic** gets one child task "Refine: <name>" when the profile says so (`shipyard-data authoring show`, key `epic.refine_child`): `shipyard-data task add --title "Refine: <name>" --kind chore --parent <E###>`.
+
+**Team values are the project's profile, never memory.** Definition of done lines, actors and point caps differ by team. Read them with `shipyard-data authoring show`; set one only with the owner's words: `shipyard-data authoring set <key> <value> --answer "<the owner's words>"`. When `dod` or `actors` is empty, ask the owner once (one question), record the answer, and use it from then on. Never write a definition-of-done line or an actor from memory into a record.
+
+**Check before rendering.** `shipyard-data authoring check <id>` lists what a record still lacks against the shape above. It advises, and refuses only when the owner turned `enforce` on. Settle what it lists in the discussion, then render.

@@ -95,9 +95,17 @@ Otherwise, proceed.
 
    After the run has ended (the wait below says so), not before,
    Read the sentinel `run-<iteration>.exit` for the verify's
-   exit code, run `shipyard-logcap path <task_id>-run-<iteration>` to resolve
-   the capture path, and Read that capture file from disk for the LAST_LINES
-   tail.
+   exit code, then read what happened first:
+
+       shipyard-logcap summary <task_id>-run-<iteration>
+
+   It gives the counts, the failing tests, the first error and the capture
+   path. Open the capture (`shipyard-logcap grep <name> <pattern>`, or `tail
+   <name> --lines <n>`; a bare `tail` prints all of it) only for a failure
+   the summary names, for the rest of a list it cut (`and N more`), or when it
+   says it did not recognize the output or no line names an error. For
+   LAST_LINES, run `shipyard-logcap tail <task_id>-run-<iteration> --lines 20`.
+   The summary is for reading: proof stays the exit file and the proof ledger.
 
    **Never end your turn to wait.** Ending your turn hands back to the
    orchestrator: it reads "still running" as your return, and once you have
@@ -145,7 +153,8 @@ Otherwise, proceed.
    go straight to step 5. Step 1 forces the next iteration to be a FULL
    confirmation run regardless of the iteration-selection rule.
 
-5. **If exit ≠ 0:** parse the capture. For each finding:
+5. **If exit ≠ 0:** take the findings from the summary (step 2), then the
+   capture for the detail of each. For each finding:
    - In-scope → fix it; commit atomically as `fix(<task_id>): <one-line>`.
    - Out-of-scope → file as a bug or idea (cap at max-patch-tasks from your
      brief); do NOT fix inline.

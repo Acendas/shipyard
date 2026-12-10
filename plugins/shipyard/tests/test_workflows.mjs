@@ -35,6 +35,55 @@ test("review-scan: one read-only reviewer per dimension, findings merged, a dead
   assert.ok(calls.every((c) => c.agentType === "shipyard:shipyard-code-reviewer" && c.model === "opus" && c.schema));
 });
 
+test("review-scan: scale rides with the bugs scanner and gets none of its own", async () => {
+  const run = async (dimensions) => {
+    const calls = [];
+    const agent = async (prompt, opts) => { calls.push({ prompt, label: opts.label }); return { findings: [], ...(opts.label === "scan:bugs" ? { assumed_load: "many users" } : {}) }; };
+    const out = await load("review-scan.js")(agent, parallel, pipeline, () => {}, () => {}, { dimensions, target_ids: ["S001"], base_ref: "a", head_ref: "b", data_dir: "/d" });
+    return { calls, out };
+  };
+  const both = await run(["security", "bugs", "scale"]);
+  assert.deepEqual(both.calls.map((c) => c.label), ["scan:security", "scan:bugs"]);
+  assert.match(both.calls[1].prompt, /Concerns: bugs, scale\./);
+  assert.doesNotMatch(both.calls[0].prompt, /scale/);
+  assert.equal(both.out.assumed_load, "many users");
+  // Asked for alone, it still runs: a narrowed scan must not lose it silently.
+  const alone = await run(["scale"]);
+  assert.deepEqual(alone.calls.map((c) => c.label), ["scan:scale"]);
+  assert.match(alone.calls[0].prompt, /Concerns: scale\./);
+  assert.match(alone.calls[0].prompt, /assumed_load/);
+});
+
+test("review-scan: every finding carries its case", async () => {
+  const seen = [];
+  const agent = async (prompt, opts) => { seen.push({ prompt, schema: opts.schema }); return { findings: [] }; };
+  await load("review-scan.js")(agent, parallel, pipeline, () => {}, () => {}, { dimensions: ["security"], target_ids: ["S001"], base_ref: "a", head_ref: "b", data_dir: "/d" });
+  const item = seen[0].schema.properties.findings.items;
+  assert.equal(item.properties.case.type, "string");
+  assert.ok(item.required.includes("case"));
+  assert.match(seen[0].prompt, /finding's case in `case`/);
+});
+
+test("review-scan: the project rules and quality standards paths reach every scanner", async () => {
+  const run = async (extra) => {
+    const prompts = [];
+    const agent = async (prompt) => { prompts.push(prompt); return { findings: [] }; };
+    await load("review-scan.js")(agent, parallel, pipeline, () => {}, () => {}, { dimensions: ["security", "bugs"], target_ids: ["S001"], base_ref: "a", head_ref: "b", data_dir: "/d", ...extra });
+    return prompts;
+  };
+  const given = await run({ project_rules_path: [".claude/rules/a.md", ".claude/rules/b.md"], quality_standards_path: "/p/code-quality-standards.md" });
+  assert.equal(given.length, 2);
+  for (const p of given) {
+    assert.match(p, /Project rules: \.claude\/rules\/a\.md, \.claude\/rules\/b\.md\./);
+    assert.match(p, /Quality standards: \/p\/code-quality-standards\.md\./);
+  }
+  // The reviewer returns BLOCKED on a missing project rules parameter, so "none" is said, not left out.
+  for (const p of await run({})) {
+    assert.match(p, /Project rules: none\./);
+    assert.doesNotMatch(p, /Quality standards:|undefined/);
+  }
+});
+
 test("story-review: spec review feeds gap analysis per story; a story whose reviewer died is left out", async () => {
   const agent = async (prompt, opts) => {
     if (opts.label === "spec:S002") return null;

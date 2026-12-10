@@ -24,7 +24,7 @@ Companion to `dispatching-spec-review` (spec review: "is what was asked delivere
 - `scope` — `"task" | "wave" | "feature" | "sprint"`
 - `target_ids` — list of task / feature IDs (or null when scope is sprint).
 - `base_ref` / `head_ref` — diff range.
-- `concerns` — subset of `["security", "bugs", "silent-failures", "patterns", "tests", "observability", "data"]`. Default: all. The **`data`** concern **auto-gates** — it produces findings only when the diff touches persistence (migrations, schema, SQL/ORM, repositories, indexes) and no-ops otherwise, so including it by default is free. Caller can narrow (e.g., `["security", "bugs"]` for a wave that didn't touch tests), but **whenever the diff touches the database, `data` MUST be among the concerns** (it is, under the default). In parallel-split dispatch (see `ship-review/references/code-review-orchestration.md`), assign `data` to exactly one subagent so it isn't dropped or duplicated.
+- `concerns` — subset of `["security", "bugs", "silent-failures", "patterns", "tests", "observability", "data", "scale"]`. Default: all. The **`data`** concern **auto-gates** — it produces findings only when the diff touches persistence (migrations, schema, SQL/ORM, repositories, indexes) and no-ops otherwise, so including it by default is free. **`scale`** is gated the same way, on load: the reviewer reads what load the project expects, skips it for a single-user tool, and names the load it assumed. It travels with `bugs`: a list that has `bugs` includes `scale`, also when a dropped `bugs` scanner is re-run. Caller can narrow (e.g., `["security", "bugs", "scale"]` for a wave that didn't touch tests), but **whenever the diff touches the database, `data` MUST be among the concerns** (it is, under the default). In parallel-split dispatch (see `ship-review/references/code-review-orchestration.md`), assign `data` to exactly one subagent so it isn't dropped or duplicated.
 - `data_dir` — literal `<SHIPYARD_DATA>` path.
 - `project_rules_path` — `.claude/rules/*.md` paths so the patterns scanner has the project's conventions. Shipyard does not inject its own rules into `.claude/rules/`; only project-authored rules pass through here.
 - `quality_standards_path` — the literal path to `project-files/references/code-quality-standards.md`. Always included (the caller already effort-gates), and not narrowed by `concerns`.
@@ -60,7 +60,7 @@ Agent(
 
 ## Orchestrator-Side Action Rules
 
-The reviewer's return always carries `STATUS:`, `SCOPE:`, and `TARGETS:`; a `FINDINGS:` count (0 on CLEAN, an integer on FINDINGS) and, on FINDINGS, an `ADVISORY:` count for the 60–80 band, accompany the per-finding block.
+The reviewer's return always carries `STATUS:`, `SCOPE:`, and `TARGETS:`; a `FINDINGS:` count (0 on CLEAN, an integer on FINDINGS) and, on FINDINGS, an `ADVISORY:` count for the 60–80 band, accompany the per-finding block. With `scale` in the concerns a `LOAD:` line says what load was assumed: show it with the result, so a wrong assumption can be corrected. Drop a finding that states no case (the input or situation and the wrong result; for a shape finding, the rule broken or the cost): do not fix it or block on it. Never drop a `security` finding this way (what is exposed is its case); the rules below apply to it. Write one line per dropped finding in the report (concern, file:line, summary), so a wrong drop can be seen.
 
 1. **`STATUS: CLEAN`** → record; advance.
 
@@ -79,7 +79,7 @@ The reviewer's return always carries `STATUS:`, `SCOPE:`, and `TARGETS:`; a `FIN
 
 ## Parallel Dispatch For High-Stakes Reviews
 
-For high-stakes reviews (release-bound, large diff, payments/auth/data), `/ship-review` may dispatch this skill multiple times in parallel with non-overlapping `concerns` arrays (more tokens, more depth per concern). Assign the `data` concern to exactly one split (see Inputs above) — it must never be dropped or duplicated across splits.
+For high-stakes reviews (release-bound, large diff, payments/auth/data), `/ship-review` may dispatch this skill multiple times in parallel with non-overlapping `concerns` arrays (more tokens, more depth per concern). Assign the `data` concern to exactly one split (see Inputs above) — it must never be dropped or duplicated across splits. `scale` goes in the one split that has `bugs`.
 
 ## Pairing With Other Skills
 

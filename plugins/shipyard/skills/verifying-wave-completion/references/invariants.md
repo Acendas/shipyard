@@ -57,6 +57,13 @@ Flake detection: if exit code is non-zero with a failure pattern matching common
 - **RECOVERABLE** — non-zero exit with a recognized flake signature. Recovery: re-run the verify command via `dispatching-operational-task`. If second run passes, emit `wave_check_flake_suspected` (per the event catalog) and mark this invariant PASS for advancement purposes.
 - **ESCALATE** — non-zero on second run. The regression is real.
 
+**A code-only wave (4.1, milestone mode).** Such a wave ran no build and no tests: `/ship-execute` passed its `wave_<N>_build`, `wave_<N>_refactor` and `wave_<N>_tests` in one collapsed advance, and calls this skill with `wave_probe_capture: deferred` and `wave_probe_exit_code: deferred`. Those collapsed ticks are expected and prove nothing by themselves; the proof of this wave's code is the next milestone's run (a foundation wave's tests, or the sprint's full suite), and `story-review record` refuses a story of this wave until that run is green.
+
+- **PASS (deferred):** the inputs say `deferred`, AND `shipyard-data milestone status --json` lists this wave with `kind: "code only"`, AND the event log has this wave's `wave_<N>_tests` hop marked collapsed (`shipyard-context scan-events --tail 500 pipeline_tick_completed`). It is listed as `3` in `INVARIANTS_PASSED` like any pass; the `wave_check_passed` it leads to means returned, integrated and reviewed, never tested.
+- **ESCALATE:** `deferred` inputs for a wave that `milestone status` lists as `milestone`, or with no collapsed `wave_<N>_tests` hop. A missing capture is never a pass: only the CLI's word that the wave is code-only turns "no capture" into "deferred".
+
+Invariant 2 (integration) is the same for a code-only wave as for any other: the merges and `verify-wave-integrated` run in full.
+
 ## Invariant 4 — Gate-recorded completion for every task
 
 **What it checks.** For each task in `task_ids`, the event log contains a `task_dispatch_returned` event with `status="complete"` (kind:feature — emitted by the orchestrator gate in `dispatching-task-loop` after sha verify + anti-stub-scan pass) or an `operational_task_completed` event (kind:operational) since `wave_base_sha`. This is the record that the *orchestrator gate* ran and accepted the return — not merely that the builder claimed completion. (No `task_loop_completed` event exists; nothing emits it.)

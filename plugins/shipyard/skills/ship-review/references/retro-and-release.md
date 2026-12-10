@@ -130,7 +130,7 @@ It saves the problem in the project's data folder and prints one line. **Show th
 
 ## Release
 
-After retro completes, generate the release record. This is a changelog + status tracker — Shipyard does not create git tags, push, or create GitHub releases.
+After retro completes, generate the release record. This is a changelog + status tracker — Shipyard does not create git tags or GitHub releases, and it pushes nothing here (per-story branches are pushed only by the delivery step, `deliver.md`, when the owner allowed it).
 
 **Tell the tracker.** After the sprint is accepted, run `shipyard-data tracker plan --since <when this review began>`. When it prints rows, **Read and follow** `${CLAUDE_PLUGIN_ROOT}/skills/ship-discuss/references/tracker-sync.md` § 3: each linked ticket learns its story is done (the nearest "done" transition, the fix version, one comment with what was delivered and how it was proven). Show the plan and ask (or, with `tracker_sync: auto`, send and report), then `shipyard-data tracker decided --sync applied|later|none`. The review's lock is not released until that is recorded.
 

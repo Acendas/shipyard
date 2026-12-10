@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { storySettled, computeStoryReviewStatus } from "../bin/story-review.mjs";
+import { commandKey } from "../bin/verify-ledger.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const CLI = join(ROOT, "bin", "shipyard-data.mjs");
@@ -83,6 +84,99 @@ test("check: legacy builder records under spec/tasks (feature: key) count as the
     const j = JSON.parse(r.stdout);
     assert.deepEqual(j.stories.map((s) => [s.story, s.steps, s.done, s.complete]), [["S002", 1, 1, true]]);
     assert.ok(!existsSync(join(d, "sprints/current/.story-reviews.json")), "check never writes");
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+// 4.1 review after green: a story whose steps were deferred (code only) is reviewed after a milestone test run is green.
+function deferredFixture({ foundation = false } = {}) {
+  const { base, d } = fixture();
+  writeFileSync(join(d, "config.md"), '---\ntest_commands:\n  unit: "npm test"\nexecution:\n  verify: milestone\n---\n');
+  const step = (id, story, status) => writeFileSync(join(d, "spec/steps", `${id}-x.md`), `---\nid: "${id}"\ntype: step\nkind: feature\nstory: ${story}\nstatus: ${status}\neffort: S\nunit: true\nproved_by: ["AC-1"]\n${foundation && id === "P001" ? "foundation: true\n" : ""}---\n`);
+  step("P001", "S001", "done"); step("P002", "S001", "done");
+  // The lane is the story's: an unreadable story file keeps its steps on the per-step cycle.
+  for (const id of ["S001", "S002"]) writeFileSync(join(d, "spec/stories", `${id}-x.md`), `---\nid: ${id}\ntype: feature\nstatus: in-progress\n---\n`);
+  const at = (secondsAgo) => new Date(Date.now() - secondsAgo * 1000).toISOString().replace(/\.\d{3}Z$/, "+00:00");
+  const event = (secondsAgo, type, fields) => JSON.stringify({ ...fields, ts: at(secondsAgo), type }) + "\n";
+  const append = (text) => writeFileSync(join(d, ".shipyard-events.jsonl"), readFileSync(join(d, ".shipyard-events.jsonl"), "utf8") + text);
+  // As the CLI writes them: ticks carry the sprint, returns and test runs do not.
+  writeFileSync(join(d, ".shipyard-events.jsonl"),
+    event(200, "pipeline_tick_completed", { pipeline: "ship-execute", sprint: "sprint-001", stage: "load", outcome: "advanced", next_stage: "readiness" }) +
+    event(120, "task_return_recorded", { task: "P001", status: "complete", probe_exit_code: null, verify: "deferred" }) +
+    event(110, "task_return_recorded", { task: "P002", status: "complete", probe_exit_code: null, verify: "deferred" }));
+  const tick = (secondsAgo, stage, next_stage) => event(secondsAgo, "pipeline_tick_completed", { pipeline: "ship-execute", sprint: "sprint-001", stage, outcome: "advanced", next_stage });
+  /** The sprint's full suite: entered, a run of the unit tier with its proof (or a red run), then on to the review. */
+  const fullSuite = (exit) => append(
+    tick(50, "sprint_full_build", "sprint_full_tests") +
+    event(40, "command_run", { name: "full-tests", exit, seconds: 3, command: "npm test" }) +
+    (exit === 0 ? event(39, "verification_recorded", { key: commandKey("npm test"), exit: 0, tree: "abc" }) : "") +
+    tick(30, "sprint_full_tests", "sprint_code_review"));
+  const green = () => fullSuite(0);
+  const red = () => fullSuite(1);
+  return { base, d, green, red };
+}
+
+test("record is refused while a deferred story's code has not been built and tested, and accepted after the milestone is green", () => {
+  const { base, d, green } = deferredFixture();
+  try {
+    const args = ["record", "S001", "--verdict", "approve", "--code", "CLEAN"];
+    let r = run(d, ...args);
+    assert.equal(r.status, 3, r.stdout + r.stderr);
+    assert.match(r.stderr, /S001's code has not been built and tested yet/);
+    assert.match(r.stderr, /sprint_full_tests/, "wave 1 is not a milestone wave, so the next milestone is the sprint's full suite");
+    assert.ok(!existsSync(join(d, "sprints/current/.story-reviews.json")), "a refusal writes nothing");
+    green();
+    r = run(d, ...args);
+    assert.equal(r.status, 0, r.stderr);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("record (R4 #1): an advance after a red suite is not green; the refusal names the owner's way through, which works", () => {
+  const { base, d, red } = deferredFixture();
+  try {
+    red();
+    const args = ["record", "S001", "--verdict", "approve", "--code", "CLEAN"];
+    let r = run(d, ...args);
+    assert.equal(r.status, 3, "a red sprint_full_tests advanced to code review must not open the review");
+    assert.match(r.stderr, /milestone_green_accepted sprint=sprint-001/);
+    // The owner's word, through the real verb the refusal names.
+    const e = spawnSync("node", [CLI, "events", "emit", "milestone_green_accepted", "sprint=sprint-001", "reason=the runner is remote", "--data-dir", d], { encoding: "utf8" });
+    assert.equal(e.status, 0, e.stderr);
+    r = run(d, ...args);
+    assert.equal(r.status, 0, r.stderr);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("record before green names the wave's tests when the story's wave is a milestone wave", () => {
+  const { base, d } = deferredFixture({ foundation: true });
+  try {
+    const r = run(d, "record", "S001", "--verdict", "approve", "--code", "CLEAN");
+    assert.equal(r.status, 3, r.stdout + r.stderr);
+    assert.match(r.stderr, /wave_1_tests/);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("check: a complete deferred story before green is held, not unsettled, and does not fail the check", () => {
+  const { base, d, green } = deferredFixture();
+  try {
+    let r = run(d, "check");
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /S001: steps 2\/2 complete; review none \(held until the next milestone\)/);
+    const j = computeStoryReviewStatus(d);
+    assert.deepEqual(j.held, ["S001"]);
+    assert.deepEqual(j.unsettled, []);
+    green();
+    r = run(d, "check", "--json");
+    assert.equal(r.status, 3, "after green the story owes its review");
+    assert.deepEqual(JSON.parse(r.stdout).unsettled, ["S001"]);
+    assert.deepEqual(JSON.parse(r.stdout).held, []);
   } finally {
     rmSync(base, { recursive: true, force: true });
   }

@@ -42,6 +42,7 @@ import { eventMatches, inSprintWindow } from "./vocab.mjs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { getDataDir, ShipyardResolverError } from "./shipyard-resolver.mjs";
+import { displayIds, showId } from "./display-id.mjs";
 
 function readSprintFrontmatter(dataDir) {
   const path = join(dataDir, "sprints", "current", "SPRINT.md");
@@ -152,7 +153,11 @@ function collectPatchTasks(events) {
   return patches.sort((a, b) => a.task.localeCompare(b.task));
 }
 
-function summarizeSessionLog(events) {
+// The file is rewritten on every cursor write, so the spec folders are read
+// only when a line has an id to show, and then once.
+const shown = (ids, id) => (id ? showId(ids(), id) : "?");
+
+function summarizeSessionLog(events, ids = () => new Map()) {
   // Chronological one-liners for high-signal events only. Keep it short —
   // PROGRESS.md is for humans glancing at sprint state, not the full event
   // dump (that's what `shipyard-context diagnose` is for).
@@ -182,9 +187,9 @@ function summarizeSessionLog(events) {
     } else if (ev.type === "pipeline_terminal") {
       lines.push(`- ${ts} **${ev.pipeline || "?"}** terminal — ${ev.outcome || ""}`);
     } else if (ev.type === "task_dispatch_returned" && ev.status === "blocked") {
-      lines.push(`- ${ts} task ${ev.task || ev.task_id || "?"} returned BLOCKED`);
+      lines.push(`- ${ts} task ${shown(ids, ev.task || ev.task_id)} returned BLOCKED`);
     } else if (ev.type === "task_dispatch_returned" && ev.status === "complete") {
-      lines.push(`- ${ts} task ${ev.task || ev.task_id || "?"} returned complete (${(ev.commit_sha || "").slice(0, 12)})`);
+      lines.push(`- ${ts} task ${shown(ids, ev.task || ev.task_id)} returned complete (${(ev.commit_sha || "").slice(0, 12)})`);
     }
   }
   return lines;
@@ -216,18 +221,20 @@ export function renderProgress(dataDir) {
   const events = !sprintId || !all.some((e) => typeof e.sprint === "string" && e.sprint) ? all : firstTagged === -1 ? [] : all.slice(firstTagged);
 
   const currentWave = deriveCurrentWave(events);
+  let tixMap = null;
+  const ids = () => (tixMap ??= displayIds(dataDir));
   const blockerRows = collectBlockers(events).map((b) => ({
-    Task: b.task,
+    Task: showId(ids(), b.task),
     Reason: b.reason,
     Since: (b.ts || "").slice(0, 10),
     Escalation: b.status,
   }));
   const patchRows = collectPatchTasks(events).map((p) => ({
-    Task: p.task,
-    Patches: p.feature,
+    Task: showId(ids(), p.task),
+    Patches: p.feature ? showId(ids(), p.feature) : p.feature,
     Reason: p.source,
   }));
-  const sessionLog = summarizeSessionLog(events);
+  const sessionLog = summarizeSessionLog(events, ids);
 
   // Match the canonical template's exact section layout. Anything beyond
   // template sections lives below "## Session Log".

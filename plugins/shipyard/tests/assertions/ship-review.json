@@ -752,8 +752,8 @@
  {
   "name": "hotfix_reports_statement_not_ask",
   "type": "contains",
-  "pattern": "Merge when ready — Shipyard doesn't touch your branches",
-  "why": "v3.4.0: hotfix verification is a statement, not a merge-permission question Shipyard can't act on"
+  "pattern": "Merge when ready. Shipyard does not merge",
+  "why": "v3.4.0: hotfix verification is a statement, not a merge-permission question Shipyard can't act on; 4.1.0: the old wording said Shipyard never pushes, which is no longer true"
  },
  {
   "name": "hotfix_not_merge_permission_ask",
@@ -2415,5 +2415,234 @@
   "target": "ref:sprint-review.md",
   "pattern": "\\*\\*adapt the backlog\\*\\*",
   "why": "after 4.0.0, LeSS (owner: 'fix this: What is not solid yet' — backlog order was RICE plus overrides; the review asked to 'accept')"
+ },
+ {
+  "name": "review_delivers_per_story",
+  "type": "contains",
+  "target": "ref:deliver.md",
+  "pattern": "shipyard-data deliver plan.*shipyard-data deliver cut",
+  "dotall": true,
+  "why": "after 4.1.0 (owner: one reviewable pull request per story)"
+ },
+ {
+  "name": "review_delivery_asks_once_per_project",
+  "type": "contains",
+  "target": "ref:deliver.md",
+  "pattern": "Ask once|asked once per project",
+  "why": "after 4.1.0 (owner: one question, recorded in their words)"
+ },
+ {
+  "name": "review_delivery_allow_records_answer",
+  "type": "contains",
+  "target": "ref:deliver.md",
+  "pattern": "shipyard-data deliver allow --mode <pr\\|branches\\|off> --answer",
+  "why": "after 4.1.0 (a push needs the owner's recorded word)"
+ },
+ {
+  "name": "review_delivery_never_merges",
+  "type": "contains",
+  "target": "ref:deliver.md",
+  "pattern": "Shipyard never merges",
+  "why": "after 4.1.0 (the person merges)"
+ },
+ {
+  "name": "review_delivery_cut_refusal_not_improvised",
+  "type": "contains",
+  "target": "ref:deliver.md",
+  "pattern": "If `deliver cut` refuses, show its reason",
+  "why": "after 4.1.0 (all or nothing, no manual cut)"
+ },
+ {
+  "name": "review_delivery_records_each_look",
+  "type": "contains",
+  "target": "ref:deliver.md",
+  "pattern": "shipyard-data deliver record <unit> --pr <url> --state",
+  "why": "after 4.1.0 (the CLI keeps the state)"
+ },
+ {
+  "name": "review_delivery_follow_is_bounded",
+  "type": "contains",
+  "target": "ref:deliver.md",
+  "pattern": "max_rounds",
+  "why": "after 4.1.0 (bounded follow, parked and shown)"
+ },
+ {
+  "name": "review_delivery_follow_uses_wake",
+  "type": "contains",
+  "target": "ref:deliver.md",
+  "pattern": "shipyard-data wake",
+  "why": "after 4.1.0 (the session owns its wake-up)"
+ },
+ {
+  "name": "review_delivery_tickets_follow_sync_rules",
+  "type": "contains",
+  "target": "ref:deliver.md",
+  "pattern": "tracker_sync.*ask.*auto.*off",
+  "dotall": true,
+  "why": "after 4.1.0 (a ticket write needs an answer unless auto)"
+ },
+ {
+  "name": "review_delivery_report_one_row_per_story",
+  "type": "contains",
+  "target": "ref:deliver.md",
+  "pattern": "one row per story",
+  "why": "after 4.1.0 (report in the customer's terms)"
+ },
+ {
+  "name": "review_skill_names_delivery_step",
+  "type": "contains",
+  "pattern": "references/deliver\\.md",
+  "why": "after 4.1.0 (new reference must be named in SKILL.md)"
+ },
+ {
+  "name": "review_skill_archive_refused_while_owed",
+  "type": "contains",
+  "pattern": "refuses while a delivery is owed",
+  "why": "after 4.1.0 (archive gate is the CLI's)"
+ },
+ {
+  "name": "review_skill_push_only_when_allowed",
+  "type": "contains",
+  "pattern": "pushes only the per-story branches `deliver cut` made, once the owner allowed it",
+  "why": "after 4.1.0 (the old 'never pushes' sentence was false); 4.1 review fix: only cut branches, and the hook's scope stated"
+ },
+ {
+  "name": "review_visual_findings_name_ux_page",
+  "type": "contains",
+  "target": "ref:review-stages-verify.md",
+  "pattern": "shipyard-data ux brief <page>",
+  "why": "after 4.1.0 (a visual finding names the rule behind it)"
+ },
+ {
+  "name": "review_ux_pages_only_warn",
+  "type": "contains",
+  "target": "ref:review-stages-verify.md",
+  "pattern": "never an error",
+  "why": "after 4.1.0 (draft pages can only warn)"
+ },
+ {
+  "name": "deliver_pr_text_from_plan_json",
+  "type": "contains",
+  "target": "ref:deliver.md",
+  "pattern": "`pr.title` and `pr.body` from `shipyard-data deliver plan --json`",
+  "why": "4.1 review fix (R4 #4, R3 #6): the title and body are where the CLI prints them"
+ },
+ {
+  "name": "deliver_first_pr_targets_target_branch",
+  "type": "contains",
+  "target": "ref:deliver.md",
+  "pattern": "The base of the first unit is its `target` branch",
+  "why": "4.1 review fix (R3 #7): a pull request base is a branch, never a sha"
+ },
+ {
+  "name": "deliver_status_never_set",
+  "type": "contains",
+  "target": "ref:deliver.md",
+  "pattern": "`never set` when the owner was never asked, and how many of the sprint's stories have a ticket",
+  "why": "4.1 review fix (R4 #5)"
+ },
+ {
+  "name": "deliver_fix_on_working_branch",
+  "type": "contains",
+  "target": "ref:deliver.md",
+  "pattern": "The fix is made on the sprint's working branch, never on the cut branch: file it as a land-now task",
+  "why": "4.1 review fix (R4 #7): a fix is a land-now task, then plan and cut again"
+ },
+ {
+  "name": "deliver_park_with_owner_words",
+  "type": "contains",
+  "target": "ref:deliver.md",
+  "pattern": "shipyard-data deliver park <unit\\|all> --answer",
+  "why": "4.1 review fix (R3 #8): leaving a unit with its reviewer is the owner's recorded word"
+ },
+ {
+  "name": "deliver_hook_scope_honest",
+  "type": "contains",
+  "target": "ref:deliver.md",
+  "pattern": "The hook does not see a code-host connector call",
+  "why": "4.1 review fix (R4 #11, R3 #9): the text claims no more than the hook does"
+ },
+ {
+  "name": "deliver_next_words_match_cli",
+  "type": "contains",
+  "target": "ref:deliver.md",
+  "pattern": "\\| `fix CI on <unit>` \\|",
+  "why": "4.1 review fix (R4 #12): the table is keyed on what deliver next prints"
+ },
+ {
+  "name": "deliver_fix_task_names_its_story",
+  "type": "contains",
+  "target": "ref:deliver.md",
+  "pattern": "with the story as its parent \\(`parent: \"<story id>\"`\\)",
+  "why": "4.1: a land-now fix lands in its story's unit only when the task's parent is that story (probed: with no parent it went to the tail unit)"
+ },
+ {
+  "name": "deliver_recut_push_uses_lease",
+  "type": "contains",
+  "target": "ref:deliver.md",
+  "pattern": "git push --force-with-lease origin <branch>",
+  "why": "4.1: a re-cut branch is not a fast-forward; deliver next prints the lease push and the hook refuses --force"
+ },
+ {
+  "name": "release_pushes_only_cut_branches",
+  "type": "contains",
+  "pattern": "pushes only the per-story branches `deliver cut` made",
+  "why": "4.1 review fix (R3 #9)"
+ },
+ {
+  "name": "deliver_plan_refusal_stops",
+  "type": "contains",
+  "target": "ref:deliver.md",
+  "pattern": "If `deliver plan` refuses .*stop this step: the owner decides. Never guess a base",
+  "why": "4.1 review fix (R4 #2 new): the main-line refusal comes from plan, and a guessed base hands a reviewer other commits"
+ },
+ {
+  "name": "review_numbers_carry_a_basis",
+  "type": "contains",
+  "pattern": "`measured`[^|]*`estimated`[^|]*`reported`",
+  "target": "ref:sprint-review.md",
+  "why": "4.1: every number in section 6 says where it came from (counted by the CLI, worked out from an assumption, or said by a session); the CLI writes the word, the reviewer keeps it on numbers it adds"
+ },
+ {
+  "name": "review_lists_new_shortcuts_not_triaged",
+  "type": "contains",
+  "pattern": "shipyard-data shortcuts --base <sha>[^|]*not triaged",
+  "target": "ref:sprint-review.md",
+  "why": "4.1: shortcuts added in the sprint are listed in section 9 for the owner; the owner was told they are not sprint findings that must be triaged"
+ },
+ {
+  "name": "review_lists_not_checked_lines",
+  "type": "contains",
+  "pattern": "\"not checked\" line",
+  "target": "ref:sprint-review.md",
+  "why": "4.1: each builder's NOT_CHECKED line is shown in section 9, so what nobody checked is visible at the review"
+ },
+ {
+  "name": "scale_rides_with_bugs_in_split",
+  "type": "contains",
+  "target": "ref:code-review-orchestration.md",
+  "pattern": "\"bugs\", \"scale\"",
+  "why": "4.1: the scale concern adds no reviewer of its own; it travels with bugs"
+ },
+ {
+  "name": "review_shortcut_security_still_triaged",
+  "type": "contains",
+  "pattern": "security or bug finding on the same line is still triaged",
+  "target": "ref:sprint-review.md",
+  "why": "4.1 review: a shortcut is listed, not triaged, but a reviewer's security or bug finding on that line still is (a no-trigger 'no auth check' must not slip through)"
+ },
+ {
+  "name": "workflow_scan_gets_standards_path",
+  "type": "contains",
+  "target": "ref:workflow-fanout.md",
+  "pattern": "Pass `quality_standards_path` as the literal path of `project-files/references/code-quality-standards.md`",
+  "why": "Without the path the workflow's scanners cannot read the Verify lists."
+ },
+ {
+  "name": "findings_file_keeps_the_case",
+  "type": "contains",
+  "target": "ref:scanner-dispatch.md",
+  "pattern": "\"case\": \"<the input or situation, and the wrong result>\"",
+  "why": "No concrete case, no finding: the case is written down for the fixer."
  }
 ]

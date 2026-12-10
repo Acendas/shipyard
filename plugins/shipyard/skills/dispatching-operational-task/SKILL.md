@@ -73,7 +73,7 @@ Operational tasks run in two phases inside the subagent's loop:
 
    **Notification budget.** Aim for ~50 notifications per run (each is a turn cost); prefer summary-line filters over per-case lines. Per-runner recipes: `references/monitor-filters.md`.
 
-3. After Monitor exits, Read `run-<N>.exit` for the authoritative exit code. Resolve the capture path with `shipyard-logcap path <task_id>-run-<N>` and Read that file from disk (the file is the authoritative artifact; Monitor notifications are ephemeral). Take the last 20 lines for `LAST_LINES`.
+3. After Monitor exits, Read `run-<N>.exit` for the authoritative exit code. Read `shipyard-logcap summary <task_id>-run-<N>` first: counts, failing tests, first error, capture path. Open the capture (`shipyard-logcap grep <name> <pattern>`, or `tail <name> --lines <n>`; a bare `tail` prints all of it) only for a failure the summary names, for the rest of a cut list, or when the summary says it did not recognize the output. The summary is for reading only: proof stays the exit file and the proof ledger. Resolve the capture path with `shipyard-logcap path <task_id>-run-<N>` (the file is the authoritative artifact; Monitor notifications are ephemeral). Take `LAST_LINES` with `shipyard-logcap tail <task_id>-run-<N> --lines 20`.
 4. Append to the task's `verify_history:` frontmatter:
    ```yaml
    verify_history:
@@ -86,7 +86,7 @@ Operational tasks run in two phases inside the subagent's loop:
 
 ### Phase 2 — Fix-Findings Loop
 
-If exit was non-zero, parse the capture for findings (the subagent reads the captured output; format depends on the tool). For each finding:
+If exit was non-zero, take the findings from the summary, then read the capture for the detail of each one it names (format depends on the tool). For each finding:
 
 - **In-scope** (relates to recent work, fixes a real failure): apply a fix in-place. Commit atomically: `fix(<task_id>): <one-line>`.
 - **Out-of-scope** (pre-existing, unrelated to this task's intent): file as a bug task (idea file under `<SHIPYARD_DATA>/spec/ideas/` if not yet a task; or a `B-*` bug if it warrants a sprint slot). Cap at `max_patch_tasks` to prevent scope creep.
@@ -155,11 +155,11 @@ Before flipping the operational task to `done`:
 
    c. **Verify the final `verify_history` entry has `exit: 0`.** If the last attempt exited non-zero, the task is not done regardless of what the subagent claims — emit `operational_task_bogus_pass` with `reason=final_history_not_green`.
 
-   d. **Verify `LAST_LINES:` content matches the tail of the capture file** (sanity check that the subagent didn't fabricate). If divergent → contract violation.
+   d. **Verify `LAST_LINES:` content matches the tail of the capture file** (`shipyard-logcap tail <task_id>-run-<N> --lines 20`; a sanity check that the subagent didn't fabricate). If divergent → contract violation.
 
    e. All checks pass → run `shipyard-data step accept-operational <id> sprint=<sprint_id> wave=<wave_number> capture=<verify_output_path> iterations=<iterations_run> role=operational model=<resolved model, omit if unset> effort=<resolved effort, omit if unset> attempt=<dispatch attempt, 1 unless redispatched> --data-dir {{data_dir}}`. This bundled CLI command marks the task `done`, emits `operational_task_completed`, and emits `task_dispatch_returned status=complete kind=operational commit_sha=<current HEAD sha>`. The second event is the terminal-gate evidence shared with feature tasks; do not skip it just because no builder worktree was involved. Note the `PATCH_TASKS_FILED` count in PROGRESS.md so the user knows new tasks materialized.
 
-3. **If `STATUS: BLOCKED`:** render the `REASON:` and the failing capture tail (last ~20 lines) as chat text — a tail read via the Read tool exists only in context and does not count as shown — then AskUserQuestion. Likely options:
+3. **If `STATUS: BLOCKED`:** read `shipyard-logcap summary <task_id>-run-<N>` for what failed, then render the `REASON:` and the failing capture tail (`tail <task_id>-run-<N> --lines 20`) as chat text — a tail read via the Read tool exists only in context and does not count as shown — then AskUserQuestion. Likely options:
    - User fixes manually and re-runs the task
    - Defer to next sprint
    - Mark `xfail` with explicit reason (rare; document in step file)

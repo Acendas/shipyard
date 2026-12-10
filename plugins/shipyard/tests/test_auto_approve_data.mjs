@@ -765,3 +765,25 @@ test("cli-owned deny (v4.2): Write to risk-profile.json at the data root is DENI
     assert.match(resp.hookSpecificOutput.permissionDecisionReason, /shipyard-data/);
   });
 });
+
+// 4.1: a sprint's delivery record is named after the sprint, so it is guarded by its folder.
+// A hand-written record (every unit "merged", or no units) would pass the archive gate.
+test("cli-owned deny: any file under <data>/deliver/ is DENIED, before and after the folder exists", async () => {
+  await withTempDir(async (sd) => {
+    const deny = async (tool, file) => {
+      const input = tool === "Write" ? { file_path: file, content: "{}" } : { file_path: file, old_string: "a", new_string: "b" };
+      const { stdout, code } = await runWithEnv({ tool_name: tool, tool_input: input }, { SHIPYARD_DATA: sd });
+      assert.equal(code, 0);
+      return stdout ? JSON.parse(stdout).hookSpecificOutput : null;
+    };
+    let out = await deny("Write", join(sd, "deliver", "sprint-001.json"));
+    assert.equal(out?.permissionDecision, "deny", "the folder does not exist yet");
+    assert.match(out.permissionDecisionReason, /deliver park <unit\|all>/);
+    mkdirSync(join(sd, "deliver"), { recursive: true });
+    writeFileSync(join(sd, "deliver", "sprint-001.json"), "{}");
+    out = await deny("Edit", join(sd, "deliver", "sprint-001.json"));
+    assert.equal(out?.permissionDecision, "deny");
+    out = await deny("Write", join(sd, "delivered-notes.md"));
+    assert.equal(out?.permissionDecision, "allow", "a name that only starts with deliver is not the folder");
+  });
+});

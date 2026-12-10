@@ -40,7 +40,7 @@ shipyard/
     ├── .claude-plugin/plugin.json    manifest (name, version)
     ├── skills/<name>/SKILL.md        30 skills: 9 commands (ship-*) and 21 internal ones
     │   └── references/*.md           longer instructions a skill reads when it needs them
-    ├── agents/shipyard-*.md          7 agents
+    ├── agents/shipyard-*.md          8 agents
     ├── hooks/hooks.json              which hook runs on which event
     ├── bin/                          Node programs
     │   ├── shipyard-data(.mjs/.cmd)      records and gates

@@ -21,7 +21,7 @@ function fixture(execution = "") {
   mkdirSync(repo, { recursive: true });
   writeFileSync(join(repo, "done.txt"), "already here\n");
   writeFileSync(join(d, ".project-root"), repo + "\n");
-  writeFileSync(join(d, "config.md"), `---\nconfig_version: 5\nexecution:\n${execution}  overlap_waves: true\n---\n`);
+  writeFileSync(join(d, "config.md"), `---\nconfig_version: 5\nexecution:\n${execution}  impact_map: false\n  overlap_waves: true\n---\n`);
   const step = (id, probe, extra = "") => writeFileSync(join(d, "spec/steps", `${id}-x.md`), `---\nid: "${id}"\ntype: step\nkind: feature\nstory: S001\nstatus: approved\neffort: S\ndependencies: []\ntouches: [${id}.c]\n${extra}acceptance_probe: |\n  ${probe}\n---\n`);
   const sprint = (ids) => writeFileSync(join(d, "sprints/current/SPRINT.md"), `---\nid: sprint-007\nstatus: planned\nexecution_mode: task\nstories: [S001]\n---\n\n## Waves\n\n### Wave 1\n${ids.map((s) => `- ${s}`).join("\n")}\n`);
   writeFileSync(join(d, "spec/stories", "S001-x.md"), `---\nid: S001\ntitle: "Story"\ntype: feature\nstatus: approved\nstory_points: 2\n---\n${BODY}`);

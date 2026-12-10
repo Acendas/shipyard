@@ -14,8 +14,9 @@
  * the child's exit code. Re-analysis happens over the captured file via
  * `tail` and `grep` subcommands — no re-run required.
  *
- * This is dumb I/O plumbing. No log parsing, structured extraction, keyword
- * classification, or platform detection beyond what's needed to locate tmp.
+ * `run` is dumb I/O plumbing: no log parsing, keyword classification, or
+ * platform detection beyond what's needed to locate tmp. Only `summary` reads
+ * a capture for its meaning (run-summary.mjs), and nothing is proven by it.
  * The skill invoking this tool is the smart layer — it picks bounds based
  * on project context via the decision table in live-capture.md.
  *
@@ -43,7 +44,8 @@
  *   shipyard-logcap run <name> [options] --cmd-file <path>
  *   shipyard-logcap view <name|latest> [--filter <regex>] [--since TS]
  *     [--until TS] [--max N] [--tail] [--count]
- *   shipyard-logcap tail <name|latest> [--filter <regex>] [--follow]
+ *   shipyard-logcap summary <name|latest> [--json]
+ *   shipyard-logcap tail <name|latest> [--filter <regex>] [--follow | --lines N]
  *   shipyard-logcap grep <name> <pattern> [--context N]
  *   shipyard-logcap list [--project]
  *   shipyard-logcap path <name|latest>
@@ -76,6 +78,14 @@ import {
   getProjectRoot,
   ShipyardResolverError,
 } from "./shipyard-resolver.mjs";
+import {
+  captureSegments,
+  readBounded,
+  readRunMeta,
+  runMetaPath,
+  summarize,
+  writeRunMeta,
+} from "./run-summary.mjs";
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -498,14 +508,14 @@ async function recordRun(name, exitCode, startedAt, cmdArgs) {
   } catch { /* best effort */ }
 }
 
-/** --reuse: true when a fresh proof exists and the run was skipped. Never throws. */
+/** --reuse: the proof, when a fresh one exists and the run was skipped; else null. Never throws. */
 async function reuseEarlierProof(opts, cmdArgs, logPath) {
   try {
     const dataDir = getDataDir({ silent: true });
-    if (!dataDir || !existsSync(dataDir)) return false;
+    if (!dataDir || !existsSync(dataDir)) return null;
     const { reuseByCommand } = await import("./verify-ledger.mjs");
     const entry = reuseByCommand(dataDir, cmdArgs.join(" "));
-    if (!entry) return false;
+    if (!entry) return null;
     const line = `logcap: PROVEN, not run again: this exact command passed on this exact code at ${entry.recordedAt} (capture: ${entry.capturePath})\n`;
     process.stdout.write(line);
     // Leave a capture under this run's name that points at the proof, unless
@@ -521,18 +531,19 @@ async function reuseEarlierProof(opts, cmdArgs, logPath) {
       const { logEvent } = await import("./_hook_lib.mjs");
       logEvent(dataDir, "command_run_reused", { name: opts.name, command: cmdArgs.join(" ").slice(0, 160), recorded_at: entry.recordedAt });
     } catch { /* best effort */ }
-    return true;
-  } catch { return false; }
+    return entry;
+  } catch { return null; }
 }
 
 /** After a green run: record it as proof of this command on this code (the ledger decides whether it can be one). */
 async function recordProof(cmdArgs, logPath) {
+  // Returns true when the ledger took it.
   try {
     const dataDir = getDataDir({ silent: true });
-    if (!dataDir || !existsSync(dataDir)) return;
+    if (!dataDir || !existsSync(dataDir)) return false;
     const { recordByCommand } = await import("./verify-ledger.mjs");
-    recordByCommand(dataDir, { command: cmdArgs.join(" "), capturePath: logPath });
-  } catch { /* best effort */ }
+    return recordByCommand(dataDir, { command: cmdArgs.join(" "), capturePath: logPath });
+  } catch { return false; }
 }
 
 /**
@@ -715,9 +726,27 @@ async function cmdRun(args) {
   // asked for, never assumed. Any doubt (other checkout, changed file, old
   // proof) means "run it".
   if (opts.reuse) {
-    const reused = await reuseEarlierProof(opts, cmdArgs, logPath);
-    if (reused) process.exit(0);
+    const proof = await reuseEarlierProof(opts, cmdArgs, logPath);
+    if (proof) {
+      // A proof in this very capture was not rewritten, and every run of the
+      // name is in it. Keep the note only when the last run is the proven one;
+      // else start at the end, so `summary` counts nothing rather than all.
+      const last = readRunMeta(logPath);
+      const same = proof.capturePath === logPath;
+      const note = same && last?.proved === cmdArgs.join(" ")
+        ? last
+        : { start: same ? statSync(logPath).size : 0, rotations: 0 };
+      writeRunMeta(logPath, { ...note, exit: 0, reused: true, proof: proof.capturePath });
+      process.exit(0);
+    }
   }
+
+  // Noted before the gate: a call that only queues must not leave `summary`
+  // showing an earlier run's result as its own.
+  const before = readRunMeta(logPath);
+  const unfinished = before?.still_running === true ? before : null;
+  const sizeNow = () => { try { return statSync(logPath).size; } catch { return 0; } };
+  if (!unfinished) writeRunMeta(logPath, { start: sizeNow(), rotations: 0, exit: null, not_run: true });
 
   // The build gate: a build or test run of the project's tool waits here for
   // room on the machine (or on the project's runner). See build-gate.mjs.
@@ -747,6 +776,15 @@ async function cmdRun(args) {
   // in-process from here on so we don't statSync on every write (hot path).
   let fd = openSync(logPath, "a");
   let written = statSync(logPath).size;
+  // Where this run starts, so `summary` reads it and not the runs before it. A
+  // runner job picked up again is one run, so it keeps its first start.
+  const meta = {
+    start: unfinished ? unfinished.start : written,
+    rotations: unfinished ? unfinished.rotations : 0,
+    exit: null,
+    exit_file: opts.exitFile,
+  };
+  writeRunMeta(logPath, meta);
 
   // Line-boundary rotation: accumulate partial lines in `carryOver` so the
   // file on disk always ends on a newline (except at EOF when the child
@@ -797,6 +835,8 @@ async function cmdRun(args) {
           `logcap: warning: rotation failed (${err.message}); capture may grow unbounded\n`,
         );
       }
+      meta.rotations++;
+      writeRunMeta(logPath, meta);
       try {
         fd = openSync(logPath, "a");
         written = 0;
@@ -935,6 +975,7 @@ async function cmdRun(args) {
       if (fd !== -1) closeSync(fd);
     } catch {}
     gate?.leave(127, 0);
+    writeRunMeta(logPath, { ...meta, exit: 127 });
     process.exit(127);
   });
 
@@ -1000,6 +1041,7 @@ async function cmdRun(args) {
 
   // The project's runner has not finished: the run goes on there. Not a result, so not a recorded run.
   if (gate?.stillRunning(exitCode)) {
+    writeRunMeta(logPath, { ...meta, still_running: true });
     writeBreadcrumb("run_still_running", { name: opts.name });
     process.stdout.write("logcap: RUNNING on the project's runner, not finished yet. This is not a failure. Run the same command again to keep waiting for it.\n");
     process.exit(exitCode);
@@ -1016,15 +1058,24 @@ async function cmdRun(args) {
   // The runner could not run the command at all: that is not a result of the
   // command, so it is neither a recorded run nor a proof.
   if (gate?.runnerDown(exitCode)) {
+    writeRunMeta(logPath, { ...meta, not_run: true });
     process.stdout.write("logcap: RUNNER UNAVAILABLE, not a test result: the project's runner could not run this command. Run the same command again; it will run on this machine.\n");
     process.exit(exitCode);
   }
-  await recordRun(opts.name, exitCode, startedAt, cmdArgs);
   // A run cut short by --duration proved nothing, whatever it exits with.
-  if (exitCode === 0 && !durationElapsed) await recordProof(cmdArgs, logPath);
+  const done = { ...meta, exit: exitCode, ...(durationElapsed ? { cut_by_duration: true } : {}) };
+  writeRunMeta(logPath, done);
+  await recordRun(opts.name, exitCode, startedAt, cmdArgs);
+  if (exitCode === 0 && !durationElapsed && (await recordProof(cmdArgs, logPath))) {
+    writeRunMeta(logPath, { ...done, proved: cmdArgs.join(" ") });
+  }
 
   if (opts.keep !== null) {
     pruneSessionKeep(getSessionDirFromLogPath(logPath), opts.keep);
+  }
+
+  if (exitCode !== 0) {
+    process.stderr.write(`logcap: for what failed, run: shipyard-logcap summary ${opts.name}\n`);
   }
 
   process.exit(exitCode);
@@ -1117,9 +1168,15 @@ async function cmdTail(args) {
   const name = args[0];
   let filter = null;
   let follow = false;
+  let last = null;
   for (let i = 1; i < args.length; i++) {
     if (args[i] === "--filter") {
       filter = new RegExp(args[++i]);
+    } else if (args[i] === "--lines") {
+      last = Number(args[++i]);
+      if (!Number.isInteger(last) || last < 1) {
+        throw new LogcapError("shipyard-logcap tail: --lines needs a number of 1 or more, as in --lines 20.");
+      }
     } else if (args[i] === "--follow" || args[i] === "-f") {
       follow = true;
     } else {
@@ -1133,6 +1190,18 @@ async function cmdTail(args) {
       `shipyard-logcap tail: no capture named "${name}" in this session.\n` +
         `Run \`shipyard-logcap list\` to see available captures.`,
     );
+  }
+
+  if (last !== null) {
+    if (follow) {
+      throw new LogcapError("shipyard-logcap tail: --lines prints and ends. Drop --follow, or drop --lines to follow.");
+    }
+    // The last lines only, rotated files included, read from the end.
+    const lines = readBounded(captureSegments(logPath), { headLines: 0 }).text.split("\n");
+    if (lines[lines.length - 1] === "") lines.pop();
+    const found = lines.map((l) => l.replace(/\r$/, "")).filter((l) => !filter || filter.test(l));
+    for (const line of found.slice(-last)) process.stdout.write(line + "\n");
+    return;
   }
 
   // Stream existing content line-by-line.
@@ -1193,6 +1262,101 @@ function streamFileLines(path, filter) {
     });
     rl.on("close", resolve);
   });
+}
+
+// ─── Subcommand: summary ────────────────────────────────────────────────────
+
+/** The exit code of the run the capture holds, or null when nothing says. */
+async function exitOfRun(name, meta) {
+  if (meta) {
+    if (meta.not_run) return null;
+    if (Number.isInteger(meta.exit)) return meta.exit;
+    try {
+      const code = Number.parseInt(readFileSync(meta.exit_file, "utf8"), 10);
+      return Number.isInteger(code) ? code : null;
+    } catch { return null; }
+  }
+  // A capture with no note of its run: ask the event log.
+  try {
+    const dataDir = getDataDir({ silent: true });
+    const { readEvents } = await import("./terminal-gate.mjs");
+    const last = readEvents(dataDir).filter((e) => e.type === "command_run" && e.name === name).pop();
+    return Number.isInteger(last?.exit) ? last.exit : null;
+  } catch { return null; }
+}
+
+/** What happened in the last run of this name, in a few lines. Exit 2 = could not read it. */
+async function cmdSummary(args) {
+  const json = args.includes("--json");
+  const rest = args.filter((a) => a !== "--json");
+  let name, logPath, meta, exit, result, cut, lost;
+  try {
+    if (rest.length !== 1) throw new LogcapError("shipyard-logcap summary: usage: summary <name|latest> [--json]");
+    name = resolveCaptureName(rest[0]);
+    logPath = getLogPath(name);
+    if (!existsSync(logPath)) {
+      throw new LogcapError(
+        `shipyard-logcap summary: no capture named "${name}" in this session.\n` +
+          `Run \`shipyard-logcap list\` to see available captures.`,
+      );
+    }
+    meta = readRunMeta(logPath);
+    exit = await exitOfRun(name, meta);
+    const segments = captureSegments(logPath, meta);
+    const read = readBounded(segments);
+    cut = read.cut;
+    lost = segments.lost;
+    // A run that was cut off can exit 0 with its failures already printed.
+    result = summarize(read.text, { exit: meta?.cut_by_duration ? null : exit });
+  } catch (err) {
+    throw new LogcapError(err instanceof LogcapError ? err.message : `shipyard-logcap summary: cannot read the capture (${err.message}).`, 2);
+  }
+
+  // Cases where the capture's own lines are not a result of the last call.
+  let state = null;
+  if (meta?.not_run) {
+    state = "the last call did not run the command (queued at the build gate, or the runner was unavailable): run it again";
+    result = { ...result, counts: null, runner: null, first_error: [], failing: [], failing_more: 0, lines: 0, note: null };
+  } else if (meta?.reused) {
+    state = `not run again: already proven on this code, by the capture ${meta.proof}`;
+    if (!result.runner) result = { ...result, note: null };
+  } else if (meta?.cut_by_duration) {
+    state = "cut off by --duration before it ended: this proves nothing, and the output is only part of the run";
+  } else if (meta?.still_running) {
+    state = "still running on the project's runner: run the same command again";
+  } else if (exit === null) {
+    state = "no exit code on record: the run has not finished, or was cut off";
+  }
+
+  // Runners print totals per module or per binary, so with a part unread a sum is only a lower bound.
+  const partial = Boolean(cut || lost || meta?.cut_by_duration);
+  const notes = [
+    result.note,
+    cut ? "the capture is large: only its first lines and its last 5 MB were read" : null,
+    lost ? "the capture rotated past its file limit, so the start of this run is gone" : null,
+  ].filter(Boolean);
+  if (json) {
+    process.stdout.write(JSON.stringify({ name, exit, state, ...result, counts_partial: partial, note: notes.join("; ") || null, capture: logPath }, null, 2) + "\n");
+    return;
+  }
+
+  const out = [`${name}: exit ${exit ?? "not known"}`];
+  if (state) out.push(state);
+  const c = result.counts;
+  if (c) {
+    const n = (v) => v ?? "not printed";
+    out.push(`tests${partial ? ", at least (not all of the output was read)" : ""}: passed ${n(c.passed)}, failed ${n(c.failed)}, skipped ${n(c.skipped)}${result.runner ? ` (${result.runner})` : ""}`);
+  } else if (result.runner) {
+    out.push(`runner: ${result.runner}`);
+  }
+  out.push(...notes.map((t) => `note: ${t}`));
+  if (result.failing.length) {
+    out.push("failing:", ...result.failing.map((t) => `  - ${t}`));
+    if (result.failing_more) out.push(`  and ${result.failing_more} more`);
+  }
+  if (result.first_error.length) out.push("first error:", ...result.first_error.map((l) => `  | ${l}`));
+  out.push(`capture: ${logPath}`);
+  process.stdout.write(out.join("\n") + "\n");
 }
 
 // ─── Subcommand: view ───────────────────────────────────────────────────────
@@ -1402,6 +1566,7 @@ function captureEntries(sessionDir) {
 
 function removeCapture(entry) {
   rmSync(entry.path, { force: true });
+  rmSync(runMetaPath(entry.path), { force: true });
   for (let i = 1; i < 100; i++) {
     const rotated = `${entry.path}.${i}`;
     if (!existsSync(rotated)) break;
@@ -1559,6 +1724,9 @@ async function main() {
       case "run":
         await cmdRun(rest);
         return;
+      case "summary":
+        await cmdSummary(rest);
+        return;
       case "view":
         await cmdView(rest);
         return;
@@ -1612,9 +1780,11 @@ function printHelp() {
       `       (--cmd-file reads newline-delimited argv tokens from a file — use this\n` +
       `        on Windows or for commands with quotes, globs, or shell-hostile tokens\n` +
       `        like \`adb logcat ActivityManager:I '*:S'\`)\n` +
+      `  shipyard-logcap summary <name|latest> [--json]\n` +
+      `       (read this first: counts, failing tests, first error of the last run. For reading only, not proof)\n` +
       `  shipyard-logcap view <name|latest> [--filter <regex>] [--since TS]\n` +
       `       [--until TS] [--max N] [--tail] [--count]\n` +
-      `  shipyard-logcap tail <name|latest> [--filter <regex>] [--follow]\n` +
+      `  shipyard-logcap tail <name|latest> [--filter <regex>] [--follow | --lines N]\n` +
       `  shipyard-logcap grep <name|latest> <pattern> [--context N]\n` +
       `  shipyard-logcap list\n` +
       `  shipyard-logcap path <name|latest>\n` +

@@ -1,7 +1,7 @@
 """
 Contract tests for the shared build/verify code-quality standard (v3.13.0).
 
-Validates that the shared reference exists, that the seven general dimensions
+Validates that the shared reference exists, that the general dimensions
 each carry both a Construct and a Verify half, that `data` stays a
 cross-reference stub (not a duplicate of data-implementation-guide.md), that
 both consumers (builder side + reviewer side) are wired and gated, and that
@@ -28,7 +28,7 @@ SPEC_REVIEWER_AGENT = os.path.join(AGENTS_DIR, "shipyard-spec-reviewer.md")
 
 GENERAL_DIMENSIONS = [
     "security", "bugs", "silent-failures", "patterns", "tests",
-    "observability", "simplicity",
+    "observability", "scale", "simplicity",
 ]
 
 # Vocabulary that belongs to adjudication (scoring/classifying a finding),
@@ -108,6 +108,57 @@ class TestDimensionsHaveConstructAndVerify:
         assert re.search(r"patterns", verify, re.IGNORECASE)
         assert re.search(r"OVER-BUILT", verify)
         assert re.search(r"do not add a separate simplicity scan", verify, re.IGNORECASE)
+
+
+# ── Scale, and no finding without a concrete case ───────────────────────────
+
+class TestScaleAndConcreteCase:
+    def test_scale_applies_only_to_shared_use(self):
+        body = norm(section_body(read(QUALITY_STANDARDS), "scale"))
+        assert "more than one user or process at once" in body
+
+    def test_patterns_verify_has_the_lean_checks_and_the_shortcut_rule(self):
+        body = section_body(read(QUALITY_STANDARDS), "patterns")
+        verify = norm(section_body(body, "Verify", heading_level_pattern=r"###"))
+        for check in ["delete:", "reuse:", "platform:", "one implementation:",
+                      "merge:", "split:"]:
+            assert check in verify, f"patterns Verify is missing the lean check {check}"
+        assert "shortcut: <the limit>, <when to revisit>" in verify
+
+    def test_reviewer_gates_scale_on_load_and_says_what_it_assumed(self):
+        c = norm(read(CODE_REVIEWER_AGENT))
+        assert "single-user tool" in c and "LOAD:" in c
+        assert "LOAD:" in read(CODE_REVIEW)
+
+    def test_reviewer_requires_a_case_and_reads_callers(self):
+        c = norm(read(CODE_REVIEWER_AGENT))
+        assert "No case, no finding" in c
+        assert "search the whole tree" in c
+        assert "find its callers" in c
+
+
+    def test_shortcut_comment_never_excuses_lost_data_or_a_race(self):
+        body = section_body(read(QUALITY_STANDARDS), "patterns")
+        verify = norm(section_body(body, "Verify", heading_level_pattern=r"###"))
+        assert "Never for security, lost or corrupted data, or a check-then-write race" in verify
+
+    def test_query_per_item_is_left_to_data_only_when_data_is_asked(self):
+        verify = norm(section_body(section_body(read(QUALITY_STANDARDS), "scale"),
+                                   "Verify", heading_level_pattern=r"###"))
+        assert "when `data` is in your concern list" in verify
+
+    def test_every_concern_list_with_bugs_has_scale(self):
+        lists = [m for m in re.findall(r"\[[^\[\]\n]*\]", read(CODE_REVIEW)) if '"bugs"' in m]
+        assert lists
+        for one in lists:
+            assert '"scale"' in one, f"a list with bugs must include scale: {one}"
+
+    def test_a_security_finding_is_never_dropped_and_drops_are_said(self):
+        skill = norm(read(CODE_REVIEW))
+        assert "Never drop a `security` finding" in skill
+        assert "one line per dropped finding" in skill
+        agent = norm(read(CODE_REVIEWER_AGENT))
+        assert "Never drop a `security` finding" in agent
 
 
 # ── Both consumers are wired ────────────────────────────────────────────────

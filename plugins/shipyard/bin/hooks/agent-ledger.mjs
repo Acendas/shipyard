@@ -25,18 +25,28 @@
  * to use.
  *
  * A second refusal (v4.18): a named agent that would take the project past
- * `execution.max_agents` (default 100) alive at once. Nothing else is ever
- * blocked.
+ * `execution.max_agents` (default 100) alive at once.
+ *
+ * A third refusal (4.1): a builder spawned as the wrong agent. A code-only
+ * step (`stepVerify` says "deferred") is written by the short unit writer;
+ * every other step, and every milestone fix, by the full builder. The
+ * wrapper picks the agent from the plan, and this hook holds it to that the
+ * same way it holds the model. Nothing else is ever blocked.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { LOCK_FILES } from "../skill-lock.mjs";
 import { logEvent } from "../_hook_lib.mjs";
 import { readEvents, liveAgents } from "../terminal-gate.mjs";
 import { tierFor } from "../model-for.mjs";
-import { readMaxAgents } from "../config-read.mjs";
+import { readMaxAgents, effectiveVerifyMode } from "../config-read.mjs";
+import { stepVerify } from "../milestone.mjs";
 
 const STEP_IN_NAME = /(?:^|-)([PT]\d{3,})$/;
+export const FULL_BUILDER = "shipyard:shipyard-disciplined-builder";
+export const UNIT_WRITER = "shipyard:shipyard-unit-writer";
+const BUILDER_TYPE = /(?:^|:)shipyard-(disciplined-builder|unit-writer)$/;
+const COORDINATOR_TYPE = /(?:^|:)shipyard-track-coordinator$/;
 
 /**
  * A builder for a known step must run on the model its step is routed to.
@@ -45,11 +55,10 @@ const STEP_IN_NAME = /(?:^|-)([PT]\d{3,})$/;
  */
 export function wrongBuilderModel(dataDir, hookInput) {
   const input = hookInput?.tool_input ?? {};
-  if (hookInput?.tool_name !== "Agent" || !/disciplined-builder$/.test(String(input.subagent_type ?? ""))) return null;
+  if (hookInput?.tool_name !== "Agent" || !BUILDER_TYPE.test(String(input.subagent_type ?? ""))) return null;
   const m = String(input.name ?? "").match(STEP_IN_NAME);
   if (!m) return null;
-  const session = hookInput.session_id ? String(hookInput.session_id) : "";
-  if (heldSkill(dataDir, session) !== "ship-execute") return null;
+  if (spawnScope(dataDir, hookInput) !== "ship-execute") return null;
   const t = tierFor(dataDir, "build", m[1]);
   if (!t.known || !t.model || t.ladder.exhausted) return null;
   const given = String(input.model ?? "").trim();
@@ -58,6 +67,97 @@ export function wrongBuilderModel(dataDir, hookInput) {
     step: m[1], expected: t.model, given: given || "(none)", tier: t.tier,
     reason: `${input.name} must run on ${t.model}: step ${m[1]} is routed to the ${t.tier} tier${t.ladder.attempt ? ` (dispatch ${t.ladder.attempt + 1}, one rung up per failed attempt)` : ""}, and this spawn asks for ${given || "no model"}. ` +
       `Spawn it again with model: "${t.model}". Resolve every step at its own dispatch (\`shipyard-data resolve-model build --subject ${m[1]}\` prints model and effort); never reuse the model of an earlier step.`,
+  };
+}
+
+/**
+ * The Shipyard command a spawn belongs to, or null: ONE test for all four
+ * two refusing checks here (agent, model; the count and the ledger record stay with the lock holder), so a nested spawn is
+ * treated the same by each. Either this session holds a Shipyard lock, or the
+ * spawn comes from inside a track coordinator while the execution lock is
+ * held (then it belongs to /ship-execute).
+ *
+ * Not proven: whether a named agent's PreToolUse carries its own session id
+ * or the parent's. platform-features.md records that a named agent's Stop
+ * has its own session id and that a subagent's tool call carries
+ * `agent_type`; the PreToolUse session id of a coordinator's Agent call was
+ * not probed. The coordinator branch covers the first case; if it is the
+ * parent's id, the session test already matches and the branch is never
+ * reached. Only the coordinator is trusted this way: any other agent in
+ * another session stays outside.
+ */
+export function spawnScope(dataDir, hookInput) {
+  if (!dataDir) return null;
+  const session = hookInput?.session_id ? String(hookInput.session_id) : "";
+  const held = heldSkill(dataDir, session);
+  if (held) return held;
+  if (!COORDINATOR_TYPE.test(String(hookInput?.agent_type ?? ""))) return null;
+  try {
+    const o = JSON.parse(readFileSync(join(dataDir, LOCK_FILES.execution), "utf8"));
+    return o && !o.cleared && o.skill === "ship-execute" ? "ship-execute" : null;
+  } catch { return null; }
+}
+
+/** Is there a step file for this id (spec/steps or the legacy spec/tasks)? Any read problem is "no". */
+function stepFileFound(dataDir, id) {
+  for (const sub of ["steps", "tasks"]) {
+    let names = [];
+    try { names = readdirSync(join(dataDir, "spec", sub)); } catch { continue; }
+    if (names.some((n) => n.endsWith(".md") && (n === `${id}.md` || n.startsWith(`${id}-`)))) return true;
+  }
+  return false;
+}
+
+/**
+ * A builder must be the agent its step calls for (4.1). Returns a deny
+ * verdict `{ reason, context, step, expected, given }`, or null. Only for a
+ * builder agent named `builder-<step>` or `fix-<...>-<step>` inside
+ * /ship-execute:
+ *   fix-...           always the full builder: a milestone fix runs
+ *                     `Verify: step` on a step the plan still calls deferred
+ *   step "deferred"   the unit writer
+ *   any other step    the full builder, but only when its step file was
+ *                     found: an unreadable step or folder never denies
+ * Wrong in the safe direction is never refused: the full builder for an
+ * unreadable step is always allowed.
+ */
+export function wrongBuilderAgent(dataDir, hookInput) {
+  const input = hookInput?.tool_input ?? {};
+  if (!dataDir || hookInput?.tool_name !== "Agent") return null;
+  const type = String(input.subagent_type ?? "");
+  const kind = (type.match(BUILDER_TYPE) || [])[1];
+  if (!kind) return null;
+  const name = String(input.name ?? "").trim();
+  const m = name.match(STEP_IN_NAME);
+  if (!m) return null;
+  const fix = name.startsWith("fix-");
+  if (!fix && !name.startsWith("builder-")) return null;
+  if (spawnScope(dataDir, hookInput) !== "ship-execute") return null;
+  // Only a project really in milestone mode has unit writers; elsewhere neither builder is refused
+  // (a unit writer there is caught by task-return, which refuses verify=deferred with exit 3).
+  if (effectiveVerifyMode(dataDir) !== "milestone") return null;
+  const step = m[1];
+  let expected;
+  if (fix) expected = "disciplined-builder";
+  else {
+    let verify = "step";
+    try { verify = stepVerify(dataDir, step); } catch { verify = "step"; }
+    if (verify === "deferred") expected = "unit-writer";
+    else if (stepFileFound(dataDir, step)) expected = "disciplined-builder";
+    else return null;
+  }
+  if (kind === expected) return null;
+  const want = expected === "unit-writer" ? UNIT_WRITER : FULL_BUILDER;
+  const why = fix
+    ? `${name} is a milestone fix: it runs the full cycle with its own probe`
+    : expected === "unit-writer"
+      ? `step ${step} is code-only (\`shipyard-data milestone status --json\` lists it as deferred)`
+      : `step ${step} proves itself (\`shipyard-data milestone status --json\` does not list it as deferred)`;
+  return {
+    step, expected: want, given: type,
+    reason: `Shipyard: ${name} must be started as ${want.replace(/^shipyard:/, "")}, not ${type.replace(/^shipyard:/, "")}.`,
+    context: `Spawn ${name} again with subagent_type: "${want}", the same name, model and brief: ${why}. ` +
+      "deferred → shipyard:shipyard-unit-writer; anything else, every task, hotfix and fix-<story>-<step> → shipyard:shipyard-disciplined-builder (dispatching-task-loop, Which agent). This is a routing slip: emit no dispatch_attempt for it.",
   };
 }
 
@@ -73,8 +173,12 @@ export function tooManyAgents(dataDir, hookInput) {
   if (hookInput?.tool_name !== "Agent") return null;
   const name = typeof input.name === "string" ? input.name.trim() : "";
   if (!name) return null;
-  const session = hookInput.session_id ? String(hookInput.session_id) : "";
-  if (!heldSkill(dataDir, session)) return null;
+  // The count and the record stay with the session that holds the lock: main
+  // is the one that stops agents, and a coordinator has no TaskStop, so a
+  // nested builder recorded here would be a row nobody closes (the wave gate
+  // and the lock release read the ledger). spawnScope is for the two checks
+  // that only refuse a wrong spawn.
+  if (!heldSkill(dataDir, hookInput?.session_id ? String(hookInput.session_id) : "")) return null;
   const cap = readMaxAgents(dataDir);
   const live = liveAgents(readEvents(dataDir, 20000));
   if (live.some((a) => a.name === name) || live.length < cap) return null; // the same name again replaces itself
@@ -105,7 +209,7 @@ export function record(dataDir, hookInput) {
   if (hookInput.tool_name === "Agent") {
     const name = typeof input.name === "string" ? input.name.trim() : "";
     if (!name || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) return null;
-    const skill = heldSkill(dataDir, session);
+    const skill = heldSkill(dataDir, session); // not spawnScope: see tooManyAgents
     if (!skill) return null;
     logEvent(dataDir, "agent_spawned", { agent: name, purpose: String(input.description ?? "").slice(0, 80), via: "hook", session, skill });
     return { type: "agent_spawned", agent: name };
@@ -122,6 +226,14 @@ export function record(dataDir, hookInput) {
 
 export function run(hookInput, env) {
   const dataDir = (env && env.SHIPYARD_DATA) || process.env.SHIPYARD_DATA;
+  // The agent first: the model a step is routed to is the same for either builder, so a wrong agent is the slip to name.
+  let agent = null;
+  try { agent = wrongBuilderAgent(dataDir, hookInput); } catch { agent = null; }
+  if (agent) {
+    try { logEvent(dataDir, "builder_agent_refused", { step: agent.step, expected: agent.expected, given: agent.given, agent: String(hookInput.tool_input?.name ?? "") }); } catch { /* best-effort */ }
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: agent.reason, additionalContext: agent.context } }));
+    return 0; // the spawn did not happen: nothing to record
+  }
   let wrong = null;
   try { wrong = wrongBuilderModel(dataDir, hookInput); } catch { wrong = null; }
   if (wrong) {

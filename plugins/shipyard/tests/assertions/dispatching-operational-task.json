@@ -257,5 +257,41 @@
   "pattern": "A Monitor does not wait: it returns at once and only streams",
   "target": "agent:shipyard-operational-task",
   "why": "4.0.8: the body said to wait inside a Monitor call, which returns at once; the turn then ended, which is a hand-back"
- }
+ },
+  {
+    "name": "reads_run_summary_first",
+    "type": "contains",
+    "pattern": "shipyard-logcap summary <task_id>-run-<N>",
+    "why": "4.1: agents tailed whole captures; one summary says what failed"
+  },
+  {
+    "name": "summary_is_not_proof",
+    "type": "contains",
+    "pattern": "summary is for reading only: proof stays the exit file and the proof ledger"
+  },
+  {
+    "name": "agent_reads_run_summary_first",
+    "type": "contains",
+    "pattern": "shipyard-logcap summary <task_id>-run-<iteration>",
+    "target": "agent:shipyard-operational-task",
+    "why": "4.1: agents tailed whole captures; one summary says what failed"
+  },
+  {
+    "name": "agent_summary_is_not_proof",
+    "type": "contains",
+    "pattern": "proof stays the exit file and the proof ledger",
+    "target": "agent:shipyard-operational-task"
+  },
+  {
+    "name": "tail_lines_for_last_lines",
+    "type": "contains",
+    "pattern": "shipyard-logcap tail <task_id>-run-<N> --lines 20",
+    "why": "a bare tail prints the whole capture"
+  },
+  {
+    "name": "agent_tail_lines_for_last_lines",
+    "type": "contains",
+    "pattern": "shipyard-logcap tail <task_id>-run-<iteration> --lines 20",
+    "target": "agent:shipyard-operational-task"
+  }
 ]

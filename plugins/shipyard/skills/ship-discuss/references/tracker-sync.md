@@ -14,8 +14,8 @@ Write its "No ticket yet" list in the chat as a table (what, kind, under which t
 
 | Choice | What happens |
 |---|---|
-| **Create them with my help (Recommended)** | For each one you draft the ticket (title, type, parent ticket, fix version, description from the spec) into the outbox, show the outbox table, and create it with the session's tracker tool on their go. Then `shipyard-data tracker link <id> <KEY>` |
-| I will create them myself | Give them the list ready to paste. When they return the keys: `shipyard-data tracker link <id> <KEY>` |
+| **Create them with my help (Recommended)** | For each one run `shipyard-data tracker render <id>` (the CLI writes title, type, parent, fix version and description into the outbox in the product owner's shape), show the outbox table, and create it with the session's tracker tool on their go. Then `shipyard-data tracker link <id> <KEY>` |
+| I will create them myself | Render each (`tracker render <id>`) and give them the outbox file paths, never the text in the chat. When they return the keys: `shipyard-data tracker link <id> <KEY>` |
 | Leave them without a ticket for now | Nothing is created; the plan lists them again at the end. When they mean "not these, until I say" (stories under an epic that has its ticket, for example): `shipyard-data tracker hold <id>... \| --under <E###>`, and the plan only counts them from then on |
 
 No tracker write tool in this session: say so in one line; only the second and third choices apply. Never invent a key.
@@ -26,7 +26,7 @@ Before the lock is released (Phase 6), run `shipyard-data tracker plan --since <
 
 | Choice | What happens |
 |---|---|
-| **Sync now (Recommended)** | Per numbered row, on their go: create or update the ticket (title, description and acceptance criteria from the spec, parent, fix version). Read it back to confirm (an empty tool reply is not proof). Then `tracker link <id> <KEY>` for a created one, `tracker synced <id>` for an updated one |
+| **Sync now (Recommended)** | Per numbered row, on their go: `tracker render <id>`, then create or update the ticket with that text (title, description and criteria come from the CLI, not from you; parent and fix version from the plan). Read it back to confirm (an empty tool reply is not proof). Then `tracker link <id> <KEY>` for a created one, `tracker synced <id>` for an updated one. `tracker render` exit 3 means that row is not sent: the record has nothing of its own to say yet (an imported ticket nobody refined: refine it or leave the row on the plan), or its outbox text was changed by hand (show them the file; `--replace` only on their word) |
 | Pick | They name the numbers; the rest stay on the plan |
 | Not now | Nothing is written |
 
@@ -39,7 +39,9 @@ A write hook holds any ticket or page text the person has not seen. How they see
 | What is sent | How it is shown |
 |---|---|
 | A short text: one comment, a few lines | In the chat, word for word, inside a code block; then ask |
-| A description, or more than one ticket | Never pasted. Write each text, exactly as it will be sent, to `<SHIPYARD_DATA>/tracker/outbox/<record id>.md` (a comment: `<record id>-comment.md`). Run `shipyard-data tracker outbox`, write its table in the chat under a summary of 40 words or fewer (every record id stays in it), end with `Question follows.`; one card: send all now / show me one in full first / not now |
+| A description, or more than one ticket | Never pasted. Write each text, exactly as it will be sent, to `<SHIPYARD_DATA>/tracker/outbox/<record id>.md`: a ticket with `shipyard-data tracker render <id>` (the CLI writes it; do not compose it), a comment by hand as `<record id>-comment.md`. Run `shipyard-data tracker outbox`, write its table in the chat under a summary of 40 words or fewer (every record id stays in it), end with `Question follows.`; one card: send all now / show me one in full first / not now |
+
+A ticket text that looks wrong is fixed in the record (the spec, or `shipyard-data authoring check <id>` for what it lacks), then rendered again. Never edit the outbox file by hand. A body with six or more Given/When/Then lines is never pasted into the chat, whatever its size: it travels through the outbox.
 
 Go straight to the outbox: do not first paste a draft and ask whether to create, then show the outbox and ask again. That is one decision, so it is one card. After their go, send each file's text word for word; `tracker link` or `tracker synced` then moves the file to `tracker/sent/`. A file edited after the table was shown is listed and shown again before it is sent. "Then update the tickets", said before the texts existed, is why you prepare them: it is not the go for texts nobody has seen. Never send in the same message that writes the spec.
 
@@ -59,6 +61,7 @@ A linked ticket is kept in step from the discussion to the release, for every ki
 
 ## Rules
 
+- **Show the customer's id.** A record with a ticket is named as `PROJ-123 (S012)`: in the plan table, the outbox table, the cards and your own sentences. The lists the CLI prints already use that form. Commands still take the Shipyard id (`S012`). A record with no ticket is shown by its Shipyard id alone.
 - **A record's ticket is its `ticket:` field** (`tracker link`, `tracker pull`). Keys in `external_refs` are tickets it mentions: its epic's, a related one, one in another project. The plan never proposes writing to a mentioned ticket; a record that only mentions tickets is listed as having none, with what it mentions.
 
 - The ticket's assignee and other people's comments are the tracker's. A status changes only as a row of the plan the person agreed to (or under `tracker_sync: auto`), never as a side effect.
