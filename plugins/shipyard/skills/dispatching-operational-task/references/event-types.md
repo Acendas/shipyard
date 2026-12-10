@@ -418,7 +418,7 @@ These event types are **defined so the wave/sprint invariant-5 scans can assert 
 When adding a new event type:
 
 1. Pick a name that mirrors an existing pattern (`<area>_<verb>` is the convention — `wave_check_passed`, `task_loop_iteration`, not generic verbs).
-2. List it here with emitter, fields, and consumers. `tests/test_event_docs.mjs` fails while a type the code writes has no row here.
+2. List it here with emitter, fields, and consumers. `tests/test_event_docs.mjs` fails while a type the code writes has no row here. `shipyard-data events emit` logs a type with no row here, and prints a warning.
 3. If multiple skills will emit the same type (rare — usually each event has one emitter), document why.
 4. Numbers and booleans must pass through as native JSON types via the `events emit` CLI's `k=v` parsing, not as strings.
 5. Update consumers — if a new event would be useful to `/ship-status`, add a render line for it.
