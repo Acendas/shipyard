@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +21,12 @@ function fixture() {
 const run = (d, ...args) => spawnSync("node", [CLI, ...args, "--data-dir", d], { encoding: "utf8" });
 const stories = (d) => readdirSync(join(d, "spec", "stories")).filter((n) => n.endsWith(".md")).sort();
 const events = (d) => readFileSync(join(d, ".shipyard-events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+// Sets a record's synced_at and its file's mtime `seconds` back, as if the record was last sent that long ago.
+function backdate(path, seconds) {
+  const at = new Date(Date.now() - seconds * 1000);
+  writeFileSync(path, readFileSync(path, "utf8").replace(/^synced_at:.*$/m, `synced_at: "${at.toISOString()}"`));
+  utimesSync(path, at, at);
+}
 
 const ITEMS = {
   source: "jira",
@@ -407,6 +413,7 @@ test("a record's own ticket is explicit; a key it only mentions is a reference a
     for (const n of [1, 2, 3]) rmSync(join(d, "spec", "stories", `S00${n}-x.md`));
     assert.match(run(d, "tracker", "plan").stdout, /1\. S004 +Story Refund to the card  · under ABC-10  · v2  · mentions XYZ-77\n  \(a mentioned key is a reference\. If it is the record's own ticket: shipyard-data tracker link <id> <KEY>\)/);
     // "not these, for now" lasts: held records leave the list and are counted
+    backdate(join(d, "spec", "tasks", "T001-x.md"), 60); // the spike was sent a minute before the hold
     assert.match(run(d, "tracker", "hold", "--under", "E001").stdout, /2 record\(s\) held/, "the story with no ticket and the spike (which keeps being synced: it has one)");
     const held = run(d, "tracker", "plan").stdout;
     assert.match(held, /the tracker is up to date[\s\S]*1 record\(s\) are held without a ticket by the owner's choice/);
@@ -415,6 +422,27 @@ test("a record's own ticket is explicit; a key it only mentions is a reference a
     // unlinking the record's own ticket clears it
     run(d, "tracker", "unlink", "T001", "ABC-31");
     assert.doesNotMatch(readFileSync(join(d, "spec", "tasks", "T001-x.md"), "utf8"), /^ticket:/m);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test("a hold, and lifting it, leave a linked record in step with its ticket; a record changed here stays changed", () => {
+  const { base, d } = fixture();
+  try {
+    for (const sub of ["epics", "tasks"]) mkdirSync(join(d, "spec", sub), { recursive: true });
+    const path = (id) => join(d, "spec", id.startsWith("E") ? "epics" : "tasks", `${id}-x.md`);
+    const put = (id, title, extra = "") => writeFileSync(path(id), `---\nid: ${id}\ntitle: "${title}"\ntype: ${id.startsWith("E") ? "epic" : "task"}\nstatus: ${id.startsWith("E") ? "proposed" : "open"}\n${extra}---\n\n# ${title}\n`);
+    put("E001", "Pay by card");
+    put("T001", "Which card reader", "kind: spike\nparent: E001\n");
+    put("T002", "Which card network", "kind: spike\nparent: E001\n");
+    for (const [id, key] of [["E001", "ABC-10"], ["T001", "ABC-31"], ["T002", "ABC-32"]]) { run(d, "tracker", "link", id, key); backdate(path(id), 60); }
+    writeFileSync(path("T002"), readFileSync(path("T002"), "utf8").replace('title: "Which card network"', 'title: "Which card networks"'));
+    const updates = () => JSON.parse(run(d, "tracker", "plan", "--json").stdout).rows.map((x) => `${x.action} ${x.id}`);
+    assert.deepEqual(updates(), ["update T002"], "T002 was changed here after it was sent; T001 was not");
+    assert.match(run(d, "tracker", "hold", "--under", "E001").stdout, /2 record\(s\) held/);
+    assert.deepEqual(updates(), ["update T002"]);
+    backdate(path("T001"), 60);
+    assert.match(run(d, "tracker", "hold", "--under", "E001", "--off").stdout, /2 record\(s\) are on the tracker plan again/);
+    assert.deepEqual(updates(), ["update T002"]);
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
 
