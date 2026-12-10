@@ -137,7 +137,7 @@ test('terminal gate: parked over cap but terminal_parked_accepted -> ALLOW', () 
   pin('gates-terminal-allow-parked-accepted', { rename: 'identical', alias: 'A-02' }, gate([tick(1), tick(2), done('T001'),
     { type: 'task_blocked', task_id: 'T002', reason: 'persistent_failure' },
     { type: 'task_blocked', task_id: 'T003', reason: 'salvage_failed' },
-    { type: 'terminal_parked_accepted', accepted_by: 'user' }, passed, reviewed]));
+    { type: 'terminal_parked_accepted', sprint: 'sprint-001', accepted_by: 'user' }, passed, reviewed]));
 });
 test('terminal gate: sprint_complete_passed missing', () => {
   pin('gates-terminal-deny-no-sprint-complete', { rename: 'identical', alias: 'A-02' }, gate([tick(1), tick(2), done('T001'), done('T002'), done('T003'), reviewed]));

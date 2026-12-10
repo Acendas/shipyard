@@ -289,13 +289,37 @@ test("execute terminal: over-cap parked allowed once terminal_parked_accepted is
       { type: "task_dispatch_returned", pipeline: "ship-execute", status: "complete", task_id: "T001", commit_sha: "a" },
       { type: "task_blocked", task_id: "T002", reason: "persistent_failure" },
       { type: "task_blocked", task_id: "T003", reason: "salvage_failed" },
-      { type: "terminal_parked_accepted", accepted_by: "user" },
+      { type: "terminal_parked_accepted", sprint: "sprint-001", accepted_by: "user" },
       { type: "sprint_complete_passed", sprint_id: "sprint-001" },
       ...REVIEWED_DEFAULT,
     ]);
     const v = evaluateExecuteTerminal({ dataDir });
     assert.equal(v.allowed, true, `explicit acceptance must open the hatch; got: ${v.reasons.join("; ")}`);
   });
+});
+
+test("execute terminal: an acceptance for another sprint, or for no sprint, leaves over-cap parked denied", () => {
+  for (const acceptance of [
+    { type: "terminal_parked_accepted", sprint: "sprint-000", accepted_by: "user" },
+    { type: "terminal_parked_accepted", accepted_by: "user" },
+  ]) {
+    withTempDataDir((dataDir) => {
+      writeSprint(dataDir, {});
+      writeEvents(dataDir, [
+        acceptance,
+        { type: "pipeline_tick_completed", pipeline: "ship-execute", stage: "wave_1_gate" },
+        { type: "pipeline_tick_completed", pipeline: "ship-execute", stage: "wave_2_gate" },
+        { type: "task_dispatch_returned", pipeline: "ship-execute", status: "complete", task_id: "T001", commit_sha: "a" },
+        { type: "task_blocked", task_id: "T002", reason: "persistent_failure" },
+        { type: "task_blocked", task_id: "T003", reason: "salvage_failed" },
+        { type: "sprint_complete_passed", sprint_id: "sprint-001" },
+        ...REVIEWED_DEFAULT,
+      ]);
+      const v = evaluateExecuteTerminal({ dataDir });
+      assert.equal(v.allowed, false, `${JSON.stringify(acceptance)} must not open the hatch for sprint-001`);
+      assert.ok(v.reasons.some((r) => r.includes("events emit terminal_parked_accepted sprint=sprint-001")), `the reason names the sprint; got: ${v.reasons.join("; ")}`);
+    });
+  }
 });
 
 test("execute terminal (F028): a story without a settled review blocks; changes settles only with a disposition; execution.story_review: false restores the old behavior", () => {
