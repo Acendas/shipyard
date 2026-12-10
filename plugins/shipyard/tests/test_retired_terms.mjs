@@ -5,7 +5,8 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RETIRED_TERMS } from "../bin/vocab.mjs";
@@ -35,8 +36,11 @@ export function scanRetiredTerms(root = ROOT, { pending = PENDING_UNTIL_F024 } =
       // id (e.g. "pre-v4 records in spec/features/ are read in place"). That is
       // documentation of an alias, not use of the retired term.
       if (/\b(legacy|pre-v4)\b/i.test(line)) return;
+      // The event catalog names the type an event had in earlier logs as
+      // "(old logs: `<type>`)". The note documents an alias; the rest of the line is scanned.
+      const scanned = line.replace(/\(old logs: `[a-z0-9_]+`\)/g, "");
       for (const t of RETIRED_TERMS) {
-        if (!t.re.test(line)) continue;
+        if (!t.re.test(scanned)) continue;
         if (pending.some((p) => p.source === t.re.source)) continue;
         hits.push(`${relative(root, f)}:${i + 1}: ${t.re} -> use ${t.use}`);
       }
@@ -48,6 +52,21 @@ export function scanRetiredTerms(root = ROOT, { pending = PENDING_UNTIL_F024 } =
 test("no shipped skill, agent or rule uses a retired term", () => {
   const hits = scanRetiredTerms();
   assert.deepEqual(hits, [], `retired terms found:\n${hits.join("\n")}`);
+});
+
+test("an old-logs note in the event catalog is exempt; a retired term elsewhere on the line is not", () => {
+  const root = mkdtempSync(join(tmpdir(), "retired-terms-"));
+  for (const d of ["skills", "agents", join("project-files", "rules")]) mkdirSync(join(root, d), { recursive: true });
+  writeFileSync(
+    join(root, "skills", "catalog.md"),
+    "| `patch_step_created` (old logs: `patch_task_created`) | files a patch step |\n" +
+      "| `patch_step_created` (old logs: `patch_task_created`) | emits patch_task_created |\n",
+  );
+  try {
+    assert.deepEqual(scanRetiredTerms(root), [`skills/catalog.md:2: /\\bpatch_task_created\\b/ -> use patch_step_created`]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("the pending list names only retired terms (empty since F024)", () => {

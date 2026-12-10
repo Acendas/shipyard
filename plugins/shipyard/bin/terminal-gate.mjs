@@ -316,7 +316,7 @@ export function evaluateExecuteTerminal({ dataDir }) {
   // above — a deliberate deadlock fix (2026-07 Fable review) — but with NO
   // ceiling that allowance lets a sprint park its way to green. Cap the parked
   // fraction; above the cap, refuse the terminal UNLESS a `terminal_parked_accepted`
-  // event records that the user consciously accepted the parked set. That event
+  // event for this sprint records that the user consciously accepted the parked set. That event
   // is the escape hatch the deadlock fix needs (a sprint CAN still terminate
   // with heavy parking) while removing the SILENT path (it now takes an explicit,
   // logged human acknowledgement, surfaced by the skill via AskUserQuestion).
@@ -326,13 +326,15 @@ export function evaluateExecuteTerminal({ dataDir }) {
     const parkedInSprint = allTaskIds.filter((t) => tasksParked.has(t) && !tasksCompleted.has(t) && waitsForPerson(dataDir, t) !== "after");
     const ratio = parkedInSprint.length / allTaskIds.length;
     const maxRatio = readMaxParkedRatio(dataDir);
-    const accepted = events.some((ev) => ev.type === "terminal_parked_accepted");
+    // The person accepted one sprint's parked steps: an acceptance counts only for the sprint it names.
+    const sprintId = String(parseFrontmatter(sprintContent).id || "").trim() || null;
+    const accepted = sprintId !== null && events.some((ev) => ev.type === "terminal_parked_accepted" && String(ev.sprint ?? "") === sprintId);
     if (ratio > maxRatio && !accepted) {
       const pct = (n) => `${Math.round(n * 100)}%`;
       reasons.push(
         `Parked ratio ${pct(ratio)} exceeds max ${pct(maxRatio)} — ${parkedInSprint.length} of ${allTaskIds.length} tasks parked ` +
           `(${parkedInSprint.join(", ")}). Complete more tasks, or record explicit user acceptance with ` +
-          `\`shipyard-data events emit terminal_parked_accepted\` (only after confirming with the user — this is the deliberate escape hatch, not a rubber stamp).`,
+          `\`shipyard-data events emit terminal_parked_accepted sprint=${sprintId ?? "<sprint id>"}\` (only after confirming with the user — this is the deliberate escape hatch, not a rubber stamp).`,
       );
     }
   }

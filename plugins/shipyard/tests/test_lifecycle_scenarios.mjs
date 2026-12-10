@@ -340,6 +340,43 @@ test("a review commits what it wrote: archive --via-review refuses files that be
   } finally { p.cleanup(); }
 });
 
+test("an archive beside another running command notes the uncommitted file once, with the command's name as the reason", () => {
+  const p = project();
+  try {
+    p.story("S081", "done"); p.step("P801", "S081", "done");
+    sprint(p, "sprint-042", ["S081"], [["P801"]]);
+    assert.equal(p.run(["sprint", "set", "status", "completed"]).code, 0);
+    const pre = p.run(["cursor", "advance", "review", "preflight", "--note", "start"]);
+    assert.equal(pre.code, 0, pre.out + pre.err);
+    writeFileSync(join(p.dataDir, "sprints", "current", "REVIEW-CURSOR.md"), "---\npipeline: ship-review\nsprint: sprint-042\nstage: release_step_3\nstatus: in_progress\n---\n");
+    const lock = p.run(["lock", "acquire", "discuss", "--skill", "ship-discuss"], { CLAUDE_CODE_SESSION_ID: "DISC" });
+    assert.equal(lock.code, 0, lock.out + lock.err);
+    writeFileSync(join(p.repo, "a.txt"), "changed while the discussion runs\n");
+    const r = p.run(["archive-sprint", "sprint-042", "--via-review"]);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.err, /ship-discuss is running here too/);
+    const noted = readFileSync(join(p.dataDir, ".shipyard-events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.type === "archive_with_uncommitted_changes");
+    assert.deepEqual(noted.map((e) => [e.sprint, e.files, e.reason]), [["sprint-042", "a.txt", "beside ship-discuss"]]);
+  } finally { p.cleanup(); }
+});
+
+test("an archive told to leave a file uncommitted notes the file once, with the given reason", () => {
+  const p = project();
+  try {
+    p.story("S082", "done"); p.step("P802", "S082", "done");
+    sprint(p, "sprint-043", ["S082"], [["P802"]]);
+    assert.equal(p.run(["sprint", "set", "status", "completed"]).code, 0);
+    const pre = p.run(["cursor", "advance", "review", "preflight", "--note", "start"]);
+    assert.equal(pre.code, 0, pre.out + pre.err);
+    writeFileSync(join(p.dataDir, "sprints", "current", "REVIEW-CURSOR.md"), "---\npipeline: ship-review\nsprint: sprint-043\nstage: release_step_3\nstatus: in_progress\n---\n");
+    writeFileSync(join(p.repo, "a.txt"), "the owner reviews the wording first\n");
+    const r = p.run(["archive-sprint", "sprint-043", "--via-review", "--leave-changes", "the owner reviews the wording first"]);
+    assert.equal(r.code, 0, r.err);
+    const noted = readFileSync(join(p.dataDir, ".shipyard-events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.type === "archive_with_uncommitted_changes");
+    assert.deepEqual(noted.map((e) => [e.sprint, e.files, e.reason]), [["sprint-043", "a.txt", "the owner reviews the wording first"]]);
+  } finally { p.cleanup(); }
+});
+
 test("approval is the behaviour-first gate: a proposed story is approved only when its scenarios follow the rules", () => {
   const p = project();
   try {

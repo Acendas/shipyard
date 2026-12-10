@@ -274,8 +274,8 @@ export function writeProgress(dataDir) {
   return true;
 }
 
-// CLI entry point. Idempotent — safe to call repeatedly.
-const isMain = import.meta.url === pathToFileURL(process.argv[1]).href;
+// CLI entry point. Idempotent — safe to call repeatedly. `node -e` and the REPL have no script path.
+const isMain = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
   let dataDir;
   try {

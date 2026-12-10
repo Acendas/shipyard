@@ -17,7 +17,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { renderProgress, writeProgress } from "../bin/progress-render.mjs";
 
@@ -224,4 +226,12 @@ test("renderProgress: a sprint with no tagged event yet starts empty when the lo
     writeEvents(dataDir, [{ type: "patch_step_created", sprint: "sprint-000", step: "P900", feature: "S900", source: "review-gap" }]);
     assert.doesNotMatch(renderProgress(dataDir), /P900/);
   });
+});
+
+test("progress-render loads in a process that has no script path", () => {
+  // `node -e` and the REPL leave process.argv[1] unset; a module that imports this one must still load there.
+  const url = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "progress-render.mjs")).href;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(url)}); console.log("loaded");`], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), "loaded");
 });
