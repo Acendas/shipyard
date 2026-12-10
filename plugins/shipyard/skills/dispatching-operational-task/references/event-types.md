@@ -105,6 +105,18 @@ Grouped by emitter. Within each group, listed alphabetically.
 | `worker_queue_completed` | `queue complete` (or `queue reconcile`, which also sets `reconciled: true`) lands a valid artifact | `pipeline` (str), `stage` (str), `task` (str), `worker` (str), `result` (str), `artifact_status` (str), `claim_attempt` (int — queue claim attempt), `kind` (str — `work` default, `review_fix` for review batches) | `report time` / `report cost` (attempt pairing); `/ship-execute` queue handlers |
 | `worker_queue_failed` | `queue fail` records a failed item | `pipeline` (str), `stage` (str), `task` (str), `worker` (str), `reason` (str), `claim_attempt` (int), `kind` (str) | `report time` (rework); `/ship-execute` queue handlers |
 
+### Emitted by `shipyard-data buzz` (CLI — Shipyard in a Buzz chat)
+
+| Event type | When | Fields | Consumers |
+|---|---|---|---|
+| `buzz_bound` | `shipyard-data buzz bind`, or the card hook in a Buzz turn on another thread, ties the commands that follow to a Buzz chat thread; the forward position moves to the end of the log | `channel` (str — channel UUID), `thread` (str — thread root event id), `skipped` (int — events of `buzz.forward` not posted under the previous thread), `by` ("bind" \| "card") | None by name |
+| `buzz_post_failed` | A post to the thread fails. A forward run stops there and the next run retries the event, unless the buzz CLI exits 1 (an input error or a missing event): then the event is skipped | `source` (str — the event type, "post", "ask" or "card"), `code` (int — the buzz CLI exit code, or "none"), `error` (str), `permanent` (bool — true when the event is skipped) | None by name |
+| `buzz_posted` | `buzz forward` posts one event of `buzz.forward` to the thread, or `buzz post` posts text | `source` (str — the event type, or "post"), `message` (str — the posted event id), `thread` (str) | None by name |
+| `buzz_question_posted` | `shipyard-data buzz ask <Q#>` posts a question of the question list to the thread and mentions the owner, or the card hook posts a card asked in a Buzz turn; a question of the list then needs `--evidence buzz:<reply id>` for its answer | `topic` (str — "" outside a discussion), `question` (str — Q id; "" for a card outside the list), `message` (str — the posted event id), `thread` (str) | `ask-after-explain` stop hook (by the question's `asked_via`, not by name) |
+| `buzz_unbound` | `shipyard-data buzz unbind` posts what is waiting, then forgets the thread | `thread` (str), `posted` (int), `waiting` (int — events that could not be posted) | None by name |
+
+Two discussion events also carry Buzz data. `shipyard-data buzz ask <Q#>` logs `discuss_question_shown` when the question was never shown before. `discuss-questions answer <Q#> … --evidence buzz:<reply id>` adds `via` ("buzz") to `discuss_question_answered`.
+
 ### Negative-assertion markers (reserved — no current emitter)
 
 These event types are **defined so the wave/sprint invariant-5 scans can assert their ABSENCE** — the invariant passes precisely when none of them appear in the window. **There is currently no producer**: the detectors/hooks that would write them are not wired (e.g., the `loop-detect` hook was retired in the 2.0 overhaul). The rows document the contract a future guard would emit against, not a live emitter. If one is ever wired, `evaluating-sprint-complete` / `verifying-wave-completion` invariant-5 will catch it.

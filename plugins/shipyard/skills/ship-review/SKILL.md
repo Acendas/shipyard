@@ -40,6 +40,10 @@ $ARGUMENTS
 - No args → Review all completed tasks in current sprint, then run retrospective
 - No active sprint and no feature ID (sprint already archived: `current/` directory is empty or absent of `SPRINT.md`) → **No-op terminal path.** Run `shipyard-data cursor noop review sprint=<last-known-or-unknown> reason=sprint_already_archived` and echo its output. Exit cleanly without invoking AskUserQuestion.
 
+## Buzz chat
+
+When the prompt came from a Buzz chat (it holds a `<context>` section and a `<buzz-event>` section), **Read and follow** `${CLAUDE_PLUGIN_ROOT}/skills/ship-discuss/references/buzz-chat.md` before the first stage. Bind the thread, start the forwarder, and run `shipyard-data buzz forward --once` after every `cursor` call. A blocking ask still pauses first. The card hook then posts the card to the thread, and the turn ends there.
+
 ---
 
 ## Cursor + Per-Tick Advance
