@@ -28,6 +28,7 @@ import { noteAvailable } from "./source-ledger.mjs";
 import { heldSkill } from "./agent-ledger.mjs";
 import { CARD_LIMITS, currentCard, recordUnlisted } from "../discuss-questions.mjs";
 import { tutorialBlock } from "../tutorial.mjs";
+import { BUZZ_POSTED, buzzContextOf, personAuthors, postCard } from "../buzz.mjs";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 
 /**
@@ -117,8 +118,24 @@ export function commandStart(entries, hookInput) {
 const TAIL_BYTES = 1500000;
 const fstatSizeOf = (path) => { const fd = openSync(path, "r"); try { return fstatSync(fd).size; } finally { closeSync(fd); } };
 
-/** Index of the last entry where the person spoke or answered a card (a refused card and a hook's hand-back are neither), or `from`. */
-export function lastPersonTurn(entries, from) {
+/**
+ * The authors (64-hex) of the events that started a Buzz turn, or null when the text is not a Buzz turn.
+ * buzz-acp writes each event as `Event ID:`, `Channel:`, `Kind:` and `From: … hex: <key>)` lines; the
+ * thread's earlier messages and an interrupted turn's events are in sections of their own, left out here.
+ */
+export function buzzAuthorsOf(text) {
+  const t = String(text ?? "");
+  if (!/<buzz-events?\b|<new-message-arrived-while-you-were-working>|<new-request-supersedes-previous>/.test(t)) return null;
+  const own = t.replace(/<(thread-context|conversation-context|what-you-were-working-on|previous-request-interrupted-before-completion)\b[^>]*>[\s\S]*?<\/\1>/g, "");
+  return [...own.matchAll(/^Event ID: [0-9a-f]{64}\nChannel: .*\nKind: \d+\nFrom: .*\bhex: ([0-9a-f]{64})\)$/gm)].map((m) => m[1]);
+}
+
+/**
+ * Index of the last entry where the person spoke or answered a card (a refused card and a hook's hand-back are neither), or `from`.
+ * Under a Buzz agent a turn is the person's only when an event in it comes from `authors` (the owner, or the allowlist under
+ * buzz.answer_from: allowlist); outside Buzz `authors` is null.
+ */
+export function lastPersonTurn(entries, from, authors = personAuthors()) {
   const cardIds = new Set();
   for (const e of entries) for (const b of blocksOf(e)) if (b.type === "tool_use" && b.name === "AskUserQuestion") cardIds.add(b.id);
   let boundary = from;
@@ -129,7 +146,10 @@ export function lastPersonTurn(entries, from) {
     if (results.length) {
       const answered = results.some((b) => cardIds.has(b.tool_use_id) && b.is_error !== true && !/hook error|permission.*denied/i.test(JSON.stringify(b.content ?? "")));
       if (answered) boundary = i;
-    } else if (e.isMeta !== true && textOf(e).trim() && !/^(<(system-reminder|task-notification|command-)|Stop hook feedback:)/.test(textOf(e).trim())) boundary = i; // the person typed something (a hook's hand-back is not the person)
+    } else if (e.isMeta !== true && textOf(e).trim() && !/^(<(system-reminder|task-notification|command-)|Stop hook feedback:)/.test(textOf(e).trim())) {
+      const said = authors ? buzzAuthorsOf(textOf(e)) : null;
+      if (!said || said.some((a) => authors.has(a))) boundary = i; // the person typed something (a hook's hand-back is not the person)
+    }
   }
   return boundary;
 }
@@ -388,6 +408,48 @@ export function decideListed(dataDir, hookInput) {
 
 export const unlistedNote = (id) => `Shipyard: this card was not in the question list, so it is recorded as ${id}. Record the person's answer: shipyard-data discuss-questions answer ${id} --choice <n> (or --text "<their own words>"). Add the next question to the list first (discuss-questions add …).`;
 
+/**
+ * The channel and thread of the turn this session is in when a Buzz agent sent it, or null.
+ * The latest typed turn decides: a turn typed in the terminal after a Buzz turn is not Buzz.
+ */
+export function buzzTurnOf(entries) {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i];
+    if (e?.type !== "user" || e.isMeta === true || blocksOf(e).some((b) => b.type === "tool_result")) continue;
+    const text = textOf(e).trim();
+    if (!text) continue;
+    const where = buzzContextOf(text);
+    if (where) return where;
+    if (/^(<(system-reminder|task-notification|command-)|Stop hook feedback:)/.test(text)) continue;
+    return null;
+  }
+  return null;
+}
+
+/**
+ * In a Buzz turn a card never reaches the person: they see only the chat thread. So a card that every other rule
+ * lets through is posted to the turn's thread instead, with the explanation that ends in "Question follows.", and
+ * refused with a reason that tells the session to end its turn. The person's reply in the thread starts the next turn.
+ * Returns null outside a Buzz turn or when Buzz mode is off; else `{posted, reason}`.
+ */
+export function buzzCard(dataDir, hookInput, { recorded = null, env = process.env } = {}) {
+  if (!dataDir || hookInput?.tool_name !== "AskUserQuestion") return null;
+  const entries = transcriptTail(hookInput);
+  if (!entries) return null;
+  const where = buzzTurnOf(entries);
+  const card = Array.isArray(hookInput.tool_input?.questions) ? hookInput.tool_input.questions[0] : null;
+  if (!where || !card) return null;
+  const last = entries.filter((e) => e?.type === "assistant").map(textOf).filter((t) => t.trim()).at(-1) ?? "";
+  const explanation = endsWithMarker(last) ? last.split("\n").filter((l) => !MARKER_LINE.test(l)).join("\n").trim() : "";
+  const r = postCard(dataDir, where, { question: card.question, options: Array.isArray(card.options) ? card.options : [], multiSelect: card.multiSelect === true, explanation, recorded }, env);
+  if (!r) return null;
+  if (!r.ok) return { posted: false, reason: `Shipyard: this question could not be posted to the Buzz chat thread (${r.error}), and a card does not reach the person there. Ask the card again once. If that fails too, end your turn with the question as your reply in the thread.` };
+  const record = r.id
+    ? ` Record it: shipyard-data discuss-questions answer ${r.id} --choice <n> --evidence buzz:<the reply's Event ID> (--text "<their own words>" for anything else).`
+    : r.bundle ? " Record it: shipyard-data discuss-questions answer-bundle --accept (or --one-by-one)." : " Then carry on with their answer.";
+  return { posted: true, event_id: r.event_id, reason: `${BUZZ_POSTED} (${r.event_id}), with its explanation above it: the person answers there, not on a card. End your turn now with no message. Their reply arrives as the next turn.${record}` };
+}
+
 const ASK_OK_STAGES = /^(preflight|salvage|load|readiness|single_task|hotfix|terminal_)/;
 
 export function decide(dataDir, hookInput) {
@@ -443,12 +505,18 @@ export function run(hookInput, env) {
         if (!explained) {
           // The card goes through. If the list did not hand it out, record it now
           // (only now: a card another rule sends back was never shown).
+          let rec = null;
           if (listed?.unlisted) {
-            let rec = null;
             try { rec = recordUnlisted(dataDir, listed.unlisted); } catch { rec = null; }
             try { logEvent(dataDir, "discuss_card_unlisted", { topic: listed.topic, question: rec?.id ?? "", session: listed.session }); } catch { /* best-effort */ }
-            if (rec) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: unlistedNote(rec.id) } }));
           }
+          let buzz = null;
+          try { buzz = buzzCard(dataDir, hookInput, { recorded: rec, env: { ...process.env, ...(env ?? {}) } }); } catch { buzz = null; }
+          if (buzz) {
+            process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: buzz.reason } }));
+            return 0;
+          }
+          if (rec) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: unlistedNote(rec.id) } }));
           return 0;
         }
         try { logEvent(dataDir, "ask_not_explained_denied", { problems: explained.problems.length, held: explained.held === true }); } catch { /* best-effort */ }

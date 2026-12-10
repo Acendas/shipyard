@@ -161,6 +161,14 @@ ui:
   playwright_root: ""           # optional: a dir holding node_modules/playwright (or playwright-core) when the project has none
   rule_pack: ""                 # optional: JSON {rules:[{id,status:verified|draft,check,params}]} extending the built-in design lint (verified = error, draft = warning)
   widths: ""                    # optional: screenshot widths, default 375,768,1024
+buzz:
+  # Shipyard in a Buzz chat: under a Buzz agent (buzz-acp) the person sees only the agent's messages. Each command binds the
+  # chat thread it came from (`shipyard-data buzz bind`); progress from the event log and the question list's questions are posted there.
+  enabled: auto                 # auto: on when buzz-acp's BUZZ_RELAY_URL and BUZZ_PRIVATE_KEY are set and the buzz CLI is on PATH · off: never post
+  owner: ""                     # 64-hex public key of the person Shipyard mentions and takes answers from. Empty: the owner in BUZZ_AUTH_TAG, then BUZZ_ACP_AGENT_OWNER
+  forward: [wave_integration_verified, wave_integration_failed, pipeline_stuck, pipeline_paused, pipeline_terminal, quality_gate_result, version_released]  # event types posted to the thread, one message each
+  mention_owner_on: [wave_integration_failed, pipeline_stuck, pipeline_paused]  # event types whose message mentions the owner; also pipeline_terminal with outcome escalated or issues, and quality_gate_result with status fail
+  answer_from: owner            # owner · allowlist: who may answer a question posted to the thread. allowlist adds the keys in BUZZ_ACP_RESPOND_TO_ALLOWLIST
 verify_ignore: []             # paths (relative to the project's folder) that cannot change a build or a test result, e.g. [CHANGELOG.md, docs/decisions/]. A commit that touches only these keeps a test proof fresh, so the suite is not run again for it. Leave out anything a test or a check reads. Set with `shipyard-data config set verify-ignore <a,b>`.
 quality_gates:
   standing: []              # standing gates applied to every sprint release

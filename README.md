@@ -483,6 +483,10 @@ Settings live in `config.md` in the project's data folder. The file is created w
 | `discuss_writable` | empty | Project documents a discussion may write, for example your decision record |
 | `test_commands.scoped` / `rerun_failed` | empty, or what `infra apply` set | Run only the tests a change can affect; run only the tests that failed last time |
 | `verify_ignore` | empty | Paths that cannot change a test result (a changelog). A commit touching only these keeps a test proof fresh |
+| `buzz.enabled` | `auto` | Under a Buzz agent, post progress and questions to the chat thread the command came from. `off`: never post |
+| `buzz.owner` | empty | The person Shipyard mentions in the thread and takes answers from. Empty: the agent's owner from the Buzz settings |
+| `buzz.forward` / `mention_owner_on` | 7 event types / 3 | Which events are posted to the thread, and which of those mention the owner |
+| `buzz.answer_from` | `owner` | Who may answer a question in the thread: `owner`, or `allowlist` for the agent's allowlist too |
 | `execution.patch_wave_tests` | `sprint` | A wave made only of fix steps skips its own build and test run; `wave` runs them every time |
 
 The full list, with comments, is the template: [config.md](plugins/shipyard/project-files/templates/config.md).

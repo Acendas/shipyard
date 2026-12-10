@@ -27,7 +27,9 @@
  *   revise <Q#> [same flags]                               reword a draft or a not-yet-shown question
  *   assume --statement "..." --basis "..." [--by <who>]    decided without asking; shown before approval as ASSUMED
  *   next [--json]                                          the one card to show now; exit 3 with the reason when there is none
- *   answer <Q#> (--choice <n> | --text "<their words>" | --you-decide)
+ *   answer <Q#> (--choice <n> | --text "<their words>" | --you-decide) [--evidence buzz:<reply event id>]
+ *       a question posted to a Buzz thread (`shipyard-data buzz ask`) is answered only with --evidence: the
+ *       reply is read back with the buzz CLI and its author must be allowed to answer (bin/buzz.mjs)
  *   answer-bundle (--accept | --one-by-one)                the reply to the "smaller questions" card
  *   answers [--after <cursor>] [--ack --by <who>] [--json] answers newer than the cursor; --ack records that <who> read them
  *   drop <Q#> --reason "..."                               withdraw a question that is not on the person's screen
@@ -40,6 +42,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWrite, logEvent, withLockfile } from "./_hook_lib.mjs";
 import { readSources, findSource, toolBelongs } from "./sources.mjs";
+import { activeBinding, verifyReply } from "./buzz.mjs";
 
 export const QUESTIONS_BASENAME = ".discuss-questions.json";
 export const CARD_LIMITS = Object.freeze({ question: 160, label: 40, description: 110 }); // the same numbers the card hook enforces
@@ -320,6 +323,26 @@ export function recordUnlisted(dataDir, card) {
   return r && !r.error ? r : null;
 }
 
+/**
+ * A question posted somewhere other than the card: `via` "buzz" and the posted event's id. The question
+ * is on the person's screen (status asked) and its answer needs that thread's reply as evidence.
+ */
+export function markAskedVia(dataDir, topic, id, { via, event }) {
+  let first = false, q = null;
+  mutate(dataDir, (state) => {
+    const t = state.topics[topic];
+    q = t?.questions.find((x) => x.id === id) ?? null;
+    if (!q) return { error: "missing" };
+    first = !q.shown_at;
+    if (first) q.shown_at = now();
+    Object.assign(q, { status: "asked", asked_via: via, asked_event: event });
+    q = { ...q };
+    return {};
+  });
+  if (q && first) { try { logEvent(dataDir, "discuss_question_shown", { topic, question: id, kind: q.kind, wait_s: secs(q.raised_at, q.shown_at) ?? 0 }); } catch { /* best-effort */ } }
+  return q;
+}
+
 function parse(args, fail) {
   const o = { _: [], option: [] };
   for (let i = 0; i < args.length; i++) {
@@ -339,7 +362,7 @@ function usage(msg) {
       "  Usage: discuss-questions start --topic <slug> [--story S###] [--budget <n>] | bind --story S### | pause | reset [--force]\n" +
       "         discuss-questions add --summary \"...\" --question \"...\" --option \"<label>::<meaning>\" (2-4, recommended first) --checked \"...\" --confidence <medium|low> [--parks \"...\"] [--weight high] [--show-file <path>|--show \"...\"] [--by <who>] [--kind gate]\n" +
       "         discuss-questions revise <Q#> [the same flags] | assume --statement \"...\" --basis \"...\" [--by <who>]\n" +
-      "         discuss-questions next [--json] | answer <Q#> (--choice <n> | --text \"...\" | --you-decide) | answer-bundle (--accept | --one-by-one)\n" +
+      "         discuss-questions next [--json] | answer <Q#> (--choice <n> | --text \"...\" | --you-decide) [--evidence buzz:<reply event id>] | answer-bundle (--accept | --one-by-one)\n" +
       "         discuss-questions ask-again <Q#> --their-words \"...\" [--summary \"...\" --show-file <path> --option \"<label>::<meaning>\" ...]   (they replied with a question, or asked for advice)\n" +
       "         discuss-questions answers [--after <cursor>] [--ack --by <who>] [--json] | drop <Q#> --reason \"...\"\n" +
       "         discuss-questions sources [--looked \"<source>: <searched, found>\"] [--skipped \"<source>: <why not needed>\"] [--unreachable \"<source>: <why>\"] [--project \"...\"] [--external \"...\"] [--open \"<a fact a document could settle>\"] [--by <who>]\n" +
@@ -364,15 +387,21 @@ function renderQuestion(q, extra) {
     L.push("", `Record the person's answer now: shipyard-data discuss-questions answer ${q.id} --choice <n>   (--text "<their own words>" for anything else). Do not ask it again if they answered. Next time add the question to the list first (\`discuss-questions add …\`).`);
     return L.join("\n") + "\n";
   }
-  L.push("", "SUMMARY (write this in the chat first):", q.summary);
+  L.push("", extra.buzz ? "SUMMARY (`buzz ask` posts it):" : "SUMMARY (write this in the chat first):", q.summary);
   // Always something to look at (4.0.1): with no show block of its own, the choices as a table.
   const show = q.show || ["| Choice | What it means |", "|---|---|", ...cardOptions(q).map((o) => `| ${o.label} | ${o.description} |`)].join("\n");
-  L.push("", "SHOW (write this in the chat too, as it is):", show);
-  L.push("", `NEXT: write the SUMMARY and the SHOW block as your message, as they are (the person cannot see this tool result, and cannot see your reasoning). End the message with the line "Question follows." and end your turn there; you get the turn straight back, and then you ask the card below.`);
-  L.push("", "QUESTION (the card's question, word for word):", q.question, "", "CHOICES (the card's options, in this order):");
+  L.push("", extra.buzz ? "SHOW (`buzz ask` posts it):" : "SHOW (write this in the chat too, as it is):", show);
+  if (extra.buzz) {
+    L.push("", `NEXT (a Buzz chat: the person sees only the thread, and no question card reaches them): run \`shipyard-data buzz ask ${q.id}\`. It posts the summary, the question and the choices to the thread and mentions the owner. Then end your turn with no message; their reply in the thread starts the next turn.`);
+    L.push("", "QUESTION:", q.question, "", "CHOICES:");
+  } else {
+    L.push("", `NEXT: write the SUMMARY and the SHOW block as your message, as they are (the person cannot see this tool result, and cannot see your reasoning). End the message with the line "Question follows." and end your turn there; you get the turn straight back, and then you ask the card below.`);
+    L.push("", "QUESTION (the card's question, word for word):", q.question, "", "CHOICES (the card's options, in this order):");
+  }
   cardOptions(q).forEach((o, i) => L.push(`  ${i + 1}. ${o.label} — ${o.description}`));
   if (q.parks) L.push("", `Research waiting on this: ${q.parks}`);
-  L.push("", `Then record it: shipyard-data discuss-questions answer ${q.id} --choice <n>   (--text "<their own words>" for anything else, --you-decide when they leave it to you)`);
+  const evidence = extra.buzz ? " --evidence buzz:<the reply's Event ID>" : "";
+  L.push("", `Then record it: shipyard-data discuss-questions answer ${q.id} --choice <n>${evidence}   (--text "<their own words>" for anything else, --you-decide when they leave it to you)`);
   L.push(`If they reply with a question or ask what you advise, that is not an answer and your advice is not their answer: shipyard-data discuss-questions ask-again ${q.id} --their-words "<their words>" --summary "<your advice, 40 words or fewer>" [--show-file … --option …], then \`next\` shows it again with your advice above it.`);
   return L.join("\n") + "\n";
 }
@@ -482,7 +511,7 @@ export function main(dataDir, args = []) {
     if (r.kind === "question") {
       if (r.first) log("discuss_question_shown", { topic: r.topic, question: r.q.id, kind: r.q.kind, wait_s: secs(r.q.raised_at, r.q.shown_at) ?? 0 });
       if (o.json) process.stdout.write(JSON.stringify({ question: { id: r.q.id, kind: r.q.kind, by: r.q.by, summary: r.q.summary, show: r.q.show, question: r.q.question, options: cardOptions(r.q), parks: r.q.parks }, waiting: r.waiting, reshown: r.reshown, answered_since: r.since }) + "\n");
-      else process.stdout.write(renderQuestion(r.q, r));
+      else process.stdout.write(renderQuestion(r.q, { ...r, buzz: Boolean(activeBinding(dataDir)) }));
       return;
     }
     if (r.kind === "bundle") {
@@ -502,11 +531,22 @@ export function main(dataDir, args = []) {
     const id = o._[0];
     if (!id) usage("answer needs a question id (Q#)");
     if ([o.choice !== undefined, o.text !== undefined, Boolean(o["you-decide"])].filter(Boolean).length !== 1) usage("answer needs exactly one of --choice <n>, --text \"...\" or --you-decide");
+    let reply = null;
+    if (o.evidence !== undefined) {
+      const m = String(o.evidence).trim().toLowerCase().match(/^buzz:([0-9a-f]{64})$/);
+      if (!m) usage("--evidence takes buzz:<the reply's 64-hex Event ID>");
+      const s = readState(dataDir);
+      const q = s.topics[o.topic ?? s.current ?? ""]?.questions.find((x) => x.id === id);
+      const v = verifyReply(dataDir, m[1], { askedEvent: q?.asked_via === "buzz" ? q.asked_event : "" });
+      if (!v.ok) refuse(`${id}: the Buzz reply is not an answer: ${v.error}`);
+      reply = { evidence: `buzz:${m[1]}`, author: v.author };
+    }
     const r = withTopic((t) => {
       const q = t.questions.find((x) => x.id === id);
       if (!q) return { error: `${id} is not in topic ${t.topic}` };
       if (q.status === "answered") return { error: `${id} is already answered (${q.answer.label || q.answer.text})` };
       if (q.status === "dropped" || q.status === "draft") return { error: `${id} is ${q.status}${q.status === "draft" ? ": revise it and ask it first" : ` (${q.drop_reason})`}` };
+      if (q.asked_via === "buzz" && !reply) return { error: `${id} was posted to the Buzz thread: record the person's reply with --evidence buzz:<the reply's Event ID>` };
       let answer;
       if (o["you-decide"] && !q.options.length) return { error: `${id} has no choices to fall back on: record their words with --text` };
       if (o["you-decide"]) {
@@ -517,11 +557,12 @@ export function main(dataDir, args = []) {
         if (!Number.isInteger(n) || n < 1 || n > q.options.length) return { error: `${id} has choices 1 to ${q.options.length}` };
         answer = { choice: n, label: q.options[n - 1].label, text: "" };
       } else answer = { choice: null, label: "", text: String(o.text).trim().slice(0, 2000) };
+      if (reply) Object.assign(answer, reply);
       if (!q.shown_at) q.shown_at = now();
       Object.assign(q, { status: "answered", answered_at: now(), answer, answer_seq: ++t.answer_seq });
       return { q: { ...q }, left: t.questions.filter(isOpen).length, topic: t.topic };
     });
-    log("discuss_question_answered", { topic: r.topic, question: id, choice: r.q.answer.you_decide ? "you decide" : r.q.answer.choice ?? "own words", wait_s: secs(r.q.shown_at, r.q.answered_at) ?? 0 });
+    log("discuss_question_answered", { topic: r.topic, question: id, choice: r.q.answer.you_decide ? "you decide" : r.q.answer.choice ?? "own words", wait_s: secs(r.q.shown_at, r.q.answered_at) ?? 0, via: reply ? "buzz" : undefined });
     process.stdout.write(`${id} answered: ${r.q.answer.label || r.q.answer.text}${r.q.answer.you_decide ? " (left to you; recorded as ASSUMED)" : ""}. ${r.left ? `${r.left} more waiting: run \`discuss-questions next\`.` : "No question is waiting."}\n`);
     return;
   }
@@ -538,6 +579,7 @@ export function main(dataDir, args = []) {
       q.replies = [...(Array.isArray(q.replies) ? q.replies : []), { text: String(o["their-words"]).trim().slice(0, 2000), at: now() }];
       for (const [k, v] of Object.entries(f)) if (v !== undefined) q[k] = k === "weight" ? (v === "high" ? "high" : "normal") : typeof v === "string" ? v.trim() : v;
       Object.assign(q, { answer: null, answered_at: null, unlisted: false });
+      delete q.asked_via; delete q.asked_event; // asked again from the start, in the card or in the thread
       delete q.answer_seq; // not an answer any more: `answers --after` must not list it
       q.problems = shapeOf(q);
       q.status = q.problems.length ? "draft" : "open";

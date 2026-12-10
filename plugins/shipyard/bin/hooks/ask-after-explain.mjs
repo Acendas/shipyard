@@ -37,19 +37,33 @@ import { noteAvailable } from "./source-ledger.mjs";
 import { stageOf } from "../quick.mjs";
 import { parseFrontmatter } from "../terminal-gate.mjs";
 import { WAKE_COMMAND } from "../wake.mjs";
+import { activeBinding, BUZZ_FORWARD_COMMAND, BUZZ_POSTED } from "../buzz.mjs";
 
 export const HANDED_BACK = "Shipyard: the explanation is shown. Ask the question card now, with nothing written first.";
 const handBack = (e) => (e?.type === "attachment" && e.attachment?.type === "hook_additional_context" && /Stop$/.test(String(e.attachment?.hookEvent ?? "")) && (e.attachment.content ?? []).some((c) => /^Shipyard:/.test(String(c))))
   || (e?.type === "user" && /^Stop hook feedback:\s*Shipyard:/.test(textOf(e).trim()));
 const MAX_HAND_BACKS = 2; // per question: never a loop
 
-export function decideStop(hookInput) {
+/** True when a card was posted to the Buzz thread after entry `since` (the card hook's reason is in the card's result). */
+export const postedToThread = (entries, since) => entries.slice(since + 1).some((e) => blocksOf(e).some((b) => b.type === "tool_result" && JSON.stringify(b.content ?? "").includes(BUZZ_POSTED)));
+
+/** The current topic's question that waits for a reply in the Buzz thread (`shipyard-data buzz ask`), or null. */
+export function askedInThread(dataDir) {
+  if (!dataDir) return null;
+  const state = readState(dataDir);
+  const topic = state.current ? state.topics[state.current] : null;
+  return topic?.questions?.find((q) => q.status === "asked" && q.asked_via === "buzz") ?? null;
+}
+
+export function decideStop(hookInput, dataDir) {
   if (!hookInput) return null;
   const last = String(hookInput.last_assistant_message ?? "").trim();
   if (!endsWithMarker(last)) return null;
+  if (askedInThread(dataDir)) return null; // the question is in the Buzz thread: the turn ends there
   const entries = transcriptTail(hookInput) ?? [];
   const cmd = commandStart(entries, hookInput);
   if (!cmd || !SHIPYARD_COMMAND.test(cmd.name)) return null;
+  if (postedToThread(entries, lastPersonTurn(entries, cmd.start))) return null; // the card is in the Buzz thread already
   // hand-backs since the last card (or since the command began)
   let from = cmd.start;
   for (let i = entries.length - 1; i > cmd.start; i--) { if (blocksOf(entries[i]).some((b) => b.type === "tool_use" && b.name === "AskUserQuestion")) { from = i; break; } }
@@ -110,18 +124,20 @@ export function decideUnfinished(dataDir, hookInput) {
   const topic = state.current ? state.topics[state.current] : null;
   if (topic?.research?.state === "running") return null; // waiting for a background agent, not for nothing
   const since = lastPersonTurn(entries, cmd ? cmd.start : -1);
+  if (postedToThread(entries, since)) return null; // a question is in the Buzz thread: the person's reply starts the next turn
   // A helper started in the background in this stretch (a critic, a deep-dive) will wake the session when it
   // returns: ending the turn to wait for it is not stopping halfway. Seen live: the hand-back fired while the
   // session waited for the critic it had just dispatched.
   if (entries.slice(since + 1).some((e) => blocksOf(e).some((b) => b.type === "tool_use" && b.name === "Agent" && (b.input?.run_in_background === true || b.input?.run_in_background === "true")))) return null;
   if (entries.slice(since + 1).some((e) => handBack(e) && JSON.stringify(e).includes(UNFINISHED))) return null;
+  if (topic?.questions?.some((q) => q.status === "asked" && q.asked_via === "buzz")) return null; // posted to the Buzz thread: the person's reply starts the next turn
   const asked = topic?.questions?.find((q) => q.status === "asked");
   let owed = null;
   try { owed = sourcesOwed(dataDir, lock.owed_since ?? lock.started ?? null, readEvents(dataDir, 5000)); } catch { owed = null; }
   return {
     kind: "unfinished",
     reason:
-      `${UNFINISHED} ${asked ? `${asked.id} is handed out and not asked yet: ask it. ` : ""}` +
+      `${UNFINISHED} ${asked ? `${asked.id} is handed out and not asked yet: ${activeBinding(dataDir) ? `post it to the Buzz thread with shipyard-data buzz ask ${asked.id}` : "ask it"}. ` : ""}` +
       "Do every remaining step that does not depend on the person now (when one story is waiting on them, carry on with the others: critic, approval, finalize). " +
       "Ask what only they can decide as a question card, never as a plain-text question at the end of a turn. " +
       (STOP_OWED[owed?.missing] ?? STOP_PLAIN),
@@ -162,6 +178,7 @@ export function decideQuick(dataDir, hookInput) {
   const cmd = commandStart(entries, hookInput);
   if (cmd && !/(^|:)ship-quick$/.test(cmd.name)) return null; // the person ran something else in this session
   const since = lastPersonTurn(entries, cmd ? cmd.start : -1);
+  if (postedToThread(entries, since)) return null; // a question is in the Buzz thread: the person's reply starts the next turn
   if (entries.slice(since + 1).some((e) => handBack(e) && JSON.stringify(e).includes(QUICK_GOES_ON))) return null;
   return { kind: "quick", stage: s.stage, reason: `${QUICK_GOES_ON} It is at "${s.stage}" and nothing is running. Run shipyard-data quick next and do what it says, now. To stop here on purpose, tell the person in one line that the run stays open on branch ${s.info.branch} and that /ship-quick carries on with it.` };
 }
@@ -213,6 +230,7 @@ export function decideExecute(dataDir, hookInput) {
   if (cmd && cmd.start >= 0 && /--single-tick\b/.test(textOf(entries[cmd.start]))) return null; // one stage was asked for, for debugging
   let turn = -1;
   for (let i = entries.length - 1; i >= 0; i--) if (startsTurn(entries[i])) { turn = i; break; }
+  if (postedToThread(entries, turn)) return null; // a question is in the Buzz thread: the person's reply starts the next turn
   if (entries.slice(turn + 1).filter((e) => handBack(e) && JSON.stringify(e).includes(BUILD_GOES_ON)).length >= 2) return null;
   return {
     kind: "build", stage,
@@ -245,7 +263,8 @@ export function decideHelper(hookInput) {
   if (!hookInput || !/(^|:)shipyard-[a-z-]+$/.test(String(hookInput.agent_type ?? ""))) return null;
   const tasks = hookInput.background_tasks;
   if (!Array.isArray(tasks)) return null;
-  let mine = tasks.filter((t) => t?.status === "running" && (t.type === "shell" || t.type === "monitor"));
+  // A Buzz forwarder (`shipyard-data buzz forward --follow`) runs until its thread is unbound: it reports to nobody and waits for nothing.
+  let mine = tasks.filter((t) => t?.status === "running" && (t.type === "shell" || t.type === "monitor") && !BUZZ_FORWARD_COMMAND.test(String(t.command ?? "")));
   if (!mine.length) return null;
   const own = hookInput.agent_transcript_path ? { ...hookInput, transcript_path: hookInput.agent_transcript_path } : hookInput;
   const entries = transcriptTail(own) ?? [];
@@ -273,7 +292,7 @@ export function run(hookInput, env) {
   let v = null;
   try { v = decideHelper(hookInput); } catch { v = null; }
   if (!v && (hookInput?.agent_type || hookInput?.agent_id)) return 0; // a helper's stop: the rules below are the main session's
-  if (!v) { try { v = decideStop(hookInput); } catch { v = null; } }
+  if (!v) { try { v = decideStop(hookInput, dataDir); } catch { v = null; } }
   if (!v) { try { v = decideUnfinished(dataDir, hookInput); } catch { v = null; } }
   if (!v) { try { v = decideQuick(dataDir, hookInput); } catch { v = null; } }
   if (!v) { try { v = decideExecute(dataDir, hookInput); } catch { v = null; } }

@@ -58,6 +58,10 @@ The `shipyard-context sprint-execution` pre-exec block above acquires the execut
 
 The execution lock's resting-state release is automatic: `cursor advance` (terminal), `cursor pause`, `cursor escalate`, and `cursor noop` all call `shipyard-data lock release execution --force` internally (via `bin/skill-lock.mjs`) as part of the same cursor write. Do not run `lock release` by hand on those paths. Manual release is only needed on an ABNORMAL exit that never reaches one of those four cursor calls (e.g. the skill errors out before writing any cursor state at all) — in that rare case, run `shipyard-data lock release execution --skill ship-execute` before ending the turn.
 
+## Buzz chat
+
+When the prompt came from a Buzz chat (it holds a `<context>` section and a `<buzz-event>` section), **Read and follow** `${CLAUDE_PLUGIN_ROOT}/skills/ship-discuss/references/buzz-chat.md` before the first stage. Bind the thread, start the forwarder, and run `shipyard-data buzz forward --once` after every `cursor` call. A question card asked there is posted to the thread by the card hook; end the turn after it.
+
 ---
 
 ## Cursor + Per-Tick Advance

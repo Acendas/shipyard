@@ -103,6 +103,10 @@ const CLI_OWNED_BASENAMES = new Set([
   "deliver.json",
   "authoring.json",
   ".impact.json",
+  // The Buzz thread a command posts to, and how far the event log has been posted there:
+  // bin/buzz.mjs is the single writer.
+  ".buzz-binding.json",
+  ".buzz-forward.json",
 ]);
 
 // v3.7.0: the two skill-mutex lock files are now CLI-owned too —

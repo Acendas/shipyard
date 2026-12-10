@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { decideQuick, QUICK_GOES_ON } from "../bin/hooks/ask-after-explain.mjs";
+import { BUZZ_POSTED } from "../bin/buzz.mjs";
 import { stageOf } from "../bin/quick.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -269,6 +270,9 @@ test("a quick run is not left standing between its stages, and is left alone ins
     assert.match(v.reason, new RegExp(`^${QUICK_GOES_ON} It is at "plan"[\\s\\S]*shipyard-data quick next`));
     assert.equal(stop("S2"), null, "another session is not this run's");
     assert.equal(stop("S1", "Here is the plan.\n\nQuestion follows."), null, "a card is on its way");
+    const posted = join(dirname(dir), "posted.jsonl");
+    writeFileSync(posted, [{ type: "user", message: { role: "user", content: "a question from the Buzz thread" } }, { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "c1", is_error: true, content: `${BUZZ_POSTED} (e001)` }] } }].map((e) => JSON.stringify(e)).join("\n") + "\n");
+    assert.equal(decideQuick(dir, { session_id: "S1", last_assistant_message: "", transcript_path: posted }), null, "a card was posted to the Buzz thread: the person's reply starts the next turn");
     writeFileSync(join(dir, ".active-session.json"), JSON.stringify({ skill: "ship-sprint", session_id: "S1", cleared: null }));
     assert.equal(stop(), null, "a command is running: its own rules decide");
     writeFileSync(join(dir, ".active-session.json"), JSON.stringify({ skill: null, cleared: "x" }));
