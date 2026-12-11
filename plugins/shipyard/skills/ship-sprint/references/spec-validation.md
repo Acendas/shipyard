@@ -1,6 +1,6 @@
 # Spec Validation — rules, terminology, DoR, quality gate, adversarial critique
 
-Detail for the validation steps in `/ship-sprint` PLAN mode (Steps 3.5, 3.55, 3.6, 9.5, 9.7). The impact map they check is recorded in Step 3.1 (plan-shared-steps.md).
+Detail for the validation steps in `/ship-sprint` PLAN mode (Steps 3.5, 3.55, 3.6, 9.5, 9.7, 9.8). The impact map they check is recorded in Step 3.1 (plan-shared-steps.md).
 
 ## Step 3.5 — Rules Compliance Check
 
@@ -192,3 +192,28 @@ You are READ-ONLY: no edits, no commits, no spawning subagents.
 3. If fixes changed the wave structure, re-verify no circular dependencies and no same-wave dependency violations.
 
 **Do NOT re-run the critic after fixes.** One round only. Address what you can, ask the user about the rest, and proceed.
+
+## Step 9.8: Contract Review
+
+The story's future reviewer checks the plan, so what review would find as a plan gap is found before the build. Groups as in Step 9.7; one reviewer per group, all in one message. Resolve the model with `shipyard-data resolve-model think`. Dispatch the registered `shipyard-spec-reviewer` (its own instructions; the rubric ids are the same ones the review uses) with this brief:
+
+```
+Scope:      plan
+Stories:    <the group's story ids>
+Data dir:   <SHIPYARD_DATA>
+Plan:       <SHIPYARD_DATA>/sprints/current/SPRINT-DRAFT.md (or sprints/next/ for a sprint drafted ahead)
+Rubric:     <path from `shipyard-data rubric --for tests --write`>
+Read, per story: the story file (ticket text in its upstream section, scenarios, `## Paths`, done list),
+and each of its step files (endings, uses, gives, touches, proves, proved_by, wiring). Build nothing, run nothing.
+Return, per story:
+  STORY: <id>
+  GAP ending: <an ending or state the ticket or spec names that no unit claims>
+  GAP wiring: <a real entry or caller no unit owns: what builds the screen or service, which caller passes which value, config that must ship>
+  GAP staging: <AC-n: its test step does not say how the Given is staged for real>
+  GAP done: <a done-list line no step produces>
+  NONE        (when the story has no gap)
+One line per gap. List every gap you find, not a selection.
+```
+
+Then, per story: `shipyard-data sprint contract-review record --story <id> --returns <saved return>`. It always records; a line it cannot read is kept raw. For each gap the plan changes (through `sprint revise-steps`: a new ending in the map through `/ship-discuss` refine, a unit's field, a new unit) and the gap is resolved with the step that now carries it: `shipyard-data sprint contract-review resolve --story <id> --gap <G#> --plan "<P###: what changed>"`; or the planner writes why not: `--reason "<why>"`. Reasons print as plan-score notes, so the owner reads them with the plan. `shipyard-data sprint contract-review check` lists what is open. The plan gate refuses an open gap (`contract:`); only the owner waives it: `shipyard-data sprint plan-score --accept contract --story <id> --answer "<the owner's words>"`. A story with no review on record gets a note, never a refusal; a started sprint gets notes only.
+

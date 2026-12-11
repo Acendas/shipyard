@@ -32,12 +32,15 @@
  * every other step, and every milestone fix, by the full builder. The
  * wrapper picks the agent from the plan, and this hook holds it to that the
  * same way it holds the model. Nothing else is ever blocked.
+ *
+ * One note (after 4.1.1, gapD): a non-Shipyard agent sent to fix a finding
+ * of a story that waits for its confirming round (fixOutsideSpawn).
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { LOCK_FILES } from "../skill-lock.mjs";
 import { logEvent } from "../_hook_lib.mjs";
-import { readEvents, liveAgents } from "../terminal-gate.mjs";
+import { readEvents, readSprintEvents, liveAgents, storySettled } from "../terminal-gate.mjs";
 import { tierFor } from "../model-for.mjs";
 import { readMaxAgents, effectiveVerifyMode } from "../config-read.mjs";
 import { stepVerify } from "../milestone.mjs";
@@ -190,6 +193,49 @@ export function tooManyAgents(dataDir, hookInput) {
   };
 }
 
+/**
+ * Fix work sent outside the steps (gapD D2c). In a real sprint 0 of 140
+ * review fixes went through `fix-step add`: the session sent them to general
+ * agents and the project's own scripts, and no Shipyard check saw them. When
+ * this session holds the execution lock, a story waits for its confirming
+ * round, and a spawn of a non-Shipyard agent names that story or one of its
+ * finding ids, the spawn is noted (`fix_outside_steps_spawn`) and the session
+ * gets one line naming `fix-step add`. Never denied: capture and other work
+ * must not be blocked. Bounded: one small ledger file, the capped event read
+ * the other checks use, and the first 20,000 characters of the prompt.
+ */
+export function fixOutsideSpawn(dataDir, hookInput) {
+  const input = hookInput?.tool_input ?? {};
+  if (!dataDir || hookInput?.tool_name !== "Agent") return null;
+  const type = String(input.subagent_type ?? "general-purpose");
+  if (/^shipyard:/.test(type)) return null;
+  if (spawnScope(dataDir, hookInput) !== "ship-execute") return null;
+  let ledger;
+  try {
+    const raw = readFileSync(join(dataDir, "sprints", "current", ".story-reviews.json"), "utf8");
+    if (raw.length > 2 * 1024 * 1024) return null;
+    ledger = JSON.parse(raw);
+  } catch { return null; }
+  const stories = Object.keys(ledger?.stories ?? {}).filter((id) => /^[A-Z]-?\d+[a-z]?$/.test(id)).slice(0, 200);
+  if (!stories.length) return null;
+  const text = `${String(input.prompt ?? "").slice(0, 20000)}\n${String(input.description ?? "").slice(0, 500)}`;
+  const named = stories.filter((id) => new RegExp(`\\b${id}\\b`).test(text));
+  if (!named.length) return null;
+  let sprint = "";
+  try { sprint = (readFileSync(join(dataDir, "sprints", "current", "SPRINT.md"), "utf8").match(/^id:\s*["']?([^"'\s]+)/m) ?? [])[1] ?? ""; } catch { sprint = ""; }
+  // rev-E F10: the sprint's whole window, the same reader as the gate (never a fixed tail).
+  const events = sprint ? readSprintEvents(dataDir, sprint) : readEvents(dataDir, 20000);
+  const waiting = named.filter((id) => storySettled(events, id, sprint || null).awaiting);
+  if (!waiting.length) return null;
+  const story = waiting[0];
+  const finding = (text.match(new RegExp(`\\b${story}-r\\d+-\\d+\\b`)) ?? [])[0] ?? "";
+  return {
+    story, finding, type: type.slice(0, 80),
+    context: `Shipyard: ${story} waits for its confirming round, and this agent is not a Shipyard builder, so its fix is outside the steps. ` +
+      `Fix work goes through \`shipyard-data sprint fix-step add\` (a step, a builder, its probe). Work already done outside: \`shipyard-data sprint fix-step adopt --story ${story} --commits <shas>\`, or the confirming round will not count. Add \`--finding <id>\` only for a finding those commits fixed: a commit after that finding's round that changes its file (any other finding stays open).`,
+  };
+}
+
 /** The Shipyard skill whose lock this session holds, or null. */
 export function heldSkill(dataDir, sessionId) {
   for (const base of Object.values(LOCK_FILES)) {
@@ -258,6 +304,13 @@ export function run(hookInput, env) {
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: many.reason } }));
     return 0;
   }
+  let outside = null;
+  try { outside = fixOutsideSpawn(dataDir, hookInput); } catch { outside = null; }
+  if (outside) {
+    try { logEvent(dataDir, "fix_outside_steps_spawn", { story: outside.story, finding: outside.finding || undefined, agent: String(hookInput.tool_input?.name ?? "").slice(0, 64), agent_type: outside.type }); } catch { /* best-effort */ }
+  }
   try { record(dataDir, hookInput); } catch { /* fail open */ }
+  // A note, never a decision: no permissionDecision key, so the spawn goes on as it would.
+  if (outside) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: outside.context } }));
   return 0;
 }

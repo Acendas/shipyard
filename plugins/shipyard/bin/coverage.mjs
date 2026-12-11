@@ -33,14 +33,16 @@ import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWrite, logEvent } from "./_hook_lib.mjs";
 import { isStoryId } from "./vocab.mjs";
-import { parseWaves, readEvents, sprintStoryIds } from "./terminal-gate.mjs";
+import { parseFrontmatter, parseWaves, readEvents, sprintStoryIds } from "./terminal-gate.mjs";
 import { acList } from "./spec-state-cli.mjs";
 import { ownTicket, upstreamText } from "./tracker.mjs";
 export { upstreamText }; // one reader, in tracker.mjs beside its writer
 import { planFile, planScore, stepRecords, registerPlanProblems, registerPlanNotes, sprintStarted, planException } from "./plan-score.mjs";
 import { readDesign } from "./design.mjs";
+import { pathsSection } from "./path-map.mjs";
 import * as config from "./config-read.mjs";
-import { readParallelPlan, readUiConfig } from "./config-read.mjs";
+import { readParallelPlan, readUiConfig, effectiveVerifyMode } from "./config-read.mjs";
+import { stepVerify } from "./milestone.mjs";
 
 export const COVERAGE_DIR = "coverage";
 const readIf = (p) => { try { return readFileSync(p, "utf8"); } catch { return null; } };
@@ -202,6 +204,213 @@ export function journeyProblems(dataDir, opts = {}) {
 
 registerPlanProblems(journeyProblems);
 
+// ---- endings (plan61) ------------------------------------------------------
+
+/**
+ * The rows of a story's `## Paths` map, or null when it has none. The section
+ * is found by the one reader (`pathsSection`, path-map.mjs). Each table row
+ * (or `- trigger -> ending` bullet) is one ending:
+ *   { trigger, ending, scenario, ac, claimable }
+ * `ac` is the row's own scenario, only when its last cell starts with `@AC-n`;
+ * a reason ("covered by S009 @AC-6", "out of scope", "—", "Open") needs no
+ * claim, so `claimable` is false there.
+ */
+export function pathMapRows(text) {
+  const sec = pathsSection(text);
+  if (!sec) return null;
+  const rows = [];
+  let header = true;
+  for (const raw of sec.lines.slice(1)) {
+    const l = raw.trim();
+    let cells;
+    if (l.startsWith("|")) {
+      if (/^\|[\s:|-]+\|?$/.test(l)) { header = false; continue; }
+      if (header) continue; // the line above the separator names the columns
+      cells = l.replace(/^\|/, "").replace(/\|\s*$/, "").split("|").map((c) => c.trim());
+    } else if (/^[-*+]\s+/.test(l)) {
+      const body = l.replace(/^[-*+]\s+/, "");
+      const parts = body.split(/\s*(?:->|→)\s*/);
+      if (parts.length < 2) continue;
+      const tail = parts.slice(1).join(" -> ");
+      const m = tail.match(/^(.*?)\s*[(:]?\s*(@AC-\d+.*?)\)?\s*$/);
+      cells = [parts[0], m ? m[1] : tail, m ? m[2] : ""];
+    } else continue;
+    if (!cells.length || !cells[0]) continue;
+    const scenario = cells.length > 2 ? cells[cells.length - 1] : "";
+    const ac = (scenario.match(/^@?(AC-\d+)\b/i) || [])[1];
+    const ending = cells.length > 2 ? cells.slice(1, -1).join(" | ") : cells[1] ?? "";
+    rows.push({ trigger: cells[0], ending, scenario, ac: ac ? ac.toUpperCase() : null, claimable: Boolean(ac) });
+  }
+  return rows;
+}
+
+/**
+ * The words a UI story's path map should hold an ending for (a note when none
+ * of them is there). The first three name the note; the rest say the same in
+ * other words, so a map with "the reader fails" or "no results" is not noted
+ * (five real maps were, wrongly). Whole words only: "download" is not "down".
+ */
+export const UI_STATE_WORDS = [
+  "loading", "empty", "error",
+  "errors", "fail", "fails", "failed", "failure", "unreadable", "unavailable", "down", "refused", "refuses", "timeout", "timeouts", "times out", "timed out",
+  "none", "no results",
+  "wait", "waits", "waiting", "pending", "not loaded",
+];
+const UI_STATE_RE = new RegExp(`\\b(?:${UI_STATE_WORDS.map((w) => w.replace(/ /g, "\\s+")).join("|")})\\b`, "i");
+
+/** Does a path map name a loading, empty or error ending, in any of these words? */
+export function uiStateNamed(rows) {
+  return (rows ?? []).some((r) => UI_STATE_RE.test(`${r.trigger} ${r.ending}`));
+}
+
+const endKey = (s) => norm(String(s ?? "").replace(/["'“”‘’]/g, ""));
+
+/** The rows an `endings:` entry names: { rows, ac }. Exact trigger or ending first, else a unique start of one. */
+export function matchEnding(rows, entry) {
+  const m = String(entry ?? "").match(/^(.*?)\s*:\s*@?(AC-\d+)\s*$/i);
+  const name = endKey(m ? m[1] : entry);
+  const ac = m ? m[2].toUpperCase() : null;
+  if (!name) return { rows: [], ac };
+  const filter = (list) => (ac ? list.filter((r) => r.ac === ac) : list);
+  const exact = filter(rows.filter((r) => endKey(r.trigger) === name || endKey(r.ending) === name));
+  if (exact.length) return { rows: exact, ac };
+  return { rows: filter(rows.filter((r) => endKey(r.trigger).startsWith(name) || endKey(r.ending).startsWith(name))), ac };
+}
+
+/**
+ * `endings:` (plan61). The plan gap behind a third of one sprint's review
+ * fixes: a unit was planned with no list of the states and endings it had to
+ * reach, so the builder wrote the happy path and the review found the rest.
+ *   - every entry names an ending of its story's `## Paths` map (and only one);
+ *   - once any step of a story carries `endings:`, every ending the map gives
+ *     a scenario is claimed by a code step and by a test step (`proves:`).
+ * A story whose steps carry none: one note in a fresh score. A UI story whose
+ * map names no loading, empty or error ending: a note. A started sprint and an
+ * owner's exception turn the problems into notes. Returns { problems, notes }.
+ */
+export function endingsCheck(dataDir, opts = {}, { started = null } = {}) {
+  const out = { problems: [], notes: [] };
+  const text = readIf(planFile(dataDir, opts));
+  if (!text) return out;
+  const ids = new Set(parseWaves(text).flatMap((w) => w.tasks));
+  const recs = [...stepRecords(dataDir, ids).values()];
+  const isStarted = started ?? sprintStarted(dataDir, opts);
+  const sprintId = String(parseFrontmatter(text).id ?? "").trim(); // the reader `--accept` records with
+  for (const story of [...new Set(recs.map((r) => r.story).filter(Boolean))].sort()) {
+    const steps = recs.filter((r) => r.story === story);
+    const st = storyText(dataDir, story);
+    const rows = st ? pathMapRows(st.text) : null;
+    const carrying = steps.filter((r) => r.endings?.length);
+    const found = [];
+    if (rows && st && /^ui:\s*true\b/m.test(st.text) && !isStarted) {
+      if (!uiStateNamed(rows)) out.notes.push(`endings: ${story} is a UI story and its path map has no loading, empty or error ending: check the screen has none, or add the ending to the story's \`## Paths\` through discuss`);
+    }
+    if (!carrying.length) {
+      const n = rows ? rows.filter((r) => r.claimable).length : 0;
+      if (n && !isStarted) out.notes.push(`endings: ${story}: its path map has ${n} ending${n === 1 ? "" : "s"} and no step claims them: write \`endings:\` on its unit and test steps, taken from the map`);
+      continue;
+    }
+    if (rows && !rows.length) { out.notes.push(`endings: ${story}: its \`## Paths\` map has no row the plan can read (a table row or a \`- trigger -> ending\` line), so ${carrying.map((r) => r.id).join(", ")} ${carrying.length === 1 ? "is" : "are"} not checked: write the map as a table`); continue; }
+    if (!rows) { found.push(`endings: ${story}: ${carrying.map((r) => r.id).join(", ")} name endings, but the story has no \`## Paths\` map: write the map in the story first (discuss), then name its endings`); }
+    else {
+      const code = new Map(), tests = new Map(); // row index -> step ids
+      for (const s of carrying) for (const e of s.endings) {
+        const hit = matchEnding(rows, e);
+        if (!hit.rows.length) { found.push(`endings: ${s.id} names "${e}", which is no ending of ${story}'s path map${hit.ac ? ` with scenario ${hit.ac}` : ""}: copy the trigger or the ending as the map writes it, or add the ending to the map through discuss`); continue; }
+        if (hit.rows.length > 1) { found.push(`endings: ${s.id} names "${e}", which matches ${hit.rows.length} endings of ${story}'s path map: write more of the trigger, or add \`: AC-<n>\``); continue; }
+        const i = rows.indexOf(hit.rows[0]);
+        // A step that proves itself (its own probe, not a unit) writes the code and its test.
+        const into = s.proves.length ? [tests] : s.probe && !s.unit ? [code, tests] : [code];
+        for (const m of into) { if (!m.has(i)) m.set(i, []); m.get(i).push(s.id); }
+      }
+      const gaps = [];
+      rows.forEach((r, i) => {
+        if (!r.claimable) return;
+        const miss = [!code.has(i) ? "code step" : null, !tests.has(i) ? "test step" : null].filter(Boolean);
+        if (miss.length) gaps.push(`"${r.trigger}" (${r.ac}): no ${miss.join(" and no ")}`);
+      });
+      if (gaps.length) found.push(`endings: ${story}: ${gaps.length} ending${gaps.length === 1 ? "" : "s"} of the path map ${gaps.length === 1 ? "is" : "are"} not claimed: ${gaps.slice(0, 5).join("; ")}${gaps.length > 5 ? "; ..." : ""}. Add the ending to the \`endings:\` of the unit that builds it and of the test step that proves it, or record the owner's word: \`shipyard-data sprint plan-score --accept endings --story ${story} --answer "<the owner's words>"\``);
+    }
+    const accepted = planException(dataDir, sprintId, "endings", story);
+    if (isStarted || accepted) out.notes.push(...found.map((p) => (accepted ? `${p} (accepted by the owner)` : p)));
+    else out.problems.push(...found);
+  }
+  return out;
+}
+
+registerPlanProblems((dataDir, opts) => endingsCheck(dataDir, opts).problems);
+
+// ---- review points (plan61) -------------------------------------------------
+
+/**
+ * `review:` (plan61). In milestone mode a story is reviewed only after a
+ * milestone run at or after its last code went green. A plan with no
+ * milestone wave before its last code wave reviews every story at the
+ * sprint's end, where all the review fixes pile up (one real five-story
+ * sprint: 140 fixes after the last wave). For each story with a deferred step:
+ * is there a milestone wave at or after its last code wave and before the
+ * sprint's last code wave? A step a person does after the build is no code.
+ *   - none can: a problem, naming the wave whose mark frees the most stories;
+ *   - some cannot: a note naming them.
+ * Only for 2+ stories, milestone mode, a plan not started (a fresh score can
+ * pass `started: false`). Returns { problems, notes, last_code_wave }.
+ */
+export function reviewPointCheck(dataDir, opts = {}, { started = null } = {}) {
+  const out = { problems: [], notes: [], last_code_wave: null };
+  if (effectiveVerifyMode(dataDir) !== "milestone") return out;
+  if (started ?? sprintStarted(dataDir, opts)) return out;
+  const text = readIf(planFile(dataDir, opts));
+  if (!text) return out;
+  const waves = parseWaves(text);
+  const order = [...new Set(waves.map((w) => w.wave))].sort((a, b) => a - b);
+  const rank = new Map(order.map((n, i) => [n, i + 1]));
+  const waveOf = new Map();
+  for (const w of waves) for (const id of w.tasks) if (!waveOf.has(id)) waveOf.set(id, w.wave);
+  const recs = [...stepRecords(dataDir, new Set(waveOf.keys())).values()];
+  const code = recs.filter((r) => r.needs_person !== "after");
+  if (!code.length) return out;
+  const lastCode = Math.max(...code.map((r) => rank.get(waveOf.get(r.id))));
+  out.last_code_wave = order[lastCode - 1];
+  const stories = [...new Set(code.map((r) => r.story).filter(Boolean))].sort();
+  if (stories.length < 2) return out;
+  const vo = {};
+  const deferred = stories.filter((s) => code.some((r) => r.story === s && stepVerify(dataDir, r.id, vo) === "deferred"));
+  if (!deferred.length) return out;
+  const lastOfAny = (s) => Math.max(...code.filter((r) => r.story === s).map((r) => rank.get(waveOf.get(r.id))));
+  // A story whose steps all prove themselves is reviewed at its own boundary: early when that is before the last code wave.
+  const selfEarly = stories.filter((s) => !deferred.includes(s) && lastOfAny(s) < lastCode);
+  const milestones = new Set([
+    ...waves.filter((w) => w.milestone).map((w) => rank.get(w.wave)),
+    ...recs.filter((r) => r.foundation).map((r) => rank.get(waveOf.get(r.id))),
+  ]);
+  const lastOf = new Map(deferred.map((s) => [s, Math.max(...code.filter((r) => r.story === s).map((r) => rank.get(waveOf.get(r.id))))]));
+  const early = deferred.filter((s) => [...milestones].some((m) => m >= lastOf.get(s) && m < lastCode));
+  const late = deferred.filter((s) => !early.includes(s));
+  const sprintId = String(parseFrontmatter(text).id ?? "").trim(); // the reader `--accept` records with
+  const cost = "each milestone is one build and one suite run, so mark few";
+  if (!early.length && !selfEarly.length) {
+    // The wave before the last whose mark would free the most stories.
+    let best = null;
+    for (let w = lastCode - 1; w >= 1; w--) {
+      const freed = deferred.filter((s) => lastOf.get(s) <= w);
+      if (freed.length && (!best || freed.length > best.freed.length)) best = { w, freed };
+    }
+    const way = best
+      ? `mark wave ${order[best.w - 1]} \`(milestone)\` (heading \`### Wave ${order[best.w - 1]} (milestone)\`): ${best.freed.join(", ")} can then be reviewed there`
+      : `every story has code in wave ${order[lastCode - 1]}, the last code wave: plan at least one story to finish a wave earlier (its last unit and test step in an earlier wave, where its dependencies allow), then mark that wave \`(milestone)\``;
+    const p = `review: no story can be reviewed before the sprint's end: every story's review waits for the last code wave (${order[lastCode - 1]}), so all review fixes come at once. To review earlier, ${way}; ${cost}. Or record the owner's word: \`shipyard-data sprint plan-score --accept review --answer "<the owner's words>"\``;
+    if (planException(dataDir, sprintId, "review")) out.notes.push(`${p} (accepted by the owner)`);
+    else out.problems.push(p);
+  } else if (late.length) {
+    out.notes.push(`review: ${late.join(", ")} can be reviewed only at the sprint's end (no milestone wave after ${late.length === 1 ? "its" : "their"} last code and before wave ${order[lastCode - 1]}); the rest at their milestone`);
+  }
+  return out;
+}
+
+registerPlanProblems((dataDir, opts) => reviewPointCheck(dataDir, opts).problems);
+registerPlanNotes((dataDir, opts) => reviewPointCheck(dataDir, opts).notes);
+registerPlanNotes((dataDir, opts) => endingsCheck(dataDir, opts).notes);
+
 /**
  * design fit (finding 42, from fix-M3): stories approved as mock-ups that were
  * never rendered at size, with no step of theirs in the first wave. A note,
@@ -224,6 +433,33 @@ export function designFitNotes(dataDir, _opts, { waveOf, rank, recs }) {
   return late.length ? [`design fit: ${late.join(", ")} ${late.length === 1 ? "was" : "were"} approved as a mock-up and never rendered at size, and no step of ${late.length === 1 ? "it" : "them"} is in wave 1: put one of their screens in wave 1 so the first measurement is not at the end`] : [];
 }
 registerPlanNotes(designFitNotes);
+
+/**
+ * wiring (planB C4): a test step that proves a journey-level scenario says how
+ * the Given is staged for real (`wiring:`: the real entry, which caller passes
+ * what). 16 test fixes of one real sprint were "the test ran a staged or wrong
+ * subject". One note per story, on a fresh plan only; never a problem.
+ */
+export function wiringNotes(dataDir, opts, { waveOf, recs }) {
+  if (sprintStarted(dataDir, opts)) return [];
+  const out = [];
+  const plan = [...recs.values()].filter((r) => waveOf.has(r.id));
+  for (const story of [...new Set(plan.map((r) => r.story).filter(Boolean))].sort()) {
+    const st = storyText(dataDir, story);
+    if (!st) continue;
+    const e2e = new Set(acList(st.text).filter((a) => a.level === "e2e").map((a) => acKey(a.id)));
+    if (!e2e.size) continue;
+    const bare = plan.filter((r) => r.story === story && r.proves.some((ac) => e2e.has(acKey(ac))) && !(r.wiring ?? []).length);
+    if (!bare.length) continue;
+    const what = bare.map((r) => `${r.id} proves ${r.proves.filter((ac) => e2e.has(acKey(ac))).map(acKey).join(", ")}`).join("; ");
+    out.push(`wiring: ${story}: ${what} (a journey scenario) but names no \`wiring:\`: write how each Given is staged for real (the app's real entry, which caller passes which value), so the test runs the real subject`);
+  }
+  return out;
+}
+registerPlanNotes(wiringNotes);
+
+// planB C1: the contract review's plan check registers itself from its own module.
+import "./contract-review.mjs";
 
 // ---- CLI ------------------------------------------------------------------
 

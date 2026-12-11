@@ -42,13 +42,14 @@ shipyard-data verify-wave-integrated
 
 ```text
 shipyard-data verify-ac-coverage --base <sprint_base_sha> --head <sprint_head_sha>
-# exit 0 = no orphans; exit 3 = orphan AC(s) (listed) when execution.enforce_ac_coverage is true.
+# exit 0 = no orphans; exit 3 = orphan AC(s) (listed) when execution.enforce_ac_coverage is true;
+# exit 4 = unknown: the diff could not be read, or the project's marker patterns were too slow.
 # Features with NO @AC-<n> tags print WARN and never fail — the migration-safety valve.
 ```
 
-Acceptance criteria get stable `@AC-<n>` ids from `shipyard-data story assign-ac-ids <SID>` (run at authoring and normalized at sprint-plan time); builders emit `// AC-<n>` markers for the criteria their task implements. A feature that has never had ids assigned is advisory only, so this gate cannot false-block a project mid-adoption.
+Acceptance criteria get stable `@AC-<n>` ids from `shipyard-data story assign-ac-ids <SID>` (run at authoring and normalized at sprint-plan time); builders emit `// AC-<n>` markers for the criteria their task implements. A feature that has never had ids assigned is advisory only, so this gate cannot false-block a project mid-adoption. A marker may name its story (`S012-AC-1`); an unqualified one counts for the story whose steps changed that file. A project with its own scenario tags in tests sets `execution.ac_marker_patterns` (`shipyard-data config set ac-marker-patterns '<regex>'`), and its tags then count. `step accept-return` already notes a step's claimed scenario with no marker, so this gate should find nothing new.
 
-**Verdict.** PASS = `verify-ac-coverage` exits 0. FAIL = exit 3 (orphans listed with their feature ID). Advisory-only (WARN, PASS) when `execution.enforce_ac_coverage` is false or the feature has no tagged ACs.
+**Verdict.** PASS = `verify-ac-coverage` exits 0. FAIL = exit 3 (orphans listed with their feature ID). Advisory-only (WARN, PASS) when `execution.enforce_ac_coverage` is false or the feature has no tagged ACs. Exit 4 (`unknown: …`, a red line) is NOT passed and NOT orphans, whatever `enforce_ac_coverage` says: fix the cause the line names (an unreadable range, a pattern too slow) and run it again; never report it as 0 covered or as orphans. A tag whose story part names no sprint story is listed as `unknown story` and counts for nothing.
 
 ## Invariant 5 — No silent-failure markers in the sprint event-log window
 
@@ -122,7 +123,7 @@ Filter the first by `feature`, `probe_type=demo`, `exit_code=0`; the second by `
 
 ## Invariant 9 — Every story carries a settled per-story review (F028)
 
-**What it checks.** With `execution.story_review: true` (default), each story SPRINT.md names has a `story_reviewed` event in this sprint with `verdict=approve`, or `verdict=changes` followed by a `story_review_dispositioned` event (the findings went to fix steps filed with `sprint fix-step add`, a bug story, needs-attention, or an explicitly accepted gap). The review ran at the wave boundary where the story's last step merged (`/ship-execute` Step 4 item 3b), so the sprint-level review does not repeat it. SKIPPED when `execution.story_review` is `false`.
+**What it checks.** With `execution.story_review: true` (default), each story SPRINT.md names has a `story_reviewed` event in this sprint with `verdict=approve`, or `verdict=changes` followed by a `story_review_dispositioned` event (the findings went to fix steps filed with `sprint fix-step add`, a bug story, needs-attention, or an explicitly accepted gap). A disposition to fix steps also waits for a confirming round: a later `story_reviewed` on another head, which reviews the fix diff (`story-review check` lists the story as waiting until then). The review ran at the wave boundary where the story's last step merged (`/ship-execute` Step 4 item 3b), so the sprint-level review does not repeat it. SKIPPED when `execution.story_review` is `false`.
 
 **Primitive.**
 

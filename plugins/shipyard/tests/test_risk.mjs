@@ -1,4 +1,5 @@
 /** E004: risk profile (lazy, fail-safe floors), risk score (MAX, git-read, logged), drift. */
+import { logEvent as logGateEvent } from "../bin/_hook_lib.mjs"; // rev-E F7: gate events are not emitted by hand; fixtures write them as the verbs do
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync, execFileSync } from "node:child_process";
@@ -169,8 +170,8 @@ test("a story is scored on the files its own steps changed, not on its siblings'
     const a3 = commit("tools/test_gen.py", "def test_gen():\n    assert True  # AC-1\n", "P003 generator");
     mkdirSync(join(d, "spec", "steps"), { recursive: true });
     for (const [id, story] of [["P001", "S001"], ["P002", "S002"], ["P003", "S003"]]) writeFileSync(join(d, "spec", "steps", `${id}-x.md`), `---\nid: ${id}\nstory: ${story}\nstatus: done\n---\n`);
-    const emit = (...kv) => spawnSync("node", [CLI, "events", "emit", "task_commit_anchored", ...kv, "--data-dir", d], { encoding: "utf8" });
-    emit("task=P001", `sha=${a1}`); emit("task=P002", `sha=${a2}`); emit("task=P003", `sha=${a3}`);
+    const emit = (task, sha) => logGateEvent(d, "task_commit_anchored", { task, sha });
+    emit("P001", a1); emit("P002", a2); emit("P003", a3);
     const score = (story) => JSON.parse(run(d, "score", "--base", b, "--head", a3, "--story", story, "--repo", r, "--json").stdout);
 
     let j = score("S001");
@@ -210,7 +211,7 @@ test("a story's later fix step adds to its own slice; a merged history is still 
     const a3 = commit("src/one_fix.js", "export const fix = 1;\n", "P003 fix for S001");
     mkdirSync(join(d, "spec", "steps"), { recursive: true });
     for (const [id, story] of [["P001", "S001"], ["P002", "S002"], ["P003", "S001"]]) writeFileSync(join(d, "spec", "steps", `${id}-x.md`), `---\nid: ${id}\nstory: ${story}\nstatus: done\n---\n`);
-    for (const [id, sha] of [["P001", a1], ["P002", a2], ["P003", a3]]) spawnSync("node", [CLI, "events", "emit", "task_commit_anchored", `task=${id}`, `sha=${sha}`, "--data-dir", d], { encoding: "utf8" });
+    for (const [id, sha] of [["P001", a1], ["P002", a2], ["P003", a3]]) logGateEvent(d, "task_commit_anchored", { task: id, sha });
     const s1 = storyOwnFiles(d, "S001", { base: b, head: "HEAD", cwd: r });
     assert.deepEqual(s1.sort(), ["src/one.js", "src/one_fix.js"]);
     assert.deepEqual(storyOwnFiles(d, "S002", { base: b, head: "HEAD", cwd: r }), ["src/two.js"]);

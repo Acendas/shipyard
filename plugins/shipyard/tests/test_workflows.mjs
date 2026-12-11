@@ -93,3 +93,12 @@ test("story-review: spec review feeds gap analysis per story; a story whose revi
   assert.deepEqual(out.map((r) => r.story), ["S001"]);
   assert.equal(out[0].spec.status, "PASS");
 });
+
+test("join61 story-review: the prompt carries the sweep's endings to check, from `story-review files --json`", async () => {
+  const prompts = [];
+  const agent = async (prompt, opts) => { prompts.push(prompt); return opts.agentType.endsWith("spec-reviewer") ? { status: "PASS" } : { gaps: [] }; };
+  const sweep = { S001: { files: ["src/a.ts"], endings: [{ step: "P001", endings: ["Pick an item, then Cancel", "Count at the limit"] }] } };
+  await load("story-review.js")(agent, parallel, pipeline, () => {}, () => {}, { stories: ["S001"], base_ref: "a", head_ref: "b", data_dir: "/d", sweep });
+  assert.ok(prompts.length >= 2);
+  for (const p of prompts) assert.match(p, /Endings to check: P001: Pick an item, then Cancel ; Count at the limit/);
+});

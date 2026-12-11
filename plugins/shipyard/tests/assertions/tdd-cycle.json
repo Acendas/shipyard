@@ -133,5 +133,19 @@
   "type": "contains",
   "pattern": "a code-only step goes to `shipyard-unit-writer`, which runs no tests",
   "why": "4.1: the full builder is no longer the only agent dispatching-task-loop starts."
+ },
+ {
+  "name": "planB_delete_test_run_by_cli",
+  "type": "contains",
+  "pattern": "at\\ the\\ story's\\ review\\ point\\ the\\ CLI\\ runs\\ it\\ instead\\ \\(`shipyard\\-data\\ mutation\\ run`",
+  "target": "ref:test-economy.md",
+  "why": "planB: one real sprint's review found plan gaps, staged test subjects and weak tests the plan could have caught"
+ },
+ {
+  "name": "planB_stage_given_for_real",
+  "type": "contains",
+  "pattern": "\\*\\*Stage\\ the\\ Given\\ for\\ real:\\*\\*",
+  "target": "ref:test-economy.md",
+  "why": "planB: one real sprint's review found plan gaps, staged test subjects and weak tests the plan could have caught"
  }
 ]

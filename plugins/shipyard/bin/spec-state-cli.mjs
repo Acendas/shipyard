@@ -39,6 +39,7 @@ import { dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logEvent, withLockfile } from "./_hook_lib.mjs";
 import { parseFrontmatterList } from "./frontmatter-list.mjs";
+import { pathsSection } from "./path-map.mjs";
 import { readRequireParkEvidence } from "./config-read.mjs";
 import { FINDING_KINDS, FINDING_SEVERITIES } from "./sprint-findings.mjs";
 import { readDesign } from "./design.mjs";
@@ -55,6 +56,7 @@ import { setFixVersion } from "./version.mjs";
 import { sprintStoryIds as planSprintStoryIds } from "./terminal-gate.mjs";
 import { tutorialNote } from "./tutorial.mjs";
 import { displayIds, showId } from "./display-id.mjs";
+import { configJson as markerJson, MAX_PATTERNS as MARKER_MAX, patternProblem as markerPatternProblem, slowOnSample as markerSlowOnSample } from "./ac-markers.mjs";
 
 /** A UI story's design decision is on record: an approval (hash) or a waiver. */
 function designDecided(block) {
@@ -1325,12 +1327,9 @@ function featureRetractProof(dataDir, args) {
 export function pathMapNote(text) {
   const ids = [...new Set((String(text).match(/@AC-\d+\b/g) || []))];
   if (!ids.length) return "";
-  const lines = String(text).split(/\r?\n/);
-  const at = lines.findIndex((l) => /^##\s+Paths\s*$/i.test(l));
-  if (at === -1) return " — note: no `## Paths` section (every way the trigger can end, each with its scenario or the reason it cannot happen)";
-  let end = lines.findIndex((l, i) => i > at && /^##\s+/.test(l));
-  if (end === -1) end = lines.length;
-  const map = lines.slice(at, end).join("\n");
+  const sec = pathsSection(text);
+  if (!sec) return " — note: no `## Paths` section (every way the trigger can end, each with its scenario or the reason it cannot happen)";
+  const map = sec.text;
   const missing = ids.filter((id) => !new RegExp(`${id.replace("@", "@?")}\\b`).test(map));
   return missing.length ? ` — note: \`## Paths\` names no ending for ${missing.join(", ")}` : "";
 }
@@ -1378,12 +1377,10 @@ export function scenarioProblems(text) {
     if (levels.length !== 1) out.push(`${id} needs exactly one level tag (@e2e by default; @component or @unit with a reason), has ${levels.length ? levels.join(" ") : "none"}`);
     else if (levels[0] !== "@e2e" && !why) out.push(`${id} is ${levels[0]} with no reason: add the line \`# why not e2e: <a fault, race or timing the journey cannot stage | a rule with many input values>\` under its tags`);
   }
-  const at = lines.findIndex((l) => /^##\s+Paths\s*$/i.test(l));
-  if (at === -1) out.push("no `## Paths` section: list every way the trigger can end, each with its scenario or the reason it cannot happen");
+  const sec = pathsSection(text);
+  if (!sec) out.push("no `## Paths` section: list every way the trigger can end, each with its scenario or the reason it cannot happen");
   else {
-    let end = lines.findIndex((l, i) => i > at && /^##\s+/.test(l));
-    if (end === -1) end = lines.length;
-    const map = lines.slice(at, end).join("\n");
+    const map = sec.text;
     const missing = [...ids].filter((id) => !new RegExp(`${id.slice(1)}\\b`).test(map));
     if (missing.length) out.push(`\`## Paths\` names no ending for ${missing.join(", ")}`);
   }
@@ -2329,6 +2326,18 @@ const CONFIG_SET_ALLOWLIST = {
   "testing-framework": { fmKey: "testing_framework", type: "scalar" },
   "e2e-framework": { fmKey: "e2e_framework", type: "scalar" },
   "max-undispositioned-ideas": { parent: "execution", fmKey: "max_undispositioned_ideas", type: "scalar" },
+  // after 4.1.1 (the review loop): mutants per story at its review point (0 = off), tidy findings
+  // batched into one step per story, and a file of the project's done rules.
+  "mutants-per-story": { parent: "execution", fmKey: "mutants_per_story", type: "scalar", pattern: /^\d{1,3}$/ },
+  "batch-tidy": { parent: "execution", fmKey: "batch_tidy", type: "bool" },
+  "done-rules": { parent: "execution", fmKey: "done_rules", type: "scalar" },
+  // after 4.1.1 (gapD): the project's own scenario tags in tests. A regex with a group (named `ref`,
+  // or the first) per call, or a JSON list of them; "" clears. Stored as one JSON line so quotes,
+  // brackets and # survive every reader. The example is what a builder is told to write.
+  "ac-marker-patterns": { parent: "execution", fmKey: "ac_marker_patterns", type: "patterns" },
+  "ac-marker-example": { parent: "execution", fmKey: "ac_marker_example", type: "json" },
+  // gapD D3: a milestone run includes the journey tier (test_commands.e2e); false leaves it to the sprint end.
+  "milestone-journeys": { parent: "execution", fmKey: "milestone_journeys", type: "bool" },
   // 4.1.0: the template's `main` was left in a repository without it; `doctor` names this verb as the fix.
   "main-branch": { parent: "git", fmKey: "main_branch", type: "scalar", pattern: /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]+$/ },
 };
@@ -2445,6 +2454,22 @@ function configSet(dataDir, args) {
     writtenValue = value;
   } else if (type === "array") {
     arrayValue = value.split(",").map((s) => s.trim()).filter(Boolean);
+  } else if (type === "patterns") {
+    let list;
+    const v = value.trim();
+    if (v === "") list = [];
+    else if (v.startsWith("[")) {
+      try { list = JSON.parse(v); } catch (e) { fail(2, `spec-state: config set: "${cliKey}": a list must be JSON, for example '["a(\\d+)"]' (${e.message})`); }
+      if (!Array.isArray(list) || list.some((x) => typeof x !== "string")) fail(2, `spec-state: config set: "${cliKey}": give a JSON list of strings`);
+    } else list = [value];
+    if (list.length > MARKER_MAX) fail(2, `spec-state: config set: "${cliKey}": at most ${MARKER_MAX} patterns`);
+    for (const p of list) {
+      const why = markerPatternProblem(p) ?? markerSlowOnSample(p);
+      if (why) fail(2, `spec-state: config set: "${cliKey}" ${JSON.stringify(p)}: ${why}. Nothing was written`);
+    }
+    writtenValue = markerJson(list);
+  } else if (type === "json") {
+    writtenValue = markerJson(String(value));
   }
   if (descriptor.pattern && !descriptor.pattern.test(value)) {
     fail(2, `spec-state: config set: "${value}" is not a valid ${cliKey}`);
@@ -2468,7 +2493,7 @@ function configSet(dataDir, args) {
 
   const loggedKey = parent ? `${parent}.${fmKey}` : fmKey;
   emit(dataDir, "config_set", { key: loggedKey });
-  process.stdout.write(`config: ${loggedKey} = ${type === "array" ? `[${arrayValue.join(", ")}]` : writtenValue}\n`);
+  process.stdout.write(`config: ${loggedKey} = ${type === "array" ? `[${arrayValue.join(", ")}]` : type === "patterns" || type === "json" ? value : writtenValue}\n`);
 }
 
 // --- draft/checkpoint state -------------------------------------------------

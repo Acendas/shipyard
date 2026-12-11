@@ -19,7 +19,7 @@ import { globToRe } from "./risk.mjs";
 import { planTouches } from "./plan-score.mjs";
 
 const git = (args, cwd) => {
-  const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+  const r = spawnSync("git", args, { maxBuffer: 256 * 1024 * 1024, cwd, encoding: "utf8" });
   return r.status === 0 ? r.stdout.trim() : null;
 };
 
@@ -57,7 +57,7 @@ export function spellings(file, prefix = "") {
  * before the step (its first parent chain is not needed: the exclusion does
  * it). Falls back to the step's last commit alone when nothing else is known.
  */
-function ownFiles(dataDir, stepId, sha, cwd, base) {
+export function ownFiles(dataDir, stepId, sha, cwd, base) {
   const full = git(["rev-parse", `${sha}^{commit}`], cwd);
   if (!full) return null;
   const others = [];

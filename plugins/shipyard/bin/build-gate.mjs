@@ -49,9 +49,9 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { cpus, freemem, loadavg, platform, totalmem } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { closeSync, constants as fsConstants, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
+import { cpus, freemem, loadavg, platform, tmpdir, totalmem } from "node:os";
+import pathModule, { basename, isAbsolute, join, resolve } from "node:path";
 import { logEvent, withLockfile } from "./_hook_lib.mjs";
 import { homeOf } from "./shipyard-resolver.mjs";
 import { parseFrontmatterList, splitItems } from "./frontmatter-list.mjs";
@@ -200,17 +200,182 @@ function matches(sig, sigs) {
   return sigs.has(first);
 }
 
-/** A shell script named on the command line that itself runs a build tool (a wrapper written to set an env var). */
+/** Interpreters whose script file is read as text (not as shell): a quoted call of the tool inside is a build. */
+const INTERPRETERS = new Set(["python", "python3", "node", "ruby", "perl", "bun", "deno"]);
+/** `python3.12` is python too. */
+const isInterpreter = (tok) => { const b = basename(String(tok)); return INTERPRETERS.has(b) || /^python[23](?:\.\d+)?$/.test(b); };
+const TEXT_EXT = /\.(py|mjs|cjs|js|ts|rb|pl)$/i;
+const MAX_SCRIPT = 64 * 1024;
+
+/**
+ * Folders a script named on the line may be read from when it is not a plain
+ * `.sh` (the project, the session scratch). Compared with path.relative, so a
+ * Windows path (another drive, backslashes) is judged right. `p` is the path
+ * module (node:path; tests pass path.win32).
+ */
+export function readableHere(path, cwd, p = pathModule) {
+  const abs = p.resolve(cwd, path);
+  const roots = [cwd, ...(p === pathModule ? [tmpdir()] : []), ...(p.sep === "/" ? ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders"] : [])];
+  return roots.some((r) => {
+    const rel = p.relative(p.resolve(r), abs);
+    return rel === "" || (!p.isAbsolute(rel) && rel.split(/[\\/]/)[0] !== "..");
+  });
+}
+
+/**
+ * At most `max` bytes of a regular file as text, or null. Never opens a FIFO,
+ * a device or a folder (a FIFO would block the hook until a writer comes).
+ */
+export function readScriptHead(path, max = MAX_SCRIPT) {
+  let st;
+  try { st = statSync(path); } catch { return null; }
+  if (!st.isFile()) return null;
+  let fd = null;
+  try {
+    const flags = process.platform === "win32" || fsConstants.O_NONBLOCK === undefined ? "r" : fsConstants.O_RDONLY | fsConstants.O_NONBLOCK;
+    fd = openSync(path, flags);
+    if (!fstatSync(fd).isFile()) return null;
+    const buf = Buffer.alloc(Math.min(max, Math.max(0, fstatSync(fd).size)));
+    let got = 0;
+    while (got < buf.length) { const n = readSync(fd, buf, got, buf.length - got, got); if (n <= 0) break; got += n; }
+    return buf.subarray(0, got).toString("utf8");
+  } catch { return null; } finally { if (fd !== null) { try { closeSync(fd); } catch { /* closed */ } } }
+}
+
+/**
+ * The script file a command line runs, if any: `zsh x.sh`, `./x.sh`, `nice -n 5 ./x.sh`,
+ * `python3 tools/run.py`, `./tools/run` (a shebang). Returns {file, kind: "shell"|"text"|"exec", rest}.
+ */
+function scriptTarget(tokens) {
+  let i = 0;
+  while (i < tokens.length) {
+    const t = tokens[i];
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t) || t.startsWith("-") || /^\d+[smh]?$/.test(t)) { i++; continue; }
+    const b = base(t);
+    if (SHELLS.has(b) || isInterpreter(t)) {
+      // A check flag (`bash -n x.sh`, a syntax check; `-c` is inline code, read by inlineRunsHeavy) is not a run of the script.
+      // Other shell flags (`bash -e`, `-eu -o pipefail`) still run it.
+      let j = i + 1;
+      while (j < tokens.length && /^[-+]/.test(tokens[j])) {
+        const f = tokens[j];
+        if (SHELLS.has(b)) {
+          if (/^-[A-Za-z]*[nc]/.test(f) || f === "--noexec") return null;
+          if (f === "-o" || f === "+o" || f === "-O" || f === "+O") j++;
+        } else if (["-c", "-m", "-e", "--check", "--syntax-check", "-n"].includes(f)) return null;
+        j++;
+      }
+      if (j >= tokens.length) return null;
+      return { file: tokens[j], kind: SHELLS.has(b) ? "shell" : "text", rest: tokens.slice(j + 1) };
+    }
+    if (LAUNCHERS.has(b)) { i++; continue; }
+    if (/\.(sh|zsh|bash)$/.test(t)) return { file: t, kind: "shell", rest: tokens.slice(i + 1) };
+    if (t.includes("/")) return { file: t, kind: "exec", rest: tokens.slice(i + 1) };
+    return null;
+  }
+  return null;
+}
+
+/**
+ * The process-spawning calls of a Python or Node script, whose literal string
+ * arguments are a command: `subprocess.run([...])` (also through `import
+ * subprocess as sp` or `from subprocess import run`), `os.system("...")`,
+ * `spawnSync("tool", [...])`, `execSync("...")`. An argument that is a name
+ * is read from its assignment (`cmd = [...]`), one step back. A string
+ * anywhere else (`print("./gradlew test failed")`) is text. Not seen: a
+ * command built by code (joined, formatted, read from a file).
+ */
+const CALL = /(?:\b([A-Za-z_]\w*)[ \t]*\.[ \t]*)?\b([A-Za-z_]\w*)[ \t]*\(/g;
+const PY_SPAWN = new Set(["run", "call", "check_call", "check_output", "Popen"]);
+const OS_SPAWN = new Set(["system", "popen", "execv", "execvp", "execl", "execlp"]);
+const NODE_SPAWN = new Set(["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"]);
+/** Process calls read per script, at most (each reads up to 4 KB of arguments). */
+const MAX_SPAWN_CALLS = 200;
+const QUOTED = /"([^"\n]{1,300})"|'([^'\n]{1,300})'|`([^`\n]{1,300})`/g;
+
+/** The text between `(` at `open` and its matching `)`, skipping quoted strings; at most 4 KB. */
+function callArgs(text, open) {
+  let depth = 0, q = null;
+  const end = Math.min(text.length, open + 4096);
+  for (let i = open; i < end; i++) {
+    const c = text[i];
+    if (q) { if (c === "\\") i++; else if (c === q) q = null; continue; }
+    if (c === '"' || c === "'" || c === "`") q = c;
+    else if (c === "(" || c === "[") depth++;
+    else if ((c === ")" || c === "]") && --depth === 0) return text.slice(open + 1, i);
+  }
+  return null;
+}
+
+const wordsOf = (t) => [...t.matchAll(QUOTED)].flatMap((x) => (x[1] ?? x[2] ?? x[3]).trim().split(/\s+/).filter(Boolean));
+
+/** A name's literal value: `name = [...]`, `name = "..."` (`const`/`let`/`var` too), the last before `at`. */
+function assigned(text, name, at) {
+  const re = new RegExp(`(?:^|[ \\t;])(?:const[ \\t]+|let[ \\t]+|var[ \\t]+)?${name}[ \\t]*=[ \\t]*(?=[\\[("'\`])`, "gm");
+  let m, last = null;
+  while ((m = re.exec(text)) && m.index < at) last = m.index + m[0].length;
+  if (last === null) return [];
+  const c = text[last];
+  if (c === "[" || c === "(") return wordsOf(callArgs(text, last) ?? "");
+  return wordsOf(text.slice(last, text.indexOf("\n", last) === -1 ? undefined : text.indexOf("\n", last)));
+}
+
+function textCallsHeavy(text, sigs) {
+  const pyMods = new Set(["subprocess", ...[...text.matchAll(/^[ \t]*import[ \t]+subprocess[ \t]+as[ \t]+(\w+)/gm)].map((m) => m[1])]);
+  const osMods = new Set(["os", ...[...text.matchAll(/^[ \t]*import[ \t]+os[ \t]+as[ \t]+(\w+)/gm)].map((m) => m[1])]);
+  const pyNames = new Set();
+  for (const m of text.matchAll(/^[ \t]*from[ \t]+subprocess[ \t]+import[ \t]+\(?([^)\n]+)/gm)) {
+    for (const part of m[1].split(",")) { const [n, , alias] = part.trim().split(/\s+/); if (PY_SPAWN.has(n)) pyNames.add(alias ?? n); }
+  }
+  CALL.lastIndex = 0;
+  let m, examined = 0;
+  while ((m = CALL.exec(text))) {
+    const [, owner, name] = m;
+    const spawner = NODE_SPAWN.has(name) || (PY_SPAWN.has(name) && (owner ? pyMods.has(owner) : pyNames.has(name))) || (!owner && pyNames.has(name)) || (OS_SPAWN.has(name) && owner && osMods.has(owner));
+    if (!spawner) continue;
+    // Each call's arguments are read up to 4 KB: bound the whole read (a hook decision stays fast).
+    if (++examined > MAX_SPAWN_CALLS) return false;
+    // a definition of a function by that name is not a call of it
+    if (/\b(?:def|function)\s*$/.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;
+    const args = callArgs(text, m.index + m[0].length - 1);
+    if (args === null) continue;
+    let words = wordsOf(args);
+    const first = /^\s*([A-Za-z_]\w*)\s*(?:[,)]|$)/.exec(args);
+    if (first) words = [...assigned(text, first[1], m.index), ...words];
+    if (words.length && matches(signatureOf(words), sigs)) return true;
+  }
+  return false;
+}
+
+/**
+ * A script named on the command line that runs a build tool, one level deep:
+ * a shell wrapper written to set an env var or hold a slot, a wrapper that runs
+ * its arguments (`slot.sh ./gradlew test` where the script says `"$@"`), an
+ * executable with a shebang, or an interpreter script. Reads at most 64 KB; a
+ * plain `.sh` is read wherever it is (the 4.0.4 rule), anything else only inside
+ * the project or a temp folder. A file that cannot be read is judged by its name only.
+ */
 function scriptRunsHeavy(tokens, sigs, cwd) {
-  const i = tokens.findIndex((t) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(t));
-  if (i === -1) return false;
-  let file = null;
-  if (SHELLS.has(base(tokens[i])) && tokens[i + 1] && !tokens[i + 1].startsWith("-")) file = tokens[i + 1];
-  else if (/\.(sh|zsh|bash)$/.test(tokens[i])) file = tokens[i];
-  if (!file) return false;
-  let text;
-  try { text = readFileSync(isAbsolute(file) ? file : resolve(cwd, file), "utf8").slice(0, 64 * 1024); } catch { return false; }
-  return segments(text).some((seg) => matches(signatureOf(seg), sigs));
+  const target = scriptTarget(tokens);
+  if (!target) return false;
+  const path = isAbsolute(target.file) ? target.file : resolve(cwd, target.file);
+  let kind = target.kind;
+  if (kind !== "shell" && !readableHere(path, cwd)) return false;
+  let text = readScriptHead(path);
+  if (text === null) return false;
+  if (kind === "exec") {
+    const bang = /^#!\s*(\S+)(?:\s+(\S+))?/.exec(text);
+    const prog = bang ? base(bang[1]) === "env" ? base(bang[2] ?? "") : base(bang[1]) : "";
+    if (SHELLS.has(prog)) kind = "shell";
+    else if (INTERPRETERS.has(prog) || TEXT_EXT.test(path)) kind = "text";
+    else return false;
+  }
+  if (kind === "text") return textCallsHeavy(text, sigs);
+  // A comment line is not a command, and an apostrophe in one ("this session's") must not open a quote
+  // that hides the rest of the script (seen on a real slot script).
+  text = text.split(/\r?\n/).filter((l) => !/^\s*#/.test(l)).join("\n");
+  if (segments(text).some((seg) => matches(signatureOf(seg), sigs))) return true;
+  // A wrapper that runs what it is given: the arguments are the command.
+  return /"\$@"|\$@|\$\*|\$\{@\}/.test(text) && target.rest.length > 0 && matches(signatureOf(target.rest), sigs);
 }
 
 /** `sh -c "<commands>"`: the commands inside. */

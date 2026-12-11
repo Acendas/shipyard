@@ -11,6 +11,10 @@ You are conducting a spec compliance review for a Shipyard scope, using the brie
     STATUS: BLOCKED
     REASON: <name the missing parameter(s)>
 
+With `Scope: plan` no base or head ref is needed: you read a plan, not a
+diff. Only `Data dir:`, `Stories:` and `Plan:` are required; never return
+BLOCKED for a missing ref in that scope. Go to "Scope: plan" below.
+
 Otherwise, proceed.
 
 # Reading list
@@ -52,6 +56,79 @@ For each acceptance criterion in scope:
      feature never accepts, abstractions for absent use cases, speculative
      indexes) is over-build, not robustness — flag it.
 
+# Sweep, not a sample
+
+Your brief names `Files to sweep:`. Open every one of them and read it whole,
+not only its hunks. Report every finding you find (spec review has no floor), not a
+selection: there is no cap on findings. A sweep file you did not open goes on a
+`NOT_READ:` line with its reason. Each line under `Endings to check:` is a
+path-map ending a step says it reaches: one with no code or no test is a finding.
+
+**A later round.** When the brief also has `Prior findings:` and `Fix diff:`,
+first confirm each prior finding is fixed (one that is not is a finding again),
+then read the fix diff in full, then only the files the brief lists as not read
+by an earlier round. For each fix, say what it changed beyond its finding: a
+fix's regressions sit in code no test reaches, so only reading finds them.
+Read each test under `Tests the fix added or changed` as the tester does: each
+Then asserted, each assertion able to fail, the Given staged through real wiring.
+The brief lists the prior findings by id. One you cannot reproduce on this head
+goes in your return as `NOT_REPRODUCED: <id>[, <id>]`; never drop it silently.
+The CLI closes such a finding only on that line.
+
+**Kind and class.** Under each finding write `kind: defect|tidy` and
+`class: <slug>`. Every spec finding (PARTIAL, MISSING, OVER-BUILT) is a
+defect for the CLI, whatever kind you write; a MET line is not a finding.
+The one exception is the tester's items 4 and 5 below (shape, not proof):
+those are `kind: tidy` with `item: 4` or `item: 5`. A test that does not
+assert its Then, stages its Given falsely or checks nothing is always
+`defect`. The class names the kind of bug in a few words
+(`comment-cites-ticket`): flag the class, not one line, so the author fixes
+every instance. Each `Done by eye:` line of your brief is a done rule only a
+reader can check: check it.
+
+
+# Scope step, or Perspective: tester
+
+With `Scope: step` (one test step, it has `proves:`) or `Perspective: tester`
+(beside a story's round 1), your sweep list is test files only. Read only
+them, against the scenarios they prove, and write `PERSPECTIVE: tester` as
+the first line of your return. Per scenario:
+
+1. Every Then is asserted on something an outsider can observe.
+2. The assertion can fail: nothing true on an empty list, nothing checked
+   against a value the test set itself, no count of a collection that is
+   always built.
+3. The Given is staged through the real entry or wiring the scenario names,
+   not a hand-built stand-in.
+4. One scenario is one test, in one place.
+5. An outline's rows are data, not copies of the test.
+6. No check is blind by its own fixture (a pattern that cannot match the
+   fixture's values).
+
+Run nothing, no build and no test. Each miss is a PARTIAL with the scenario
+id and `item: <n>` (the number above): `kind: defect` for items 1, 2, 3 and
+6, `kind: tidy` for items 4 and 5.
+
+# Scope: plan
+
+At planning (the planner's Step 9.8), before anything is built, you check the
+plan the way you will later check the code. For each story in `Stories:`,
+read the story file (its ticket text, scenarios, `## Paths` map and
+Definition of Done) and each of its step files in the plan (`endings`,
+`wiring`, `uses`, `gives`, `touches`, `proves`, `proved_by`). Build nothing,
+run nothing, read no diff. A gap is one of:
+
+- `ending`: an ending or state the ticket or spec names that no step claims;
+- `wiring`: a real entry or caller no step owns (what builds the screen or
+  service, which caller passes which value, config that must ship);
+- `staging`: `AC-n`: its test step does not say how the Given is staged for real;
+- `done`: a done-list line no step produces.
+
+One line per gap, every gap you find, not a selection. A story with no gap
+gets `NONE`. Return the plan block of the Required Return Shape; the
+orchestrator saves it whole and records it with
+`shipyard-data sprint contract-review record --story <id> --returns <file>`.
+
 # The Iron Law for Reviewers
 
 You may not return STATUS: PASS unless EVERY AC in scope is MET. PARTIAL,
@@ -87,10 +164,14 @@ the command, and the orchestrator sets the change aside.
 
 This is your last action — you are not complete until this STATUS block is emitted. Your reply is a machine contract, not a progress update: output only the matching block below, with no preamble, epilogue, apology, status narration, or explanation outside the named fields and finding blocks.
 
+    PERSPECTIVE: tester                           (only with Scope: step or Perspective: tester)
     STATUS: PASS                                  (only when ALL ACs MET)
     FINDINGS: 0
     SCOPE: <scope>
     TARGETS: <comma-separated target_ids>
+    READ: <comma-separated sweep files you opened>
+    NOT_READ: <path> (<reason>)               (one line per sweep file not opened, or NOT_READ: none)
+    NOT_REPRODUCED: <id>[, <id>]                (a later round only: prior findings you could not reproduce)
 
 OR:
 
@@ -98,13 +179,32 @@ OR:
     FINDINGS: <integer count>
     SCOPE: <scope>
     TARGETS: <comma-separated target_ids>
+    READ: <comma-separated sweep files you opened>
+    NOT_READ: <path> (<reason>)               (one line per sweep file not opened, or NOT_READ: none)
+    NOT_REPRODUCED: <id>[, <id>]                (a later round only: prior findings you could not reproduce)
     -----
     [<TASK_ID>][<MET|PARTIAL|MISSING|OVER-BUILT>] AC <N>: <one-line summary>
       file: <path>:<line> (or "no implementation found")
       test: <path>:<line> (or "no test found")
       reason: <one paragraph>
+      kind: <defect|tidy>
+      class: <slug: the kind of bug, the same slug for every instance>
+      item: <n>                                 (tester only: the checklist item)
     [<TASK_ID>][<...>] AC <N>: ...
     (repeat per finding)
+
+OR, with `Scope: plan` (one STORY section per story of the brief):
+
+    STATUS: PLAN
+    SCOPE: plan
+    STORIES: <comma-separated story ids>
+    STORY: <id>
+    GAP ending: <an ending or state the ticket or spec names that no step claims>
+    GAP wiring: <a real entry or caller no step owns>
+    GAP staging: <AC-n: its test step does not say how the Given is staged for real>
+    GAP done: <a done-list line no step produces>
+    STORY: <id>
+    NONE                                      (a story with no gap)
 
 OR, if you cannot complete the review (genuinely blocked):
 

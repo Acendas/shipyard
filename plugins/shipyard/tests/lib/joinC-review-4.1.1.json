@@ -1,0 +1,77 @@
+{
+  "made_by": "shipyard-data 4.1.1 (78322df), story-review record/disposition",
+  "events": [
+    {
+      "ts": "2026-12-11T08:19:36+00:00",
+      "type": "story_reviewed",
+      "story": "S001",
+      "sprint": "sprint-001",
+      "verdict": "changes",
+      "spec": "PASS",
+      "gaps": "",
+      "code": "FINDINGS",
+      "code_findings": 2,
+      "design": "",
+      "design_findings": "",
+      "head": ""
+    },
+    {
+      "ts": "2026-12-11T08:19:36+00:00",
+      "type": "story_review_dispositioned",
+      "story": "S001",
+      "sprint": "sprint-001",
+      "via": "patch_steps",
+      "ids": "P003,P004"
+    },
+    {
+      "ts": "2026-12-11T08:19:36+00:00",
+      "type": "story_reviewed",
+      "story": "S002",
+      "sprint": "sprint-001",
+      "verdict": "approve",
+      "spec": "PASS",
+      "gaps": "",
+      "code": "CLEAN",
+      "code_findings": "",
+      "design": "",
+      "design_findings": "",
+      "head": ""
+    }
+  ],
+  "ledger": {
+    "version": 1,
+    "stories": {
+      "S001": {
+        "verdict": "changes",
+        "spec": "PASS",
+        "gaps": null,
+        "code": "FINDINGS",
+        "code_findings": 2,
+        "design": null,
+        "design_findings": null,
+        "head": null,
+        "sprint": "sprint-001",
+        "note": "",
+        "at": "2026-12-11T08:19:36.239Z",
+        "disposition": {
+          "via": "patch_steps",
+          "ids": "P003,P004",
+          "at": "2026-12-11T08:19:36.325Z"
+        }
+      },
+      "S002": {
+        "verdict": "approve",
+        "spec": "PASS",
+        "gaps": null,
+        "code": "CLEAN",
+        "code_findings": null,
+        "design": null,
+        "design_findings": null,
+        "head": null,
+        "sprint": "sprint-001",
+        "note": "",
+        "at": "2026-12-11T08:19:36.410Z"
+      }
+    }
+  }
+}

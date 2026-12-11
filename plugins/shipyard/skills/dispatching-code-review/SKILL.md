@@ -14,7 +14,7 @@ Companion to `dispatching-spec-review` (spec review: "is what was asked delivere
 
 | Caller | Scope | Trigger |
 |---|---|---|
-| `/ship-execute` post-task gate | One task | Optional — fires only when `effort: M\|L\|XL`; effort: S skips both spec and code review |
+| `/ship-execute` per-story review (Step 4 item 3b, `pipeline-wave.md`) | One story (`feature`) | Required while `execution.code_review` is on (default); each later round reviews the fix diff |
 | `/ship-execute` wave VERIFY | Wave-level diff | Optional — fires when wave touched security-relevant, financial-domain, **or database/persistence** code (migrations, schema, queries, repositories) |
 | `/ship-review` | Sprint or feature | **Required** before user approval |
 | `/ship-execute --task` (land-now) | Single-change diff | Optional flag (`--review`) |
@@ -28,6 +28,22 @@ Companion to `dispatching-spec-review` (spec review: "is what was asked delivere
 - `data_dir` — literal `<SHIPYARD_DATA>` path.
 - `project_rules_path` — `.claude/rules/*.md` paths so the patterns scanner has the project's conventions. Shipyard does not inject its own rules into `.claude/rules/`; only project-authored rules pass through here.
 - `quality_standards_path` — the literal path to `project-files/references/code-quality-standards.md`. Always included (the caller already effort-gates), and not narrowed by `concerns`.
+
+## Sweep and rounds (scope `feature`)
+
+A per-story review is a sweep, not a sample. Before the dispatch run `shipyard-data story-review files <story>` and put its lines in the brief as printed:
+
+| Line | Round 1 | A later round |
+|---|---|---|
+| `Files to sweep:` | the files the story's own steps changed | the fix diff, plus files no earlier round read |
+| `Prior findings:` | not printed | the earlier round's saved returns |
+| `Fix diff:` | not printed | `<last round's head>..HEAD` |
+| `Endings to check:` | each step's `endings:` (the path-map rows it reaches) | the same |
+| `Done by eye:` | each done rule with no mechanical check (`story-review done-list <story>` runs the others) | the same |
+| `Fix diff check:` | not printed | for each fix, what it changed beyond its finding |
+| `Tests the fix added or changed (tester view):` | not printed | the fix diff's test files, read with the tester's checklist |
+
+A later round confirms each prior finding fixed, reads the fix diff in full, then only the files no earlier round read. A prior finding it cannot reproduce goes in its return as `NOT_REPRODUCED: <id>` (the ids are in the `Prior findings by id` lines). Save the reviewer's whole return to a file with the Write tool (`<SHIPYARD_DATA>/sprints/current/story-reviews/<story>-<kind>.md`), then pass every return of the round to `shipyard-data story-review record <story> … --returns <file>,<file>`. The CLI stores what each reviewer read, prints the sweep files nobody read (a partial sweep), and marks a later round's findings missed earlier or caused by a fix. The CLI reads two lines of each return: `READ: <path>, …` and `NOT_READ: <path> (<reason>)`. A return with neither is recorded as coverage unknown, never refused. There is no cap on findings: never ask for "the top N". Each finding also carries `kind: defect|tidy` and `class: <slug>`: the CLI decides a finding's class from them and the concern (unstated is defect, a test that proves nothing is always defect), and `story-review fixes` writes defect steps first and one tidy step per story after them.
 
 ## Dispatching the Reviewer
 
@@ -53,6 +69,7 @@ Agent(
     Data dir:            {{data_dir}}
     Project rules:       {{project_rules_path}}
     Quality standards:   {{quality_standards_path}}
+    {{the lines of `story-review files <story>` (Files to sweep, Prior findings, Fix diff), scope feature only}}
     {{data_impl_guide path, if `data` concern is gated in — otherwise omit}}
   "
 )
@@ -68,7 +85,7 @@ The reviewer's return always carries `STATUS:`, `SCOPE:`, and `TARGETS:`; a `FIN
 
    - **High-confidence security findings** (`concern: security`, confidence ≥ 90) → block. Re-dispatch `dispatching-task-loop` with the security findings inlined: *"Code review found security issues that must be fixed: <list>; re-implement and re-probe."*
    - **Other ≥ 80 findings in `/ship-review`** → auto-fix by default through the Stage 0 code-review loop. Do not ask the user about routine fixes; render findings only at user gates or terminal escalation. AskUserQuestion is reserved for severe/risky cases (product decision, destructive migration, credential/security-policy choice, large dependency/platform change, accepting a known defect).
-   - **Other ≥ 80 findings outside `/ship-review`** → present in the calling skill's report. 'Present' means the full finding blocks (file:line, snippet, reason) rendered as chat text before any per-finding decision ask — findings that exist only in this skill's return are not presented. The post-task path can auto-redispatch the task once for high-density findings (≥ 3) but stops there to avoid loop-on-quality.
+   - **Other ≥ 80 findings outside `/ship-review`** → present in the calling skill's report. 'Present' means the full finding blocks (file:line, snippet, reason) rendered as chat text before any per-finding decision ask — findings that exist only in this skill's return are not presented. A per-story finding goes through the one fix path of `pipeline-wave.md` item 3b (`story-review fixes`, then `sprint fix-step add`).
    - **Advisory (60–80)** → log to PROGRESS.md deviations; no auto-action.
 
 3. **`STATUS: BLOCKED`** → quote the subagent's `REASON:` paragraph verbatim as chat text (it exists only in the Agent return — content in a subagent return or in the question/option strings does not count as shown), then AskUserQuestion.

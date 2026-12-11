@@ -20,14 +20,19 @@ import { atomicWrite } from "./_hook_lib.mjs";
 import { getProjectRoot } from "./shipyard-resolver.mjs";
 import { readDesign } from "./design.mjs";
 import { evaluateFreshness, FULL_SUITE_KEY } from "./verify-ledger.mjs";
-import { hasConfiguredCommand } from "./config-read.mjs";
+import { hasConfiguredCommand, readMutantsPerStory } from "./config-read.mjs";
 import { displayIds, showId } from "./display-id.mjs";
 import { findShortcuts, projectFolder } from "./shortcuts.mjs";
 import { patchBudget, budgetLine } from "./patch-budget.mjs";
 import { unledgeredCommits } from "./fix-step.mjs";
 import { planNumbers } from "./plan-numbers.mjs";
+import { roundsLine } from "./review-rounds.mjs";
+import { TEST_RE } from "./test-files.mjs";
+import { acceptedIds, proposalLine, proposeRules, PROPOSE_AT, readReturn, storyClaims } from "./rubric.mjs";
+import { doneLine } from "./done-list.mjs";
+import { mutationShown, readMutation } from "./mutation-record.mjs";
+import { stepOwners, readLedger, roundsOf } from "./story-review.mjs";
 
-const TEST_RE = /(^|[\\/])(tests?|__tests__|spec|specs)([\\/]|$)|\.(test|spec)\.[a-z]+$|_test\.(go|py|rb|kt|java|rs|c)$|(^|[\\/])test_[^\\/]+$/i;
 
 function readIf(p) { try { return readFileSync(p, "utf8"); } catch { return null; } }
 function findRecord(dataDir, dirs, id) {
@@ -41,7 +46,7 @@ function findRecord(dataDir, dirs, id) {
   return null;
 }
 function git(args, cwd) {
-  try { return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 15000 }).trim(); } catch { return null; }
+  try { return execFileSync("git", args, { maxBuffer: 256 * 1024 * 1024, cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 15000 }).trim(); } catch { return null; }
 }
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
@@ -77,6 +82,111 @@ function ticketMap(p) {
 }
 
 /** Build the facts object. `events` is the full ordered log (archives included). */
+/**
+ * A story's review rounds from its `story_reviewed` events (after 4.1.1):
+ * { count, findings: [per round], missed_earlier, in_fix, partial: [round numbers] }, or null.
+ * An event written before rounds existed counts as a round with its declared findings.
+ */
+function reviewRounds(evs, adopted = []) {
+  if (!evs.length) return null;
+  const rounds = evs.map((e, i) => ({
+    round: Number(e.round) || i + 1,
+    // A round whose returns held findings that did not parse is "not parsed", never a count (after the review of round B).
+    findings: Number(e.findings_unparsed) > 0 ? null : e.findings !== undefined && e.findings !== "" ? num(e.findings) : num(e.code_findings) + num(e.gaps),
+    findings_unparsed: Number(e.findings_unparsed) > 0 ? Number(e.findings_unparsed) : undefined,
+    missed_earlier: num(e.missed_earlier), in_fix: num(e.in_fix), coverage: e.coverage || null,
+    ...(e.defects !== undefined && e.defects !== "" ? { defects: num(e.defects), tidy: num(e.tidy) } : {}),
+  }));
+  // gapD D2: fix work no step made, as the latest round that counted it saw it.
+  const last = [...evs].reverse().find((e) => Number(e.outside_commits) > 0);
+  // Adopted since (`sprint fix-step adopt`): said as adopted, so the line stays true at review time.
+  const shas = last ? String(last.outside ?? "").split(",").map((x) => x.trim()).filter(Boolean) : [];
+  const isAdopted = (sha) => adopted.some((a) => a.startsWith(sha) || sha.startsWith(a));
+  const done = shas.length > 0 && shas.every(isAdopted);
+  const outside = last ? { commits: num(last.outside_commits), files: num(last.outside_files), round: Number(last.round) || null, ...(done ? { adopted: true } : {}) } : null;
+  const oLine = outside ? `; fix work outside steps: ${outside.commits} commit${outside.commits === 1 ? "" : "s"}, ${outside.files} file${outside.files === 1 ? "" : "s"} (round ${outside.round ?? "?"}${done ? ", adopted since" : ""})` : "";
+  return { count: rounds.length, findings: rounds.map((r) => r.findings), missed_earlier: rounds.reduce((n, r) => n + r.missed_earlier, 0), in_fix: rounds.reduce((n, r) => n + r.in_fix, 0), partial: rounds.filter((r) => r.coverage === "partial").map((r) => r.round), line: roundsLine(rounds) + oLine, ...(outside ? { outside } : {}) };
+}
+
+function roundLines(p, tix) {
+  const L = [];
+  for (const s of p.stories) if (s.rounds) L.push(`- ${showId(tix, s.id)}: ${s.rounds.line}`);
+  return L;
+}
+
+/**
+ * Per story, what its builders claimed (rubric and endings of each return)
+ * beside what its review rounds found: storyClaims, or null when no step
+ * left a return. `sprintDir` holds the returns and the review ledger.
+ */
+function claimsByStory(dataDir, sprintDir, sprintText) {
+  const out = new Map();
+  try {
+    const ids = parseWaves(sprintText).flatMap((w) => w.tasks);
+    const owners = stepOwners(dataDir, ids);
+    let ledger = { stories: {} };
+    try { ledger = sprintDir === join(dataDir, "sprints", "current") ? readLedger(dataDir) : JSON.parse(readFileSync(join(sprintDir, ".story-reviews.json"), "utf8")); } catch { /* no ledger: no findings */ }
+    for (const story of new Set([...owners.values()].map((o) => o.story).filter(Boolean))) {
+      const returns = ids.filter((id) => owners.get(id)?.story === story).map((id) => readReturn(dataDir, id, sprintDir)).filter(Boolean);
+      if (!returns.length) continue;
+      const findings = roundsOf(ledger.stories?.[story]).flatMap((r) => r.findings_list ?? []);
+      const c = storyClaims({ returns, findings });
+      if (c.line) out.set(story, c);
+    }
+  } catch { /* the claims are a reading aid: never fail the pack */ }
+  return out;
+}
+
+/** The sprint's review ledger (current or archived), or { stories: {} }. */
+function ledgerFor(dataDir, sprintDir) {
+  try { return sprintDir === join(dataDir, "sprints", "current") ? readLedger(dataDir) : JSON.parse(readFileSync(join(sprintDir, ".story-reviews.json"), "utf8")); } catch { return { stories: {} }; }
+}
+
+/** Per story, the done list of its latest round that ran one: the line, or nothing. */
+function doneByStory(dataDir, sprintDir) {
+  const out = new Map();
+  try {
+    for (const [story, entry] of Object.entries(ledgerFor(dataDir, sprintDir).stories ?? {})) {
+      const r = [...roundsOf(entry)].reverse().find((x) => x.done);
+      const line = r ? doneLine(r.done) : "";
+      if (line) out.set(story, line);
+    }
+  } catch { /* a reading aid: never fail the pack */ }
+  return out;
+}
+
+function doneLines(p, tix) {
+  return p.stories.filter((s) => s.done_list).map((s) => `- ${showId(tix, s.id)}: ${s.done_list}`);
+}
+
+/** Findings closed with no change: a later round could not reproduce them and no fix was made (fixE N12). */
+function noChangeLines(p, tix) {
+  const xs = p.no_change ?? [];
+  if (!xs.length) return [];
+  return ["", "Closed with no change (a later round could not reproduce them; no fix was made):", ...xs.map((x) => `- ${showId(tix, x.story)} ${x.finding}: ${x.reason}`)];
+}
+
+/** Findings closed by adopting fix work done outside the steps (rev-E F1): step, commits, findings. */
+function adoptedLines(p, tix) {
+  const xs = p.adopted ?? [];
+  if (!xs.length) return [];
+  return ["", "Closed by adoption (fix work done outside the steps, adopted as a done fix step):", ...xs.map((x) => `- ${showId(tix, x.story)} ${x.step}: commits ${x.commits}; findings ${x.findings}${x.answer ? `; on the owner's words: "${x.answer}"` : ""}`)];
+}
+
+function mutationLines(p, tix) {
+  return p.stories.filter((s) => s.mutation).map((s) => `- ${showId(tix, s.id)}: ${s.mutation}`);
+}
+
+function proposalLines(p) {
+  const ps = p.rule_proposals ?? [];
+  if (!ps.length) return [];
+  return [`Rule proposals (a finding class seen ${PROPOSE_AT} or more times; added only on the owner's word: \`shipyard-data rubric accept <id> --answer "<their words>" [--done-rule]\`):`, ...ps.map((x) => `- ${proposalLine(x)}`)];
+}
+
+function claimLines(p, tix) {
+  return p.stories.filter((s) => s.claims).map((s) => `- ${showId(tix, s.id)}: ${s.claims.line}`);
+}
+
 export function buildReviewPack(dataDir, { sprint = null, base = null, head = null, events = null, cwd = null } = {}) {
   const currentPath = join(dataDir, "sprints", "current", "SPRINT.md");
   const currentText = readIf(currentPath);
@@ -95,6 +205,14 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
   // ---- stories
   const tix = displayIds(dataDir);
   const storyIds = sprintStoryIds(sprintText);
+  const sprintDirOf = sprintId && sprintId !== currentId ? join(dataDir, "sprints", sprintId) : join(dataDir, "sprints", "current");
+  let mutantsBudget = 0;
+  try { mutantsBudget = readMutantsPerStory(dataDir); } catch { mutantsBudget = 0; }
+  const doneLists = doneByStory(dataDir, sprintDirOf);
+  // A finding class seen PROPOSE_AT or more times: a rule proposal for the owner (never a gate).
+  let proposals = [];
+  try { proposals = proposeRules({ ledger: ledgerFor(dataDir, sprintDirOf), accepted: acceptedIds(dataDir) }); } catch { proposals = []; }
+  const builderClaims = claimsByStory(dataDir, sprintId && sprintId !== currentId ? join(dataDir, "sprints", sprintId) : join(dataDir, "sprints", "current"), sprintText);
   const stories = storyIds.map((id) => {
     const f = findRecord(dataDir, ["stories", "features", "bugs"], id);
     const text = f ? readIf(f) : null;
@@ -124,6 +242,10 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
       ui_verify: ui.length ? { runs: ui.length, failed: ui.filter((e) => /FAIL/i.test(String(e.verdict ?? e.result ?? ""))).length, side_by_side: [...ui].reverse().find((e) => e.side_by_side)?.side_by_side ?? null } : null,
       risk: risk.length ? risk.sort((a, b) => order.indexOf(b) - order.indexOf(a))[0] : null,
       risk_size_alone: risk.includes("critical") && sizeAlone,
+      rounds: reviewRounds(of("story_reviewed").filter((e) => (e.story || e.feature) === id), of("fix_outside_adopted").filter((e) => e.story === id).flatMap((e) => String(e.commits ?? "").split(",").map((x) => x.trim()).filter(Boolean))),
+      claims: builderClaims.get(id) ?? null,
+      done_list: doneLists.get(id) ?? null,
+      mutation: mutationShown(readMutation(dataDir, id, sprintDirOf), mutantsBudget, id),
     });
   });
   const delivered = stories.filter((s) => ["done", "deployed", "released"].includes(s.status));
@@ -158,6 +280,8 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
     dispositions: stories.reduce((m, s) => { if (s.review?.disposition) m[s.review.disposition] = (m[s.review.disposition] ?? 0) + 1; return m; }, {}),
     outside_touches: of("step_outside_touches").filter((e) => num(e.v) >= 3).map((e) => ({ step: String(e.step ?? ""), count: num(e.count), collides: String(e.collides ?? "") })),
     cross_story_code_review: of("pipeline_tick_completed").some((e) => e.pipeline === "ship-execute" && e.stage === "sprint_code_review"),
+    // A test step's tests checked against its scenarios when they were written (after 4.1.1).
+    test_checks: (() => { const t = of("test_check_reviewed"); return { steps: new Set(t.map((e) => String(e.step ?? ""))).size, findings: t.reduce((n, e) => n + num(e.findings), 0) }; })(),
   };
 
   // ---- decisions made without asking
@@ -294,9 +418,14 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
   } catch { velocity = null; }
 
   return {
+    rule_proposals: proposals,
     sprint: { id: sprintId, goal: String(fm.goal ?? "").replace(/^"|"$/g, ""), status: String(fm.status ?? ""), capacity: String(fm.capacity ?? ""), mode: String(fm.execution_mode ?? ""), started: lo === null ? null : new Date(lo).toISOString(), ended: hi === null ? null : new Date(hi).toISOString() },
     outcome: { stories_planned: stories.length, stories_delivered: delivered.length, stories_ready: ready.length, points_ready: ready.reduce((n, s) => n + s.points, 0), points_planned: stories.reduce((n, s) => n + s.points, 0), points_delivered: delivered.reduce((n, s) => n + s.points, 0), steps_planned: planned.length, steps_added: added.length, steps_parked: parked.length, steps_done: allSteps.filter((x) => x.status === "done").length, steps_total: allSteps.length },
     stories, steps_added: added, steps_parked: parked, quality, decisions, decisions_by_source: bySource, effort,
+    // fixE N12: findings closed with no change are shown beside the stories, not only among the decisions.
+    no_change: of("story_review_dispositioned").filter((e) => e.via === "no_change" && e.finding).map((e) => ({ story: String(e.story ?? e.feature ?? ""), finding: String(e.finding), reason: String(e.reason ?? "") })),
+    // rev-E F1: findings an adoption closed (fix work done outside the steps), with the owner's words when they were the reason.
+    adopted: of("fix_outside_adopted").filter((e) => String(e.findings ?? "").trim()).map((e) => ({ story: String(e.story ?? ""), step: String(e.step ?? ""), commits: String(e.commits ?? ""), findings: String(e.findings), answer: String(e.answer ?? "") })),
     quality_gates: readQualityGates(dataDir, sprintId === currentId ? "current" : sprintId),
     not_done: { stories: stories.filter((s) => !["done", "deployed", "released"].includes(s.status)).map((s) => withTicket(tix, { id: s.id, status: s.status, title: s.title })), parked_steps: parked, ideas_captured: ideas, pending_human_probes: pendingHuman },
     code, velocity, shortcuts, not_checked: notChecked,
@@ -330,6 +459,8 @@ export function renderReviewPack(p) {
   L.push("", "## Stories and their evidence", "");
   row("Story", "Pts", "Status", "Scenarios", "Spec", "Gaps", "Code review", "User flow", "Design / UI verify", "Risk"); row("---", "---", "---", "---", "---", "---", "---", "---", "---", "---");
   for (const s of p.stories) row(`${showId(tix, s.id)} ${s.title}`.trim().slice(0, 60), s.points, s.status, s.scenarios, s.review?.spec || "—", s.review ? s.review.gaps : "—", s.review?.code ? `${s.review.code}${s.review.code_findings ? ` (${s.review.code_findings})` : ""}` : "—", s.user_flow, `${s.design ?? (s.ui ? "none" : "n/a")}${s.review?.design ? ` · ${s.review.design === "MATCHES" ? "matches the design" : s.review.design === "DIFFERS" ? `differs from the design${s.review.design_findings ? ` (${s.review.design_findings})` : ""}` : "NOT compared with the design"}` : s.ui_verify ? ` · ${s.ui_verify.runs - s.ui_verify.failed}/${s.ui_verify.runs} verify` : ""}`, s.risk ? `${s.risk}${s.risk_size_alone ? " (critical from size alone)" : ""}` : "—");
+  L.push(...noChangeLines(p, tix));
+  L.push(...adoptedLines(p, tix));
   const looks = p.stories.filter((x) => x.ui_verify?.side_by_side);
   if (looks.length) {
     L.push("", "Design beside delivered (open each image: design left, delivered right):", "");
@@ -341,9 +472,20 @@ export function renderReviewPack(p) {
   L.push(`- Story reviews: ${q.story_reviews} — ${q.spec_findings_stories} with spec findings, ${q.gaps_found} gaps, ${q.code_findings} code-review findings`);
   L.push(`- Fixed in the sprint: ${q.patch_steps} patch step(s)${Object.keys(q.dispositions).length ? `; dispositions: ${Object.entries(q.dispositions).map(([k, v]) => `${k} ${v}`).join(", ")}` : ""}`);
   L.push(`- Cross-story code review: ${q.cross_story_code_review ? "ran" : p.stories.length <= 1 ? "not needed (one story)" : "not run"}`);
+  if (q.test_checks?.steps) L.push(`- Test checks when tests were written: ${q.test_checks.steps} step${q.test_checks.steps === 1 ? "" : "s"}, ${q.test_checks.findings} finding${q.test_checks.findings === 1 ? "" : "s"} sent back to the builder`);
+  const rl = roundLines(p, tix);
+  if (rl.length) L.push("- Review rounds per story (missed earlier: a later round found it in a file an earlier round read, on a line no fix touched; caused by a fix: on a line the fix diff changed):", ...rl.map((x) => `  ${x}`));
+  const cl = claimLines(p, tix);
+  if (cl.length) L.push("- What the builders said per story (rules stated, items left open, review findings on a rule a builder ticked ok):", ...cl.map((x) => `  ${x}`));
+  const dl = doneLines(p, tix);
+  if (dl.length) L.push("- Done list per story (rules the CLI checked on the story's own files; by eye: left to the reviewer):", ...dl.map((x) => `  ${x}`));
+  const ml = mutationLines(p, tix);
+  if (ml.length) L.push("- Mutation per story (line mutants on the story's own changed lines, run with its own tests; a survivor is a defect in the tests):", ...ml.map((x) => `  ${x}`));
   if (p.counts?.budget) L.push(`- Over the fix budget: ${p.counts.budget}`);
   if (p.counts?.outside) L.push(`- ${p.counts.outside} (\`shipyard-data sprint fix-step outside\` lists them)`);
   if (q.outside_touches?.length) L.push(`- Steps that changed files their plan did not list: ${q.outside_touches.map((o) => `${o.step} (${o.count})`).join(", ")}${q.outside_touches.some((o) => o.collides) ? `; a file another step of the same wave declared: ${q.outside_touches.filter((o) => o.collides).map((o) => o.collides).join("; ")}` : ""}`);
+  const pl = proposalLines(p);
+  if (pl.length) L.push("", "## What to change next", "", ...pl);
   L.push("", "## Decisions made without asking", "");
   if (!p.decisions.length) L.push("None recorded.");
   else { row("Stage", "Subject", "Source", "Decision", "Why"); row("---", "---", "---", "---", "---"); for (const d of p.decisions) row(d.stage, d.subject, d.source, d.decision, d.rationale); L.push("", `By source: ${Object.entries(p.decisions_by_source).map(([k, v]) => `${k} ${v}`).join(", ")}`); }
@@ -440,6 +582,8 @@ export function renderReviewDocument(p) {
   h(3);
   row("Story", "Pts", "Scenarios", "Spec review", "Gaps", "Code review", "User flow", "Design"); row("---", "---", "---", "---", "---", "---", "---", "---");
   for (const s of p.stories) row(`${showId(tix, s.id)} ${s.title}`.trim().slice(0, 60), s.points, s.scenarios, s.review?.spec || "—", s.review ? s.review.gaps : "—", s.review?.code ? `${s.review.code}${s.review.code_findings ? ` (${s.review.code_findings})` : ""}` : "—", s.user_flow, !s.ui ? "n/a" : s.review?.design === "MATCHES" ? "matches" : s.review?.design === "DIFFERS" ? "DIFFERS" : s.review?.design === "UNVERIFIED" ? "not compared" : s.design ?? "none");
+  L.push(...noChangeLines(p, tix));
+  L.push(...adoptedLines(p, tix));
   const looks = p.stories.filter((x) => x.ui_verify?.side_by_side);
   if (looks.length) { L.push("", "Design beside delivered (design left, delivered right):"); for (const x of looks) L.push(`- ${showId(tix, x.id)}: ${x.ui_verify.side_by_side}`); }
   L.push("", FILL("before and after for each story: the frame or output before the sprint beside the one now, with paths; for a fix, the failing case before and the passing case now"));
@@ -455,6 +599,15 @@ export function renderReviewDocument(p) {
   L.push(`- Story reviews: ${q.story_reviews} — ${q.gaps_found} gaps, ${q.code_findings} code-review findings`);
   L.push(`- Fixed inside the sprint: ${q.patch_steps} fix step(s)${Object.keys(q.dispositions).length ? ` (${Object.entries(q.dispositions).map(([k, v]) => `${k} ${v}`).join(", ")})` : ""}`);
   L.push(`- Cross-story code review: ${q.cross_story_code_review ? "ran" : p.stories.length <= 1 ? "not needed (one story)" : "not run"}`);
+  if (q.test_checks?.steps) L.push(`- Test checks when tests were written: ${q.test_checks.steps} step${q.test_checks.steps === 1 ? "" : "s"}, ${q.test_checks.findings} finding${q.test_checks.findings === 1 ? "" : "s"} sent back to the builder`);
+  const rl = roundLines(p, tix);
+  if (rl.length) L.push("- Review rounds per story (missed earlier: a later round found it in a file an earlier round read, on a line no fix touched; caused by a fix: on a line the fix diff changed):", ...rl.map((x) => `  ${x}`));
+  const cl = claimLines(p, tix);
+  if (cl.length) L.push("- What the builders said per story (rules stated, items left open, review findings on a rule a builder ticked ok):", ...cl.map((x) => `  ${x}`));
+  const dl = doneLines(p, tix);
+  if (dl.length) L.push("- Done list per story (rules the CLI checked on the story's own files; by eye: left to the reviewer):", ...dl.map((x) => `  ${x}`));
+  const ml = mutationLines(p, tix);
+  if (ml.length) L.push("- Mutation per story (line mutants on the story's own changed lines, run with its own tests; a survivor is a defect in the tests):", ...ml.map((x) => `  ${x}`));
   if (p.counts?.budget) L.push(`- Over the fix budget: ${p.counts.budget}`);
   if (p.counts?.outside) L.push(`- ${p.counts.outside} (\`shipyard-data sprint fix-step outside\` lists them)`);
   if (q.outside_touches?.length) L.push(`- Steps that changed files their plan did not list: ${q.outside_touches.map((o) => `${o.step} (${o.count})`).join(", ")}${q.outside_touches.some((o) => o.collides) ? `; a file another step of the same wave declared: ${q.outside_touches.filter((o) => o.collides).map((o) => o.collides).join("; ")}` : ""}`);
@@ -526,7 +679,7 @@ export function renderReviewDocument(p) {
   if (nc.silent) L.push(`- ${nc.silent} ${nc.steps.length ? "other " : ""}step(s) named nothing they left unchecked`);
   L.push("", FILL("what was not checked on real hardware or by a person, assumptions still open, known limits shipped, what the next sprint inherits"));
   h(10); L.push(FILL("two short lists from the data above: went well / did not. Name tooling (Shipyard) problems separately from project problems"));
-  h(11); L.push(FILL("each action with an owner (project, plugin, owner), where it lands (idea, config, rule, plugin issue) and the evidence behind it"));
+  h(11); { const pl = proposalLines(p); if (pl.length) L.push(...pl, ""); } L.push(FILL("each action with an owner (project, plugin, owner), where it lands (idea, config, rule, plugin issue) and the evidence behind it"));
   h(12); L.push(FILL("the recommended next sprint goal with the top backlog items, release readiness, and the decisions only the owner can make"));
   return L.join("\n") + "\n";
 }

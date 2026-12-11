@@ -14,7 +14,17 @@
  *                       [--probe "<regression test command>"] [--effort S|M|L|XL] [--what "<text>"]
  *                       [--cross-story] [--dry-run] [--json]
  *   sprint fix-step add --input <fixes.json> [--dry-run] [--json]
- *                       fixes.json: {"fixes": [{"story", "title", "from", "finding", "touches": [], "depends": [], "probe", "effort", "what", "cross_story"}]}
+ *                       fixes.json: {"fixes": [{"story", "title", "from", "finding", "touches": [], "depends": [], "probe", "effort", "what", "cross_story", "tidy"}]}
+ *                       a `depends` entry may be `#n`, the n-th fix of the same file (1-based, earlier
+ *                       ones only), so a story's defect steps and the tidy step after them go in one call.
+ *                       `tidy: true` marks the story's one tidy step: refused while a defect finding
+ *                       of the round its findings belong to has no step and is not in this input.
+ *
+ * Never twice (after the review of round B): a fix whose `finding` ids a live
+ * step already holds is refused, naming that step (a step that is blocked,
+ * parked, needs attention or out of the plan does not hold: a new step may
+ * take the finding over). A `--depends` step must be in the plan's waves.
+ * A tidy step is counted apart from the fix budget (`patch-budget` shows it).
  *
  * In one call: ids from `next-id steps`, the step files (rendered by the
  * writer of `sprint write-steps` and read back by the readers every gate
@@ -38,7 +48,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as WS from "./write-steps.mjs";
 import { atomicWrite, logEvent } from "./_hook_lib.mjs";
-import { parseFrontmatter, parseWaves, readEvents, sprintStoryIds } from "./terminal-gate.mjs";
+import { parseFrontmatter, parseWaves, readEvents, readSprintEvents, sprintStoryIds } from "./terminal-gate.mjs";
 import { parseFrontmatterList } from "./frontmatter-list.mjs";
 import { touchesOverlap } from "./plan-score.mjs";
 import { inSprintWindow, isStoryId, WAVE_UNIT_ID_SRC, WAVE_UNIT_ID_RE } from "./vocab.mjs";
@@ -46,13 +56,18 @@ import { readMaxAgents, readBlockScalar } from "./config-read.mjs";
 import { noteBudget, budgetLine } from "./patch-budget.mjs";
 import { slug } from "./record-add.mjs";
 import { repoFor } from "./branches.mjs";
+import { pathContext } from "./review-rounds.mjs";
+import { milestoneGreenFor } from "./milestone.mjs";
+import { effectiveVerifyMode } from "./config-read.mjs";
+import { readProbeCommand } from "./probe-command.mjs";
+import { findingsHeld, roundFindings } from "./review-rounds.mjs";
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "shipyard-data.mjs");
 const FM_RE = /^---\r?\n([\s\S]*?)\r?\n---/;
 const readIf = (p) => { try { return readFileSync(p, "utf8"); } catch { return null; } };
 const clean = (v) => String(v ?? "").replace(/^["']|["']$/g, "").trim();
 const today = () => new Date().toISOString().slice(0, 10);
-export const FROM = ["review", "milestone", "gap", "journey"];
+export const FROM = ["review", "milestone", "gap", "journey", "mutation"];
 const EFFORTS = ["S", "M", "L", "XL"];
 const err = (code, msg) => Object.assign(new Error(msg), { exitCode: code });
 const list = (v) => (Array.isArray(v) ? v : String(v ?? "").split(",")).map((x) => String(x).trim()).filter(Boolean);
@@ -147,19 +162,25 @@ function readInput(dataDir, o) {
 
 function checkFix(raw, i, label, problems) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) { problems.push(`${label}: must be an object`); return null; }
-  const known = new Set(["story", "title", "from", "finding", "touches", "depends", "probe", "effort", "what", "cross_story"]);
+  const known = new Set(["story", "title", "from", "finding", "touches", "depends", "probe", "effort", "what", "cross_story", "tidy"]);
   for (const k of Object.keys(raw)) if (!known.has(k)) problems.push(`${label}: ${k}: not a fix field (${[...known].join(", ")})`);
   const f = {
     story: clean(raw.story), title: String(raw.title ?? "").replace(/\s+/g, " ").trim(), from: clean(raw.from).toLowerCase(),
     finding: clean(raw.finding), touches: list(raw.touches), depends: list(raw.depends),
     probe: raw.probe == null ? "" : String(raw.probe).replace(/\r\n?/g, "\n").trim(),
     effort: (clean(raw.effort) || "S").toUpperCase(), what: raw.what == null ? "" : String(raw.what), cross: raw.cross_story === true || raw.cross_story === "true",
+    tidy: raw.tidy === true || raw.tidy === "true",
   };
   if (!isStoryId(f.story)) problems.push(`${label}: --story: give the story id (S###) whose finding this fixes`);
   if (!f.title) problems.push(`${label}: --title: missing`);
   if (!FROM.includes(f.from)) problems.push(`${label}: --from: one of ${FROM.join(", ")} (where the finding came from)`);
   if (!EFFORTS.includes(f.effort)) problems.push(`${label}: --effort: one of ${EFFORTS.join(", ")}`);
-  for (const d of f.depends) if (!WAVE_UNIT_ID_RE.test(d)) problems.push(`${label}: --depends: ${d} is not a step id`);
+  for (const d of f.depends) {
+    // `#n`: the n-th fix of this same input (1-based), so defect steps and the tidy step after them go in one call
+    const ref = /^#(\d+)$/.exec(d);
+    if (ref) { if (!(Number(ref[1]) >= 1 && Number(ref[1]) <= i)) problems.push(`${label}: --depends: ${d} must name an earlier fix of this input (#1 to #${i}; none for the first)`); continue; }
+    if (!WAVE_UNIT_ID_RE.test(d)) problems.push(`${label}: --depends: ${d} is not a step id`);
+  }
   return f;
 }
 
@@ -213,12 +234,13 @@ function crossesStories(fix, sprintSteps, recs) {
 }
 
 /** The wave list of SPRINT.md with the new steps added: a Tasks line changed or a wave block added; every other line kept. */
-export function withFixWaves(text, adds) {
+export function withFixWaves(text, adds, marks = new Set()) {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   const existing = new Set(parseWaves(text).map((w) => w.wave));
   for (const [n, ids] of [...adds].sort((a, b) => a[0] - b[0])) {
     if (existing.has(n)) {
       const at = lines.findIndex((l) => new RegExp(`^###\\s+Wave\\s+${n}\\b`, "i").test(l));
+      if (marks.has(n) && !/\(milestone\)/i.test(lines[at])) lines[at] = `${lines[at].trimEnd()} (milestone)`;
       let j = at + 1, done = false;
       for (; j < lines.length && !/^##/.test(lines[j]); j++) {
         const m = lines[j].match(/^(\s*Tasks:\s*)\[?([^\]]*)\]?\s*$/i);
@@ -238,7 +260,7 @@ export function withFixWaves(text, adds) {
       else { const w = lines.findIndex((l) => /^##\s+Waves\b/i.test(l)); k = w === -1 ? lines.length : w + 1; }
       while (k > 0 && lines[k - 1] === "") k--;
       const after = lines[k] === "" || k >= lines.length ? [] : [""];
-      lines.splice(k, 0, "", `### Wave ${n}`, `Tasks: [${ids.join(", ")}]`, ...after);
+      lines.splice(k, 0, "", `### Wave ${n}${marks.has(n) ? " (milestone)" : ""}`, `Tasks: [${ids.join(", ")}]`, ...after);
       existing.add(n);
     }
   }
@@ -283,6 +305,127 @@ function renderFix(f, id, created) {
   return { text, problems };
 }
 
+/** The agent name a fix step is built by: `fix-<story>-<id>` for a review fix (the docs and the agent-ledger hook), else `builder-<id>`. */
+export function builderName(step) {
+  return step.from === "review" ? `fix-${step.story}-${step.id}` : `builder-${step.id}`;
+}
+
+/** Is the story green (its code passed a milestone, or it has no deferred code)? A read failure is "not known". */
+function storyGreen(dataDir, story) {
+  try { return milestoneGreenFor(dataDir, story) === true; } catch { return null; }
+}
+
+/** The story's own tests (`user_flow_probe` / `demo_probe`, the one reader), or null. */
+function storyTests(dataDir, story) {
+  try { return readProbeCommand(readIf(storyFile(dataDir, story)))?.command ?? null; } catch { return null; }
+}
+
+/**
+ * Waves to mark `(milestone)`: the wave of a `--from milestone` fix for a
+ * story whose milestone ran red, when that wave holds only fix steps. Such a
+ * wave would skip its build and tests (`fixOnlyWave`), and the story's review
+ * would wait for the sprint's end; marked, its tests run and the story is
+ * released there. Every other fix-only wave keeps skipping its run.
+ */
+function milestoneFixWaves(dataDir, { fixes, placed, waves }) {
+  const marks = new Set();
+  let mode = null;
+  try { mode = effectiveVerifyMode(dataDir); } catch { mode = null; }
+  if (mode !== "milestone") return marks;
+  let fixIds = null;
+  fixes.forEach((f, i) => {
+    if (f.from !== "milestone" || storyGreen(dataDir, f.story) !== false) return;
+    const n = placed[i].wave;
+    const old = waves.find((w) => w.wave === n)?.tasks ?? [];
+    if (old.length) {
+      if (fixIds === null) { fixIds = new Set(); try { for (const e of readEvents(dataDir, 20000)) if (e.type === "patch_step_created" || e.type === "patch_task_created") fixIds.add(String(e.step ?? e.task_id ?? "")); } catch { /* unread: not a fix wave */ } }
+      if (!old.every((id) => fixIds.has(id))) return; // a planned wave: its own rules decide its run
+    }
+    marks.add(n);
+  });
+  return marks;
+}
+
+/**
+ * `--probe <cmd>` written so it can be pasted: double quotes when the command
+ * has none, single quotes when it has double quotes and no single ones, else
+ * the command alone on its own line (no shell quoting is safe for both).
+ */
+export function probeFlag(cmd) {
+  const c = String(cmd ?? "");
+  if (!c.includes('"')) return `--probe "${c}"`;
+  if (!c.includes("'")) return `--probe '${c}'`;
+  return `--probe with this command, quoted for your shell:\n    ${c}`;
+}
+
+/** A fix with no --probe: on a green story nothing else runs its tests before the sprint's end, so name them. */
+function probeWarnings(dataDir, fixes, steps) {
+  const L = [];
+  const generic = [];
+  fixes.forEach((f, i) => {
+    if (f.probe) return;
+    const id = steps[i]?.id ?? `fix ${i + 1}`;
+    if (storyGreen(dataDir, f.story) === true) {
+      const t = storyTests(dataDir, f.story);
+      L.push(`${id} has no --probe and ${f.story} is already green: no wave test run checks this fix before the sprint's end. Give it the story's tests: ${t ? probeFlag(t) : `${f.story} names none (user_flow_probe), so name the tests by hand`}`);
+    } else generic.push(id);
+  });
+  if (generic.length) L.push(`${generic.length} fix step${generic.length === 1 ? " has" : "s have"} no --probe: the builder must name the regression test it ran (a fix-only wave skips the wave's own test run)`);
+  return L;
+}
+
+/**
+ * A tidy step is built after its story's defect steps, never instead of them:
+ * a `tidy: true` fix is refused while a defect finding of the story's last
+ * review round has no fix step and is not in this same input. An unreadable
+ * ledger refuses nothing (the review record is the evidence; none, no rule).
+ */
+export function tidyBeforeDefects(dataDir, fixes) {
+  const problems = [];
+  const tidyStories = [...new Set(fixes.filter((f) => f.tidy).map((f) => f.story))];
+  if (!tidyStories.length) return problems;
+  let ledger = null;
+  try { ledger = JSON.parse(readFileSync(join(dataDir, "sprints", "current", ".story-reviews.json"), "utf8")); } catch { return problems; }
+  let events = [];
+  try { events = readEvents(dataDir, 20000); } catch { events = []; }
+  for (const story of tidyStories) {
+    const entry = ledger?.stories?.[story];
+    const rounds = Array.isArray(entry?.rounds) ? entry.rounds : [];
+    // The round the tidy findings belong to (their ids carry `-r<n>-`), else the last one.
+    const named = fixes.filter((f) => f.tidy && f.story === story).flatMap((f) => list(f.finding)).map((id) => Number((id.match(/-r(\d+)-\d+$/) ?? [])[1])).filter((n) => n > 0);
+    const want = named.length ? Math.max(...named) : null;
+    const last = want ? rounds.find((r) => Number(r.round) === want) ?? rounds[rounds.length - 1] : rounds[rounds.length - 1];
+    if (!last) continue;
+    const held = findingsHeld(events, story);
+    const here = new Set(fixes.filter((f) => !f.tidy && f.story === story).flatMap((f) => list(f.finding)));
+    const loose = roundFindings(story, last).filter((x) => x.finding_class !== "tidy" && !held.has(x.id) && !here.has(x.id)).map((x) => x.id);
+    if (loose.length) problems.push(`${story}: the tidy step runs after the story's defect steps, and ${loose.join(", ")} ha${loose.length === 1 ? "s" : "ve"} no fix step: put the defect steps in the same input (\`shipyard-data story-review fixes ${story} --probe "<cmd>" --out <file>\` writes both) or add them first`);
+  }
+  return problems;
+}
+
+/** Step states that no longer hold a finding: a new fix step may take it over. */
+const RELEASED = ["blocked", "parked", "needs-attention", "cancelled"];
+
+/**
+ * Findings of these fixes that a live step already holds: [problem]. A step
+ * holds a finding from its `patch_step_created` event (last one wins) while it
+ * is in the plan and not blocked, parked, needing attention or cancelled.
+ */
+export function heldAlready(dataDir, fixes, { recs = stepFiles(dataDir), sprintSteps = null } = {}) {
+  let events = [];
+  try { events = readEvents(dataDir, 20000); } catch { return []; }
+  const out = [];
+  for (const f of fixes) {
+    const ids = list(f.finding);
+    if (!ids.length || !f.story) continue;
+    const held = findingsHeld(events, f.story);
+    const live = ids.map((id) => [id, held.get(id)]).filter(([, step]) => step && (!sprintSteps || sprintSteps.includes(step)) && !RELEASED.includes(clean(recs.get(step)?.fm?.status)));
+    if (live.length) out.push(`fix "${f.title}": ${live.map(([id, step]) => `${id} is held by ${step} (${clean(recs.get(step)?.fm?.status) || "no status"})`).join(", ")}: one finding, one live step. A step that is blocked or parked may be replaced; a done one is confirmed by the next review round`);
+  }
+  return out;
+}
+
 export function fixStepAdd(dataDir, o, { out = (s) => process.stdout.write(s) } = {}) {
   const sprint = runningSprint(dataDir);
   if (!sprint) throw err(3, "no running sprint (sprints/current/SPRINT.md). A fix outside a sprint is a task: `shipyard-data task add`");
@@ -297,8 +440,14 @@ export function fixStepAdd(dataDir, o, { out = (s) => process.stdout.write(s) } 
   for (const f of fixes) {
     if (f.story && !storyFile(dataDir, f.story)) problems.push(`fix "${f.title}": ${f.story} has no story file`);
     else if (f.story && !inSprint.has(f.story)) problems.push(`fix "${f.title}": ${f.story} is not in ${sprint.id}: a fix belongs to a story of the running sprint (add the story with /ship-sprint extend, or file it as a bug story)`);
-    for (const d of f.depends) if (!recs.has(d)) problems.push(`fix "${f.title}": --depends ${d}: no step file`);
+    for (const d of f.depends) {
+      if (/^#\d+$/.test(d)) continue;
+      if (!recs.has(d)) problems.push(`fix "${f.title}": --depends ${d}: no step file`);
+      else if (!sprintSteps.includes(d)) problems.push(`fix "${f.title}": --depends ${d}: ${d} is in no wave of ${sprint.id}, so it never runs and the fix would wait for ever: name a step of the plan`);
+    }
   }
+  problems.push(...heldAlready(dataDir, fixes, { recs, sprintSteps }));
+  problems.push(...tidyBeforeDefects(dataDir, fixes));
   if (problems.length) throw err(3, `nothing was written; ${problems.length} problem${problems.length === 1 ? "" : "s"}:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
 
   fixes.forEach((f, i) => {
@@ -312,15 +461,18 @@ export function fixStepAdd(dataDir, o, { out = (s) => process.stdout.write(s) } 
   const gone = writerMissing();
   if (gone) throw err(1, `the step writer (bin/write-steps.mjs) does not export ${gone.join(", ")}; nothing was written (a plugin bug: report it)`);
   const created = today();
-  for (const f of fixes) problems.push(...renderFix(f, "P000", created).problems);
+  const standIn = (f) => ({ ...f, depends: f.depends.map((d) => (/^#\d+$/.test(d) ? `P${String(998000 + Number(d.slice(1)))}` : d)) });
+  for (const f of fixes) problems.push(...renderFix(standIn(f), "P000", created).problems);
   if (problems.length) throw err(3, `nothing was written; ${problems.length} problem${problems.length === 1 ? "" : "s"}:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
 
   // a dry run allocates nothing: stand-in ids the wave parser reads, never shown as real ones
   const ids = o["dry-run"] ? fixes.map((_, i) => `P${String(999000 + i)}`) : allocate(dataDir, fixes.length);
   const idOf = new Map(fixes.map((f, i) => [f.ref, ids[i]]));
+  const withIds = (f) => ({ ...f, depends: f.depends.map((d) => idOf.get(d) ?? d) });
   const adds = new Map();
   for (const p of placed) { if (!adds.has(p.wave)) adds.set(p.wave, []); adds.get(p.wave).push(idOf.get(p.ref)); }
-  const planText = withFixWaves(sprint.text, adds);
+  const marks = milestoneFixWaves(dataDir, { fixes, placed, waves });
+  const planText = withFixWaves(sprint.text, adds, marks);
   // the wave parser must read exactly the old waves plus the new steps
   const want = new Map(waves.map((w) => [w.wave, [...w.tasks]]));
   for (const [n, list2] of adds) want.set(n, [...(want.get(n) ?? []), ...list2]);
@@ -330,10 +482,10 @@ export function fixStepAdd(dataDir, o, { out = (s) => process.stdout.write(s) } 
 
   const result = {
     ok: true, dry_run: Boolean(o["dry-run"]), sprint: sprint.id,
-    steps: fixes.map((f, i) => ({ id: o["dry-run"] ? null : ids[i], story: f.story, title: f.title, from: f.from, finding: f.finding || null, wave: placed[i].wave, new_wave: placed[i].new_wave, cross_story: f.cross, cross_with: f.crossWith ?? null })),
+    steps: fixes.map((f, i) => ({ id: o["dry-run"] ? null : ids[i], story: f.story, title: f.title, from: f.from, finding: f.finding || null, wave: placed[i].wave, new_wave: placed[i].new_wave, milestone_wave: marks.has(placed[i].wave), cross_story: f.cross, cross_with: f.crossWith ?? null })),
   };
   if (!o["dry-run"]) {
-    const writes = fixes.map((f, i) => ({ path: join(dataDir, "spec", "steps", `${ids[i]}-${slug(f.title)}.md`), text: renderFix(f, ids[i], created).text }));
+    const writes = fixes.map((f, i) => ({ path: join(dataDir, "spec", "steps", `${ids[i]}-${slug(f.title)}.md`), text: renderFix(withIds(f), ids[i], created).text }));
     for (const w of writes) atomicWrite(w.path, w.text);
     atomicWrite(sprint.file, planText);
     const byStory = new Map();
@@ -346,7 +498,7 @@ export function fixStepAdd(dataDir, o, { out = (s) => process.stdout.write(s) } 
     }
     fixes.forEach((f, i) => logEvent(dataDir, "patch_step_created", {
       sprint: sprint.id, step: ids[i], task_id: ids[i], story: f.story, feature: f.story, source: f.from, finding: f.finding || undefined,
-      wave: placed[i].wave, cross_story: f.cross || undefined, via: "fix-step",
+      wave: placed[i].wave, cross_story: f.cross || undefined, tidy: f.tidy || undefined, via: "fix-step",
     }));
     const b = noteBudget(dataDir, { stage: "fix-step" });
     result.budget = b ? budgetLine(b) : null;
@@ -355,12 +507,11 @@ export function fixStepAdd(dataDir, o, { out = (s) => process.stdout.write(s) } 
   if (o.json) { out(JSON.stringify(result) + "\n"); return result; }
   const L = [];
   if (result.dry_run) L.push("dry run: nothing written, no id allocated");
-  for (const s of result.steps) L.push(`${s.id ?? "(no id yet)"}  ${s.story}  wave ${s.wave}${s.new_wave ? " (new, fix steps only)" : ""}${s.cross_story ? `  crosses stories${s.cross_with ? ` (${s.cross_with.join(", ")})` : ""}` : ""}  ${s.title}`);
-  const noProbe = fixes.filter((f) => !f.probe).length;
-  if (noProbe) L.push(`${noProbe} fix step${noProbe === 1 ? " has" : "s have"} no --probe: the builder must name the regression test it ran (a fix-only wave skips the wave's own test run)`);
+  for (const s of result.steps) L.push(`${s.id ?? "(no id yet)"}  ${s.story}  wave ${s.wave}${s.milestone_wave ? " (milestone: its build and tests run, so the story's review can follow)" : s.new_wave ? " (new, fix steps only)" : ""}${s.cross_story ? `  crosses stories${s.cross_with ? ` (${s.cross_with.join(", ")})` : ""}` : ""}  ${s.title}`);
+  L.push(...probeWarnings(dataDir, fixes, result.steps));
   if (result.budget) L.push(result.budget);
   for (const f of result.story_lists_failed ?? []) L.push(`not done, run it: ${f}`);
-  if (!result.dry_run) L.push(`next: shipyard-data sprint check, then dispatch each one as builder-<id> when its wave opens`);
+  if (!result.dry_run) L.push(`next: shipyard-data sprint check, then dispatch ${result.steps.map((s) => `${s.id} as ${builderName(s)}`).join(", ")} when its wave opens`);
   out(L.join("\n") + "\n");
   if (result.story_lists_failed) process.exitCode = 1;
   return result;
@@ -391,22 +542,252 @@ export function unledgeredCommits(dataDir, { base = null, head = "HEAD" } = {}) 
   if (!b) return { unknown: "the sprint has no base_sha yet" };
   const repo = repoFor(dataDir);
   if (!repo) return { unknown: "no project repository is known (.project-root)" };
-  const r = spawnSync("git", ["log", "--no-merges", "--format=%H%x1f%s", `${b}..${head}`], { cwd: repo, encoding: "utf8" });
+  const r = spawnSync("git", ["log", "--no-merges", "--format=%H%x1f%s", `${b}..${head}`], { maxBuffer: 256 * 1024 * 1024, cwd: repo, encoding: "utf8" });
   if (r.status !== 0) return { unknown: `git log ${b.slice(0, 10)}..${head} failed` };
-  const known = new Set(stepFiles(dataDir).keys());
-  try { for (const e of readEvents(dataDir, 20000)) if (e.type === "patch_step_created" || e.type === "patch_task_created") known.add(String(e.step ?? e.task_id ?? e.task ?? "")); } catch { /* the files are enough */ }
-  const idRe = new RegExp(`\\b(${WAVE_UNIT_ID_SRC})\\b`, "g");
+  const named = namesAStep(dataDir);
   const outside = [];
   for (const line of r.stdout.split(/\r?\n/).filter(Boolean)) {
     const [sha, subject = ""] = line.split("\x1f");
-    if (RESIDUE.test(subject)) continue;
-    const ids = subject.match(idRe) || [];
-    if (ids.some((id) => known.has(id))) continue;
+    if (RESIDUE.test(subject) || named(subject)) continue;
     outside.push({ sha: sha.slice(0, 10), subject });
   }
   const limit = readUnledgeredWarn(dataDir);
   const warn = outside.length > limit;
   return { count: outside.length, limit, warn, commits: outside, line: warn ? `work outside the step list: ${outside.length} commits` : "" };
+}
+
+/** A test: does a commit subject name a known step (a step file, or a step a `patch_step_created` made)? One rule for both readers. */
+function namesAStep(dataDir) {
+  const known = new Set(stepFiles(dataDir).keys());
+  try { for (const e of readEvents(dataDir, 20000)) if (e.type === "patch_step_created" || e.type === "patch_task_created") known.add(String(e.step ?? e.task_id ?? e.task ?? "")); } catch { /* the files are enough */ }
+  const idRe = new RegExp(`\\b(${WAVE_UNIT_ID_SRC})\\b`, "g");
+  return (subject) => (String(subject).match(idRe) || []).some((id) => known.has(id));
+}
+
+/** The running sprint's events (rev-E F10: `readSprintEvents`, the gate's reader), else the log's tail. */
+function sprintWindow(dataDir) {
+  const id = clean(parseFrontmatter(readIf(join(dataDir, "sprints", "current", "SPRINT.md")) ?? "").id);
+  return id ? readSprintEvents(dataDir, id) : readEvents(dataDir, 20000);
+}
+
+const gitOut = (repo, args) => {
+  const r = spawnSync("git", args, { cwd: repo, encoding: "utf8", timeout: 15000, maxBuffer: 32 * 1024 * 1024 });
+  return r.status === 0 ? r.stdout : null;
+};
+
+/** Commits an adoption recorded (`patch_step_created` with `adopted: true`): full or short shas. */
+function adoptedShas(events) {
+  const out = new Set();
+  for (const e of events) if (e.type === "patch_step_created" && (e.adopted === true || e.adopted === "true")) for (const c of list(e.commits)) out.add(c);
+  return out;
+}
+
+/**
+ * Fix work outside the steps for one story (gapD D2): commits on the working
+ * branch in `from..head` that touch the story's files and that no step made.
+ * A commit is a step's when its subject names a known step id, when a step
+ * anchor reaches it (`task_commit_anchored`), or when an adoption recorded it.
+ * The story's files: those its own steps changed (`storyOwnFiles`, the risk
+ * reader) plus every step's `touches:`. Merges and Shipyard's residue are left out.
+ * { commits: [{sha, subject, files}], files: [..] }, or { unknown: reason }.
+ */
+export async function outsideFixWork(dataDir, story, { from, head = "HEAD", repo = null } = {}) {
+  const r0 = repo ?? repoFor(dataDir);
+  if (!r0) return { unknown: "no project repository is known (.project-root)" };
+  if (!from) return { unknown: "no reviewed head to count from" };
+  const log = gitOut(r0, ["log", "--no-merges", "--format=%H%x1f%s", `${from}..${head}`]);
+  if (log === null) return { unknown: `git log ${String(from).slice(0, 10)}..${head} failed` };
+  // rev-E F10: the sprint's whole window, never a fixed tail.
+  let events = [];
+  try { events = sprintWindow(dataDir); } catch { events = []; }
+  const named = namesAStep(dataDir);
+  const adopted = adoptedShas(events);
+  const isAdopted = (sha) => [...adopted].some((a) => a && (sha.startsWith(a) || a.startsWith(sha)));
+  // Commits a step anchor reaches inside the range.
+  const anchors = [...new Set(events.filter((e) => e.type === "task_commit_anchored" && /^[0-9a-f]{7,40}$/i.test(String(e.sha ?? ""))).map((e) => String(e.sha)))]
+    .filter((sha) => gitOut(r0, ["cat-file", "-e", `${sha}^{commit}`]) !== null);
+  const reached = new Set(anchors.length ? (gitOut(r0, ["rev-list", ...anchors, "--not", from]) ?? "").split("\n").filter(Boolean) : []);
+  // The story's files.
+  const mine = new Set();
+  const sprint = runningSprint(dataDir);
+  const base = clean(sprint?.fm?.base_sha);
+  if (base) {
+    try { const { storyOwnFiles } = await import("./risk.mjs"); for (const f of storyOwnFiles(dataDir, story, { base, head, cwd: r0 }) ?? []) mine.add(f.replace(/\\/g, "/")); } catch { /* touches only */ }
+  }
+  const recs = stepFiles(dataDir);
+  for (const rec of recs.values()) if (storyOf(rec) === story) for (const t of touchesOf(rec)) mine.add(t);
+  if (!mine.size) return { unknown: `no file is known to belong to ${story}` };
+  const { spellings, covers } = await import("./step-touched.mjs");
+  const prefix = (gitOut(r0, ["rev-parse", "--show-prefix"]) ?? "").trim();
+  const belongs = (f) => spellings(f, prefix).some((x) => mine.has(x) || [...mine].some((t) => covers(t, x)));
+  const commits = [];
+  for (const line of log.split(/\r?\n/).filter(Boolean).slice(0, 2000)) {
+    const [sha, subject = ""] = line.split("\x1f");
+    if (RESIDUE.test(subject) || named(subject) || reached.has(sha) || isAdopted(sha)) continue;
+    const files = (gitOut(r0, ["show", "--name-only", "--format=", sha]) ?? "").split("\n").map((x) => x.trim()).filter(Boolean);
+    const hit = files.filter(belongs);
+    if (hit.length) commits.push({ sha: sha.slice(0, 10), subject, files: hit });
+  }
+  return { commits, files: [...new Set(commits.flatMap((c) => c.files))] };
+}
+
+/** "fix work outside steps: N commits, M files" */
+export function outsideLine(o) {
+  if (!o || o.unknown || !o.commits?.length) return "";
+  const n = o.commits.length, m = o.files.length;
+  return `fix work outside steps: ${n} commit${n === 1 ? "" : "s"}, ${m} file${m === 1 ? "" : "s"}`;
+}
+
+/**
+ * Which asked findings the adopted commits really fixed (rev-E F1): a finding
+ * is held only when one adopted commit is after its round's head (a
+ * descendant, not the head itself) AND changes the finding's file, or, when
+ * the finding names no file, a file of the story's sweep list. Fails closed:
+ * an unknown finding, a round head that is not a commit, or no repository
+ * holds nothing. { held: [ids], why: Map(id -> reason) }.
+ */
+async function findingsFixedBy(dataDir, { story, repo, ids, commitFiles, prefix: knownPrefix = null }) {
+  const held = [], why = new Map();
+  if (!ids.length) return { held, why };
+  if (!repo) { for (const id of ids) why.set(id, "no project repository is known, so no commit can be shown to fix it"); return { held, why }; }
+  let ledger = null;
+  try { ledger = JSON.parse(readIf(join(dataDir, "sprints", "current", ".story-reviews.json")) ?? "null"); } catch { ledger = null; }
+  const entry = ledger?.stories?.[story];
+  const rounds = !entry ? [] : Array.isArray(entry.rounds) ? entry.rounds : [{ ...entry, round: 1 }];
+  const { spellings, covers } = await import("./step-touched.mjs");
+  const prefix = knownPrefix ?? (gitOut(repo, ["rev-parse", "--show-prefix"]) ?? "").trim();
+  const norm = (f) => String(f ?? "").replace(/\\/g, "/").replace(/^\.\//, "").trim();
+  let sweep = null;
+  const sweepList = async () => {
+    if (sweep) return sweep;
+    sweep = new Set();
+    const base = clean(runningSprint(dataDir)?.fm?.base_sha);
+    if (base) { try { const { storyOwnFiles } = await import("./risk.mjs"); for (const f of storyOwnFiles(dataDir, story, { base, head: "HEAD", cwd: repo }) ?? []) sweep.add(norm(f)); } catch { /* touches only */ } }
+    for (const rec of stepFiles(dataDir).values()) if (storyOf(rec) === story) for (const t of touchesOf(rec)) sweep.add(norm(t));
+    return sweep;
+  };
+  for (const id of ids) {
+    const m = String(id).match(/^(.+)-r(\d+)-(\d+)$/);
+    const r = m && m[1] === story ? rounds.find((x) => Number(x.round) === Number(m[2])) : null;
+    const finding = r ? roundFindings(story, r).find((x) => x.id === id) : null;
+    if (!finding) { why.set(id, `not a finding of ${story}'s review rounds`); continue; }
+    const head = String(r.head ?? "").trim();
+    if (!head || gitOut(repo, ["cat-file", "-e", `${head}^{commit}`]) === null) { why.set(id, `round ${r.round}'s head ${head.slice(0, 12) || "(none)"} is not a commit in the repository, so no commit can be shown to come after it`); continue; }
+    const want = norm(finding.file).replace(/#.*$/, "");
+    // rev-F G1: a finding is held only by a commit on its own file (through spellings()), never by
+    // another file whose path ends the same way. A bare name (no '/') is matched only against files
+    // of the story's sweep list with exactly that name.
+    const bare = Boolean(want) && !want.includes("/");
+    const wanted = want && !bare ? null : await sweepList();
+    if (!want && !wanted.size) { why.set(id, `it names no file and no file is known to belong to ${story}`); continue; }
+    const named = bare ? new Set([...wanted].map((t) => t.replace(/#.*$/, "")).filter((t) => t.split("/").pop() === want)) : null;
+    if (bare && !named.size) { why.set(id, `it names only "${want}" and no file of ${story} has that name, so no commit can be shown to change it`); continue; }
+    const hits = (files) => files.some((f) => {
+      // The commit's file as the repository names it and as the project's folder names it; never the
+      // shorter tails spellings() also gives (they made vendor/src/a.ts hold a finding on src/a.ts).
+      const sp = spellings(f, prefix).slice(0, prefix && f.startsWith(prefix) ? 2 : 1).map(norm);
+      if (bare) return sp.some((x) => named.has(x));
+      return want ? sp.includes(want) : sp.some((x) => wanted.has(x) || [...wanted].some((t) => covers(t, x)));
+    });
+    const after = [...commitFiles].filter(([sha]) => !sha.startsWith(head) && !head.startsWith(sha) && gitOut(repo, ["merge-base", "--is-ancestor", head, sha]) !== null);
+    if (after.some(([, files]) => hits(files))) held.push(id);
+    else why.set(id, after.length ? `no adopted commit after round ${r.round} changes ${bare ? `${story}'s ${[...named].join(" or ")}` : want || `a file of ${story}`}` : `no adopted commit comes after round ${r.round}'s head ${head.slice(0, 12)}`);
+  }
+  return { held, why };
+}
+
+/**
+ * fixI (rev-F2 N-A), adopt only: the repository and the project folder's place in it ("app/"). repoFor
+ * wants `.git` in `.project-root` and stays that way (it guards branch sweeps); a project in a
+ * sub-folder of its repository is found the way `story-review files` finds it (pathContext, read
+ * from `.project-root` only, never from the current directory). prefix null: ask git from `repo`.
+ */
+function adoptRepo(dataDir) {
+  const r = repoFor(dataDir);
+  if (r) return { repo: r, prefix: null };
+  try { const c = pathContext(dataDir); if (c.root) return { repo: c.root, prefix: c.prefix ? `${c.prefix}/` : "" }; } catch { /* below */ }
+  return { repo: null, prefix: null };
+}
+
+/**
+ * `sprint fix-step adopt --story <id> --commits <a..b|sha,...> [--finding <id,...>] [--answer "<owner's words>"] [--title "<t>"]`:
+ * record fix work done outside the steps as a fix step, after the fact
+ * (status done, `adopted: true`), so the gates and the counts see it. A
+ * record verb: it never refuses (exit 0 with a note); only a usage error is exit 2.
+ * A finding is held only when an adopted commit fixed it (findingsFixedBy);
+ * the owner's `--answer` is the only override, and it is recorded.
+ */
+export async function fixStepAdopt(dataDir, o, { out = (s) => process.stdout.write(s) } = {}) {
+  if (!o.story || !isStoryId(o.story)) throw err(2, "adopt needs --story <S###>");
+  if (!o.commits) throw err(2, "adopt needs --commits <a..b> or <sha,sha,...>");
+  const notes = [];
+  const { repo, prefix } = adoptRepo(dataDir);
+  const shas = [];
+  if (!repo) notes.push("no project repository is known (.project-root): no commit can be read");
+  else {
+    for (const part of list(o.commits)) {
+      if (part.includes("..")) {
+        const r = gitOut(repo, ["rev-list", "--no-merges", "--reverse", part]);
+        if (r === null) { notes.push(`${part}: not a commit range in the repository`); continue; }
+        shas.push(...r.split("\n").filter(Boolean));
+      } else {
+        const r = gitOut(repo, ["rev-parse", "--verify", "--quiet", `${part}^{commit}`]);
+        if (r === null) { notes.push(`${part}: not a commit in the repository`); continue; }
+        shas.push(r.trim());
+      }
+    }
+  }
+  const uniq = [...new Set(shas)].slice(0, 500);
+  let events = [];
+  try { events = sprintWindow(dataDir); } catch { events = []; }
+  const already = adoptedShas(events);
+  const fresh = uniq.filter((s) => ![...already].some((a) => s.startsWith(a) || a.startsWith(s)));
+  if (uniq.length > fresh.length) notes.push(`${uniq.length - fresh.length} commit${uniq.length - fresh.length === 1 ? " was" : "s were"} adopted before`);
+  const asked = list(o.finding);
+  const held = findingsHeld(events, o.story);
+  const recs = stepFiles(dataDir);
+  // A finding another step holds stays with that step: the newest holder wins in findingsHeld,
+  // so taking it here would move it to this done step and quietly close an open one.
+  const live = asked.filter((id) => held.has(id) && !RELEASED.includes(clean(recs.get(held.get(id))?.fm?.status)));
+  if (live.length) notes.push(`${live.map((id) => `${id} stays with ${held.get(id)}`).join(", ")}: the commits are adopted without it`);
+  const candidates = asked.filter((id) => !live.includes(id));
+  if (!storyFile(dataDir, o.story)) notes.push(`${o.story} has no story file: the step is written all the same`);
+  if (!fresh.length) {
+    out([...notes.map((n) => `note: ${n}`), "nothing adopted"].join("\n") + "\n");
+    return { ok: true, adopted: 0 };
+  }
+  const sprint = runningSprint(dataDir) ?? { id: clean(parseFrontmatter(readIf(join(dataDir, "sprints", "current", "SPRINT.md")) ?? "").id) };
+  const subjects = repo ? fresh.map((s) => (gitOut(repo, ["show", "-s", "--format=%s", s]) ?? "").trim()) : [];
+  const commitFiles = new Map(repo ? fresh.map((s) => [s, (gitOut(repo, ["show", "--name-only", "--format=", s]) ?? "").split("\n").map((x) => x.trim()).filter(Boolean)]) : []);
+  const files = [...new Set([...commitFiles.values()].flat())];
+  // rev-E F1: hold a finding only when an adopted commit fixed it; else the owner's recorded words.
+  const answer = String(o.answer ?? "").trim();
+  let findings = candidates;
+  if (!answer && candidates.length) {
+    const { held, why } = await findingsFixedBy(dataDir, { story: o.story, repo, ids: candidates, commitFiles, prefix });
+    findings = held;
+    for (const [id, reason] of why) notes.push(`${id} is not held: ${reason}. The commits are adopted for the count of outside work; the finding stays open until a fix step holds it (\`sprint fix-step add --finding ${id}\`) or the owner's words close it (\`--answer "<their words>"\`)`);
+  } else if (answer && candidates.length) notes.push(`${candidates.join(", ")} held on the owner's words: "${answer.slice(0, 200)}"`);
+  const [id] = allocate(dataDir, 1);
+  const title = o.title || `adopted fix work (${fresh.length} commit${fresh.length === 1 ? "" : "s"})`;
+  const created = today();
+  const f = { story: o.story, title, from: "review", finding: findings.join(","), depends: [], touches: files.slice(0, 50), effort: "S", what: subjects.slice(0, 5).join("; ") || title };
+  let { text } = renderFix(f, id, created);
+  text = text.replace(/^status:.*$/m, "status: done");
+  if (!/^status:/m.test(text)) text = text.replace(/^---\r?\n/, "---\nstatus: done\n");
+  text = text.replace(/^(---\r?\n[\s\S]*?)(\r?\n---)/, (m, a, b) => `${a}\nadopted: true\nadopted_commits: [${fresh.map((s) => s.slice(0, 12)).join(", ")}]${b}`);
+  atomicWrite(join(dataDir, "spec", "steps", `${id}-${slug(title)}.md`), text);
+  const sf = storyFile(dataDir, o.story);
+  if (sf) {
+    const all = [...new Set([...storySteps(readIf(sf)), id])];
+    const r = spawnSync(process.execPath, [CLI, "story", "set-steps", o.story, all.join(","), "--data-dir", dataDir], { encoding: "utf8" });
+    if (r.status !== 0) notes.push(`not done, run it: shipyard-data story set-steps ${o.story} ${all.join(",")}`);
+  }
+  logEvent(dataDir, "patch_step_created", { sprint: sprint.id, step: id, task_id: id, story: o.story, feature: o.story, source: "review", finding: findings.join(",") || undefined, adopted: true, commits: fresh.map((s) => s.slice(0, 12)).join(","), via: "fix-step adopt" });
+  logEvent(dataDir, "fix_outside_adopted", { sprint: sprint.id, story: o.story, step: id, commits: fresh.map((s) => s.slice(0, 12)).join(","), findings: findings.join(","), ...(answer && findings.length ? { answer: answer.slice(0, 500) } : {}) });
+  const b = noteBudget(dataDir, { stage: "fix-step adopt" });
+  out([`${id}  ${o.story}  adopted ${fresh.length} commit${fresh.length === 1 ? "" : "s"} (${files.length} file${files.length === 1 ? "" : "s"})${findings.length ? `, holds ${findings.join(", ")}` : ""}: status done`, ...notes.map((n) => `note: ${n}`), ...(b ? [budgetLine(b)] : [])].join("\n") + "\n");
+  return { ok: true, adopted: fresh.length, step: id };
 }
 
 // ---------------------------------------------------------------- command line
@@ -419,12 +800,12 @@ function parseArgs(args) {
     else if (a.startsWith("--")) { const v = args[++i]; if (v === undefined) throw err(2, `${a} needs a value`); o[a.slice(2)] = v; }
     else throw err(2, `unknown argument "${a}"`);
   }
-  for (const k of Object.keys(o)) if (!["dry-run", "json", "cross-story", "story", "title", "from", "finding", "touches", "depends", "probe", "effort", "what", "input", "base", "head"].includes(k)) throw err(2, `unknown flag --${k}`);
+  for (const k of Object.keys(o)) if (!["dry-run", "json", "cross-story", "story", "title", "from", "finding", "touches", "depends", "probe", "effort", "what", "input", "base", "head", "commits", "answer"].includes(k)) throw err(2, `unknown flag --${k}`);
   return o;
 }
 
 const USAGE = {
-  "fix-step": "usage: sprint fix-step add --story <S###> --title \"<t>\" --from review|milestone|gap|journey [--finding <id>] [--touches a,b] [--depends P012,P013] [--probe \"<test command>\"] [--effort S|M|L|XL] [--what \"<text>\"] [--cross-story] [--dry-run] [--json]\n       sprint fix-step add --input <fixes.json> [--dry-run] [--json]\n       sprint fix-step outside [--base <sha>] [--json]   commits of the sprint that name no step\n",
+  "fix-step": "usage: sprint fix-step add --story <S###> --title \"<t>\" --from review|milestone|gap|journey|mutation [--finding <id>] [--touches a,b] [--depends P012,P013] [--probe \"<test command>\"] [--effort S|M|L|XL] [--what \"<text>\"] [--cross-story] [--dry-run] [--json]\n       sprint fix-step add --input <fixes.json> [--dry-run] [--json]\n       sprint fix-step outside [--base <sha>] [--json]   commits of the sprint that name no step\n       sprint fix-step adopt --story <S###> --commits <a..b|sha,sha> [--finding <id,...>] [--answer \"<owner's words>\"] [--title \"<t>\"]   record fix work done outside the steps as a done fix step; a finding is held only when an adopted commit after its round changes its file, or on the owner's words\n",
 };
 
 /** Router for `sprint fix-step|numbers|branch` (one dispatch line in shipyard-data.mjs). */
@@ -438,6 +819,7 @@ export async function main(dataDir, args = []) {
     if (!sub || sub === "--help" || sub === "-h") { process.stdout.write(USAGE["fix-step"]); return; }
     const o = parseArgs(more);
     if (sub === "add") return fixStepAdd(dataDir, o);
+    if (sub === "adopt") return await fixStepAdopt(dataDir, o);
     if (sub === "outside") {
       const u = unledgeredCommits(dataDir, { base: o.base, head: o.head });
       if (o.json) process.stdout.write(JSON.stringify(u) + "\n");

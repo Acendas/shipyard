@@ -22,6 +22,7 @@ import { logEvent } from "./_hook_lib.mjs";
 import { repoFor } from "./branches.mjs";
 import { projectScope } from "./verify-ledger.mjs";
 import { LOCK_FILES, resolveSessionIdentity, runningBeside } from "./skill-lock.mjs";
+import { mutationRunning, waitCode, waitLine } from "./mutation-record.mjs";
 
 /** Shipyard commands running in OTHER sessions on this project: their work in progress may be among the changed files. */
 export function othersWorkingHere(dataDir) {
@@ -34,7 +35,7 @@ export function othersWorkingHere(dataDir) {
 }
 
 function git(args, cwd) {
-  try { return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], timeout: 30000 }).replace(/\s+$/, ""); } catch { return null; }
+  try { return execFileSync("git", args, { maxBuffer: 256 * 1024 * 1024, cwd, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], timeout: 30000 }).replace(/\s+$/, ""); } catch { return null; }
 }
 
 /** { root, scope, tracked: [paths], untracked: [paths] } — paths relative to the repository root. */
@@ -60,6 +61,13 @@ function usage(msg) {
 export function main(dataDir, args = []) {
   const sub = args[0];
   const json = args.includes("--json");
+  // A mutant in a file is not a stray change: never listed as one, never stashed. Wait for the pass.
+  const running = ["list", "set-aside"].includes(sub) ? mutationRunning(dataDir) : null;
+  if (running) {
+    if (!json) process.stdout.write(`stray: ${waitLine(running)}\n`);
+    process.stderr.write(`shipyard-data stray: ${waitLine(running)}\n`);
+    process.exit(waitCode(running));
+  }
   const s = strayChanges(dataDir);
   if (!s) { process.stderr.write("shipyard-data stray: this data dir records no project repository\n"); process.exit(3); }
   if (sub === "list") {

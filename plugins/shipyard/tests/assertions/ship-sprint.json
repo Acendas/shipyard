@@ -1988,5 +1988,123 @@
     "dotall": true,
     "target": "ref:wave-decomposition.md",
     "why": "after 4.1 (fix-M5): finding 59."
+  },
+  {
+    "name": "plan61_endings_from_path_map",
+    "type": "contains",
+    "pattern": "Every unit and test step carries `endings:`, copied from the story's `## Paths` map",
+    "target": "ref:wave-decomposition.md",
+    "why": "plan61 P1: a third of one sprint's review fixes were states and endings the plan never gave a unit"
+  },
+  {
+    "name": "plan61_endings_missing_state_goes_to_discuss",
+    "type": "contains",
+    "pattern": "If a unit needs a state the map does not list, the map is wrong: add the row to the story through `/ship-discuss`",
+    "target": "ref:wave-decomposition.md",
+    "why": "plan61 P1: a third of one sprint's review fixes were states and endings the plan never gave a unit"
+  },
+  {
+    "name": "plan61_endings_in_return_contract",
+    "type": "contains",
+    "pattern": "`endings` \\(from the story's `## Paths`\\)",
+    "target": "ref:plan-shared-steps.md",
+    "why": "plan61 P1: a third of one sprint's review fixes were states and endings the plan never gave a unit"
+  },
+  {
+    "name": "plan61_endings_not_prose_in_unit_notes",
+    "type": "contains",
+    "pattern": "The endings it must reach are its `endings:` line, not prose.",
+    "target": "ref:task-tech-notes-template.md",
+    "why": "plan61 P1: a third of one sprint's review fixes were states and endings the plan never gave a unit"
+  },
+  {
+    "name": "plan61_sprint_end_not_only_milestone",
+    "type": "contains",
+    "pattern": "The sprint end is not the only milestone.",
+    "target": "ref:wave-decomposition.md",
+    "why": "plan61 P2: every story of a five-story sprint was reviewed at the end, because all had code in the last wave"
+  },
+  {
+    "name": "plan61_milestone_cost_named",
+    "type": "contains",
+    "pattern": "A milestone costs one build and one suite run, so place few",
+    "target": "ref:wave-decomposition.md",
+    "why": "plan61 P2: every story of a five-story sprint was reviewed at the end, because all had code in the last wave"
+  },
+  {
+    "name": "plan61_review_plan_check_named",
+    "type": "contains",
+    "pattern": "the plan score refuses a plan where no story can be reviewed before the last code wave \\(`review:`\\)",
+    "target": "ref:wave-decomposition.md",
+    "why": "plan61 P2: every story of a five-story sprint was reviewed at the end, because all had code in the last wave"
+  },
+  {
+    "name": "plan61_worked_example_carries_endings",
+    "type": "contains",
+    "pattern": "proves: \\[AC-1, AC-2, AC-3\\]\nendings: \\[\"Lines in the cart\", \"A region with a tax rule\", \"An empty cart\"\\]",
+    "target": "ref:wave-decomposition.md",
+    "why": "plan61 P1: a planner copies the worked example, so the example carries the field"
+  },
+  {
+    "name": "planB_contract_review_step",
+    "type": "contains",
+    "pattern": "One\\ think\\-tier\\ `shipyard\\-spec\\-reviewer`\\ per\\ story\\ group,\\ all\\ in\\ one\\ message",
+    "target": "ref:plan-mode.md",
+    "why": "planB: one real sprint's review found plan gaps, staged test subjects and weak tests the plan could have caught"
+  },
+  {
+    "name": "planB_contract_review_record",
+    "type": "contains",
+    "pattern": "shipyard\\-data\\ sprint\\ contract\\-review\\ record\\ \\-\\-story\\ <id>\\ \\-\\-returns\\ <file>",
+    "target": "ref:plan-mode.md",
+    "why": "planB: one real sprint's review found plan gaps, staged test subjects and weak tests the plan could have caught"
+  },
+  {
+    "name": "planB_contract_review_return_shape",
+    "type": "contains",
+    "pattern": "GAP\\ staging:\\ <AC\\-n:\\ its\\ test\\ step\\ does\\ not\\ say\\ how\\ the\\ Given\\ is\\ staged\\ for\\ real>",
+    "target": "ref:spec-validation.md",
+    "why": "planB: one real sprint's review found plan gaps, staged test subjects and weak tests the plan could have caught"
+  },
+  {
+    "name": "planB_contract_resolve_plan_or_reason",
+    "type": "contains",
+    "pattern": "contract\\-review\\ resolve\\ \\-\\-story\\ <id>\\ \\-\\-gap\\ <G\\#>\\ \\-\\-plan",
+    "target": "ref:spec-validation.md",
+    "why": "planB: one real sprint's review found plan gaps, staged test subjects and weak tests the plan could have caught"
+  },
+  {
+    "name": "planB_contract_owner_waiver",
+    "type": "contains",
+    "pattern": "\\-\\-accept\\ contract\\ \\-\\-story\\ <id>\\ \\-\\-answer",
+    "target": "ref:spec-validation.md",
+    "why": "planB: one real sprint's review found plan gaps, staged test subjects and weak tests the plan could have caught"
+  },
+  {
+    "name": "planB_test_step_stages_given",
+    "type": "contains",
+    "pattern": "Every\\ test\\ step\\ says\\ how\\ each\\ scenario's\\ Given\\ is\\ staged\\ for\\ real",
+    "target": "ref:wave-decomposition.md",
+    "why": "planB: one real sprint's review found plan gaps, staged test subjects and weak tests the plan could have caught"
+  },
+  {
+    "name": "planB_contract_problem_row",
+    "type": "contains",
+    "pattern": "\\|\\ `contract:`\\ \\|",
+    "target": "ref:wave-decomposition.md",
+    "why": "planB: one real sprint's review found plan gaps, staged test subjects and weak tests the plan could have caught"
+  },
+  {
+    "name": "planB_wiring_in_return_contract",
+    "type": "contains",
+    "pattern": "`wiring`\\ \\(each\\ real\\ entry\\ or\\ caller;\\ on\\ a\\ test\\ step,\\ how\\ each\\ Given\\ is\\ staged\\ for\\ real\\)",
+    "target": "ref:plan-shared-steps.md",
+    "why": "planB: one real sprint's review found plan gaps, staged test subjects and weak tests the plan could have caught"
+  },
+  {
+    "name": "gapD_infra_tag_suggestion_owner",
+    "type": "contains",
+    "pattern": "ask\\ it\\ once,\\ and\\ only\\ on\\ a\\ yes\\ run\\ the\\ `config\\ set\\ ac\\-marker\\-patterns`\\ it\\ prints",
+    "why": "gapD D1d: the scenario-tag setting is suggested at planning and set only on the owner's answer."
   }
 ]

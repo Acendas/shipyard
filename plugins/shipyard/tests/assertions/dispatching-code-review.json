@@ -44,7 +44,7 @@
     "name": "render_provenance_negation",
     "type": "contains",
     "pattern": "does not count as rendered",
-    "why": "v3.11.0 context-conflation fix: the render-before-ask rule must state the negative \u2014 Read results, subagent returns, dossier files, and SendMessage payloads are not 'shown to the user'. Anchors the same phrase check_render_before_ask requires. S016/P063: canonical text now lives in CANONICAL_STARTUP_RULES (bin/shipyard-context.mjs).",
+    "why": "v3.11.0 context-conflation fix: the render-before-ask rule must state the negative — Read results, subagent returns, dossier files, and SendMessage payloads are not 'shown to the user'. Anchors the same phrase check_render_before_ask requires. S016/P063: canonical text now lives in CANONICAL_STARTUP_RULES (bin/shipyard-context.mjs).",
     "target": "plugin:bin/shipyard-context.mjs"
   },
   {
@@ -62,7 +62,7 @@
   {
     "name": "ship_review_auto_fixes_routine_findings",
     "type": "contains",
-    "pattern": "Other \u2265 80 findings in `/ship-review`.*auto-fix by default",
+    "pattern": "Other ≥ 80 findings in `/ship-review`.*auto-fix by default",
     "dotall": true,
     "why": "The code-review capability must not tell /ship-review to ask the user for routine high-confidence findings."
   },
@@ -122,5 +122,180 @@
     "type": "contains",
     "target": "agent:shipyard-code-reviewer",
     "pattern": "find its callers"
+  },
+  {
+    "name": "r1_sweep_list_from_cli",
+    "type": "contains",
+    "pattern": "shipyard-data story-review files <story>",
+    "why": "After 4.1.1, from a real five-story sprint with 140 review fixes: 24 fixes were lines round 1 had in its diff and did not report. The brief carries the story's own files as a sweep list, computed by the CLI."
+  },
+  {
+    "name": "r1_returns_saved_for_record",
+    "type": "contains",
+    "pattern": "--returns <file>,<file>",
+    "why": "After 4.1.1, from a real five-story sprint with 140 review fixes: the CLI reads READ/NOT_READ from the saved returns to store each round's coverage."
+  },
+  {
+    "name": "r1_no_findings_cap",
+    "type": "contains",
+    "pattern": "There is no cap on findings",
+    "why": "After 4.1.1, from a real five-story sprint with 140 review fixes: a cap turns a sweep back into a sample."
+  },
+  {
+    "name": "stale_post_task_gate_row_gone",
+    "type": "not_contains",
+    "pattern": "post-task gate",
+    "why": "No execute stage runs a per-step code review; the row named a gate that does not exist."
+  },
+  {
+    "name": "r1_code_reviewer_returns_read_lines",
+    "type": "contains",
+    "target": "agent:shipyard-code-reviewer",
+    "pattern": "NOT_READ: <path> \\(<reason>\\)",
+    "why": "After 4.1.1, from a real five-story sprint with 140 review fixes: each reviewer says what it opened, so a partial sweep is visible."
+  },
+  {
+    "name": "r1_code_reviewer_every_finding",
+    "type": "contains",
+    "target": "agent:shipyard-code-reviewer",
+    "pattern": "not a\\s+selection",
+    "why": "After 4.1.1, from a real five-story sprint with 140 review fixes: the reviewer reports every finding at or above its floor."
+  },
+  {
+    "name": "r2_later_round_reads_fix_diff",
+    "type": "contains",
+    "target": "agent:shipyard-code-reviewer",
+    "pattern": "confirm each prior finding is fixed[\\s\\S]*read the fix diff in full",
+    "why": "After 4.1.1, from a real five-story sprint with 140 review fixes: 19 fixes were regressions written by fix code; a later round reads the fix diff and confirms the prior findings."
+  },
+  {
+    "name": "r4_one_fix_path_in_wave",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "story-review fixes <story> --probe",
+    "why": "After 4.1.1, from a real five-story sprint with 140 review fixes: none of the 140 fixes went through a fix step; the one path is story-review fixes then sprint fix-step add."
+  },
+  {
+    "name": "r4_fix_builder_name",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "named `fix-<story>-<step>`",
+    "why": "The agent-ledger hook routes a fix- name to the full builder and keeps it in the ledger."
+  },
+  {
+    "name": "r4_no_outside_tooling",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "never the project's own planning tools",
+    "why": "After 4.1.1, from a real five-story sprint with 140 review fixes: a consult moved every review fix into the project's own plan tooling and a home-made build queue."
+  },
+  {
+    "name": "r4_budget_is_a_count",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "never moves fix work out of the step list",
+    "why": "After 4.1.1, from a real five-story sprint with 140 review fixes: the spent budget (19 of 10) was the reason given for leaving the ledger."
+  },
+  {
+    "name": "r3_confirming_round",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "A fix is confirmed on its own diff",
+    "why": "After 4.1.1, from a real five-story sprint with 140 review fixes: a story was settled on its disposition alone; a fix-step disposition now waits for a confirming round."
+  },
+  {
+    "name": "r4_sprint_end_reaches_fix_wave",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-sprint-complete.md",
+    "pattern": "cursor advance execute sprint_refactor`[\\s\\S]{0,200}wave_<N>_dispatch",
+    "why": "sprint_code_review has no edge to a wave; the fix-only wave is reached through sprint_refactor (probed live)."
+  },
+  {
+    "name": "r4_sprint_end_one_path",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-sprint-complete.md",
+    "pattern": "One path for a review finding, here too",
+    "why": "After 4.1.1, from a real five-story sprint with 140 review fixes: the sprint-end review had no defined fix builder, name or probe."
+  },
+  {
+    "name": "join61_endings_in_sweep_brief",
+    "type": "contains",
+    "pattern": "\\|\\ `Endings\\ to\\ check:`\\ \\|",
+    "target": "SKILL.md",
+    "why": "After 4.1.1: a step's endings reach the reviewers through story-review files; without the line no reviewer checks them"
+  },
+  {
+    "name": "join61_endings_in_reviewer_body",
+    "type": "contains",
+    "pattern": "Each\\ line\\ under\\ `Endings\\ to\\ check:`\\ is\\ a",
+    "target": "agent:shipyard-code-reviewer",
+    "why": "After 4.1.1: a step's endings reach the reviewers through story-review files; without the line no reviewer checks them"
+  },
+  {
+    "name": "reviewB_kind_class_in_code_body",
+    "type": "contains",
+    "target": "agent:shipyard-code-reviewer",
+    "pattern": "class:\\ <slug:\\ the\\ kind\\ of\\ bug",
+    "why": "After 4.1.1 (reviewB): a finding class that repeats becomes a rule proposal; only the owner's recorded word adds it"
+  },
+  {
+    "name": "reviewB_flag_the_class",
+    "type": "contains",
+    "target": "agent:shipyard-code-reviewer",
+    "pattern": "flag\\ the\\ class,\\ not\\ one\\ line",
+    "why": "After 4.1.1 (reviewB): a finding class that repeats becomes a rule proposal; only the owner's recorded word adds it"
+  },
+  {
+    "name": "reviewB_test_never_tidy",
+    "type": "contains",
+    "target": "agent:shipyard-code-reviewer",
+    "pattern": "checks\\ nothing\\ is\\ always",
+    "why": "After 4.1.1 (reviewB): 49 of 140 real review fixes were tidying; tidy findings are batched into one step per story after the defect steps"
+  },
+  {
+    "name": "reviewB_fix_diff_check_row",
+    "type": "contains",
+    "pattern": "\\|\\ `Fix\\ diff\\ check:`\\ \\|",
+    "why": "After 4.1.1 (reviewB): 19 regressions were caused by fixes in code no test reached; only reading the fix diff beyond each finding finds them"
+  },
+  {
+    "name": "reviewB_fix_beyond_finding_code",
+    "type": "contains",
+    "target": "agent:shipyard-code-reviewer",
+    "pattern": "what\\ it\\ changed\\ beyond\\ its\\ finding",
+    "why": "After 4.1.1 (reviewB): 19 regressions were caused by fixes in code no test reached; only reading the fix diff beyond each finding finds them"
+  },
+  {
+    "name": "reviewB_done_by_eye_row_code",
+    "type": "contains",
+    "pattern": "\\|\\ `Done\\ by\\ eye:`\\ \\|",
+    "why": "After 4.1.1 (reviewB): six late finds were done-list items no reader caught; the CLI checks what a machine can, the rest reaches the reviewer as by-eye lines"
+  },
+  {
+    "name": "reviewB_tidy_step_after_defects_code",
+    "type": "contains",
+    "pattern": "one\\ tidy\\ step\\ per\\ story\\ after\\ them",
+    "why": "After 4.1.1 (reviewB): 49 of 140 real review fixes were tidying; tidy findings are batched into one step per story after the defect steps"
+  },
+  {
+    "name": "fixG_not_reproduced_return",
+    "type": "contains",
+    "target": "plugin:agents/shipyard-code-reviewer.md",
+    "pattern": "NOT_REPRODUCED: <id>",
+    "why": "review of round B: a prior finding a later round cannot reproduce is said in the return, so the CLI can close it with --via no_change"
+  },
+  {
+    "name": "fixG_not_reproduced_skill",
+    "type": "contains",
+    "target": "plugin:skills/dispatching-code-review/SKILL.md",
+    "pattern": "`NOT_REPRODUCED: <id>`",
+    "why": "review of round B: the playbook names the line the CLI reads"
+  },
+  {
+    "name": "fixG_tidy_allow_list",
+    "type": "contains",
+    "target": "plugin:agents/shipyard-code-reviewer.md",
+    "pattern": "`tidy` is only for concern `patterns`",
+    "why": "review of round B: tidy is an allow-list; a reviewer's kind: tidy on any other concern is read as a defect"
   }
 ]

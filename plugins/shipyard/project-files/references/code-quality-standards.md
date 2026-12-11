@@ -14,6 +14,11 @@ implementing (gated on task effort — see `dispatching-task-loop`'s Inputs).
 `### Verify` half instead of re-stating it. Don't fork a second copy of either
 half into either agent file — edit here, both sides pick it up.
 
+**The rubric.** A line `<!-- rubric: <id> verified|draft -->` marks the bullet
+below it as a rule every builder gets (`shipyard-data rubric`, `bin/rubric.mjs`),
+by that id; the code reviewer cites the same id. Verified is a must, draft a
+warning. Keep 5 to 8 marked bullets per kind (`rb-code-`, `rb-tests-`, `rb-ui-`).
+
 **Self-gate per dimension.** Apply a dimension only to the code that actually
 touches it — an `observability` construct has nothing to say about a pure
 data-transform with no boundary to log; a `security` construct has nothing to
@@ -79,6 +84,9 @@ agent for how findings get scored and routed.
   recheck under the lock, or use an atomic primitive.
 - Close every resource you open (file handles, sockets, subprocess pipes) via
   the language's scoped/`with`/`try-finally` idiom; don't rely on GC.
+<!-- rubric: rb-code-closed-set-exhaustive verified -->
+- Handle every case of a closed set (a sealed type, an enum, a fixed list of
+  states) in its own arm, with no catch-all `else` that hides a new case.
 - Use the operator the language actually needs (no `=` where `==` is meant, no
   `&` where `&&` is meant), and watch for implicit type coercion, timezone
   math, integer overflow, and float equality at boundaries.
@@ -97,6 +105,7 @@ agent for how findings get scored and routed.
 ## silent-failures
 
 ### Construct
+<!-- rubric: rb-code-no-silent-failure verified -->
 - Never leave a catch/except block empty or pass-only — log it or re-raise
   with the original cause attached (`raise ... from`, a wrapped exception, or
   the language's equivalent).
@@ -116,12 +125,18 @@ agent for how findings get scored and routed.
 ## patterns
 
 ### Construct
+<!-- rubric: rb-code-placement draft -->
+- Put each type, file and helper where the project's rules place it (layer,
+  module, test fixtures); a rule file named on your brief outranks habit.
 - Read `.claude/rules/project-*.md` and `.claude/rules/learnings/*.md` (if
   present) before writing — the project's own conventions outrank your own
   preference.
 - Match the surrounding code's naming, and check whether a nearby function
   already does this before writing a new one (see the simplicity ladder
   below).
+<!-- rubric: rb-code-no-literal-where-token draft -->
+- Take a colour, size, spacing or text from the project's tokens or resources
+  when one exists; never paste its value as a literal.
 - Name constants instead of embedding magic numbers/strings; remove dead or
   commented-out code before you commit it rather than leaving it "just in
   case."
@@ -151,12 +166,28 @@ agent for how findings get scored and routed.
 ## tests
 
 ### Construct
+<!-- rubric: rb-tests-then-asserted verified -->
+- Assert every `Then` by its value on something observable from outside (a
+  screen, a stored row, a message sent), labelled with its scenario id.
 - Write an assertion for every acceptance criterion that checks real
   behavior, not just "it didn't throw."
+<!-- rubric: rb-tests-given-staged verified -->
+- Stage each `Given` for real: reach the starting state through the same entry
+  and wiring the app uses, never by setting a field by hand.
 - Cover the edge cases the AC implies — empty input, max bounds, error
   paths — not only the happy path.
+<!-- rubric: rb-tests-real-wiring verified -->
 - Assert on observable behavior, not internal implementation details, and
   don't mock away the integration the test exists to prove.
+<!-- rubric: rb-tests-one-scenario-once verified -->
+- Prove each scenario once, in one test at one level; scenarios that share a
+  `Given` share a test (a table when only the values differ).
+<!-- rubric: rb-tests-no-restating verified -->
+- Take expected values from the spec, never from the code under test: no test
+  that restates the code or reads its own constant back.
+<!-- rubric: rb-tests-shared-fixtures verified -->
+- Keep shared doubles, builders and stages in one place (the project's test
+  fixtures), not a copy per test file.
 
 ### Verify
   - Missing critical-path coverage (touched function with no test).
@@ -170,6 +201,9 @@ agent for how findings get scored and routed.
 ## observability
 
 ### Construct
+<!-- rubric: rb-code-refusal-logged verified -->
+- Log a refusal (rejected input, a refused action, a dropped result) as well
+  as showing it, so the reason can be found later.
 - Log at error boundaries with enough context to act on it — and never log
   raw PII or secrets.
 - Add a metric for any new code path a human will want to watch in
@@ -211,6 +245,27 @@ project is used by more than one user or process at once.
   - Per-process state that must be shared (sessions, rate limits, counters,
     locks).
   - A `shortcut:` comment is read as in §patterns ▸ Verify.
+
+## ui
+
+Screens and controls. Applies only to code that draws something a person sees.
+
+### Construct
+<!-- rubric: rb-ui-states verified -->
+- Draw every state the screen can be in: loading, empty, error and the normal
+  one, each reachable and each with words a person understands.
+<!-- rubric: rb-ui-accessible-name verified -->
+- Give every control an accessible name that matches its visible label, and a
+  focus order that follows the reading order.
+<!-- rubric: rb-ui-fits-container draft -->
+- Fit the content in its container at every supported size and with the longest
+  text; nothing clipped, cut or overlapping.
+
+### Verify
+  - A screen state with no drawing (no loading, empty or error view).
+  - A control with no accessible name, or a name unlike its label; focus that
+    skips or jumps.
+  - Text or content clipped, cut or overlapping at a supported size.
 
 ## simplicity
 

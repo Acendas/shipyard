@@ -66,5 +66,87 @@
     "type": "contains",
     "pattern": "dispatch_model_resolved",
     "why": "S003 AC-9: the wrapper (not the resolver) logs the resolution."
+  },
+  {
+    "name": "r1_sweep_list_from_cli",
+    "type": "contains",
+    "pattern": "shipyard-data story-review files <story>",
+    "why": "After 4.1.1, from a real five-story sprint with 140 review fixes: the gap analyst sweeps the story's own files and, in a later round, the fix diff."
+  },
+  {
+    "name": "r1_gap_analyst_returns_read_lines",
+    "type": "contains",
+    "target": "agent:shipyard-gap-analyst",
+    "pattern": "NOT_READ: <path> \\(<reason>\\)",
+    "why": "After 4.1.1, from a real five-story sprint with 140 review fixes: each reviewer says what it opened."
+  },
+  {
+    "name": "r2_gap_analyst_later_round",
+    "type": "contains",
+    "target": "agent:shipyard-gap-analyst",
+    "pattern": "Prior findings:",
+    "why": "A later round is told what the earlier one found."
+  },
+  {
+    "name": "join61_endings_in_sweep_brief",
+    "type": "contains",
+    "pattern": "\\|\\ `Endings\\ to\\ check:`\\ \\|",
+    "target": "SKILL.md",
+    "why": "After 4.1.1: a step's endings reach the reviewers through story-review files; without the line no reviewer checks them"
+  },
+  {
+    "name": "join61_endings_in_reviewer_body",
+    "type": "contains",
+    "pattern": "Each\\ line\\ under\\ `Endings\\ to\\ check:`\\ is\\ a",
+    "target": "agent:shipyard-gap-analyst",
+    "why": "After 4.1.1: a step's endings reach the reviewers through story-review files; without the line no reviewer checks them"
+  },
+  {
+    "name": "reviewB_kind_class_in_gap_body",
+    "type": "contains",
+    "target": "agent:shipyard-gap-analyst",
+    "pattern": "kind:\\ <defect\\|tidy>",
+    "why": "After 4.1.1 (reviewB): 49 of 140 real review fixes were tidying; tidy findings are batched into one step per story after the defect steps"
+  },
+  {
+    "name": "reviewB_done_by_eye_in_gap_body",
+    "type": "contains",
+    "target": "agent:shipyard-gap-analyst",
+    "pattern": "Done\\ by\\ eye:",
+    "why": "After 4.1.1 (reviewB): six late finds were done-list items no reader caught; the CLI checks what a machine can, the rest reaches the reviewer as by-eye lines"
+  },
+  {
+    "name": "reviewB_fix_beyond_finding_gap",
+    "type": "contains",
+    "target": "agent:shipyard-gap-analyst",
+    "pattern": "what\\ it\\ changed\\ beyond\\ its\\ finding",
+    "why": "After 4.1.1 (reviewB): 19 regressions were caused by fixes in code no test reached; only reading the fix diff beyond each finding finds them"
+  },
+  {
+    "name": "reviewB_done_by_eye_row_gap",
+    "type": "contains",
+    "pattern": "\\|\\ `Done\\ by\\ eye:`\\ \\|",
+    "why": "After 4.1.1 (reviewB): six late finds were done-list items no reader caught; the CLI checks what a machine can, the rest reaches the reviewer as by-eye lines"
+  },
+  {
+    "name": "fixG_not_reproduced_return",
+    "type": "contains",
+    "target": "plugin:agents/shipyard-gap-analyst.md",
+    "pattern": "NOT_REPRODUCED: <id>",
+    "why": "review of round B: a prior finding a later round cannot reproduce is said in the return, so the CLI can close it with --via no_change"
+  },
+  {
+    "name": "fixG_not_reproduced_skill",
+    "type": "contains",
+    "target": "plugin:skills/dispatching-gap-analysis/SKILL.md",
+    "pattern": "`NOT_REPRODUCED: <id>`",
+    "why": "review of round B: the playbook names the line the CLI reads"
+  },
+  {
+    "name": "fixG_gaps_are_defects",
+    "type": "contains",
+    "target": "plugin:agents/shipyard-gap-analyst.md",
+    "pattern": "Every gap classification is a defect for the CLI",
+    "why": "review of round B: a gap is missing or wrong behaviour, never tidy"
   }
 ]

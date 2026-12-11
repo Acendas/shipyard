@@ -25,7 +25,8 @@ Each scenario carries one **level tag** next to its id, and its test is written 
 
 - Tests that only check "the port/collaborator was called" (interaction-only), dependency-injection or wiring tests, and coverage padding.
 - A second test for a behaviour already proven at another level.
-- **The delete test:** if deleting the production line would not turn the test red, the test does not get to exist. The builder's mutation check (break the line on purpose, watch red, restore) is this rule run by hand: break each outcome channel of a journey on purpose before shipping. A code-first step cannot run it; the delete test is then checked by the reviewer's `tests` concern.
+- **The delete test:** if deleting the production line would not turn the test red, the test does not get to exist. The builder's mutation check (break the line on purpose, watch red, restore) is this rule run by hand: break each outcome channel of a journey on purpose before shipping. A code-first step cannot run it; at the story's review point the CLI runs it instead (`shipyard-data mutation run`: a few changed code lines, one at a time, never a comment), and a survivor is a fix step for the test, confirmed by `mutation recheck`. The reviewer's `tests` concern checks the rest.
+- **Stage the Given for real:** a test drives the real entry or wiring its step names in `wiring:` (the entry that builds the screen, the caller that passes the value), never a rig that stands in for it.
 
 ## Few tests, full assertions: group on setup
 

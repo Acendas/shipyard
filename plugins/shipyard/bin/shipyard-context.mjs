@@ -54,6 +54,7 @@ import { acquireLock, checkLock, resolveSessionIdentity } from "./skill-lock.mjs
 import { readEvents, activeTime } from "./event-report.mjs";
 import { readCursor } from "./cursor-cli.mjs";
 import { dirtyTreeLines } from "./readiness-check.mjs";
+import { mutationRunning, waitCode, waitLine } from "./mutation-record.mjs";
 import { ensureInitializedDataDir, renderOnboardingLines } from "./init-data.mjs";
 import { mainBranchMessage, mainBranchProblem } from "./main-branch.mjs";
 import { readQueue as readDiscussQueue, summarize as summarizeDiscussQueue } from "./discuss-queue.mjs";
@@ -1152,9 +1153,10 @@ function main() {
         const base = wt.split(/[\\/]/).pop() || "";
         if (!base.startsWith("wt-")) continue;
         const status = spawnSync("git", ["-C", wt, "status", "--porcelain"], {
-          encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+          encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 256 * 1024 * 1024,
         });
-        if (status.status === 0 && status.stdout.trim().length > 0) {
+        // rev-E F2: an output git could not finish (status null: a buffer or a signal) is not clean.
+        if (status.status === null || (status.status === 0 && status.stdout.trim().length > 0)) {
           out(wt);
         }
       }
@@ -1176,6 +1178,13 @@ function main() {
         process.stdout.write(`check-dirty-tree: the working tree could not be read (${why}); it is not known to be clean. Stop here: do not commit or start the next step. Run \`git status\` to see why, fix it, and run this again.\n`);
         process.exit(3);
       };
+      // A mutant may be in a file while a mutation pass runs: not the step's residue, and not clean.
+      // On stdout (callers read stdout: never empty here), exit 75: run again when it ends.
+      const running = sd ? mutationRunning(sd) : null;
+      if (running) {
+        process.stdout.write(`check-dirty-tree: ${waitLine(running)}\n`);
+        process.exit(waitCode(running));
+      }
       let projectRoot;
       try {
         projectRoot = getProjectRoot();

@@ -4482,9 +4482,9 @@
   {
     "name": "findings_fixed_in_sprint",
     "type": "contains",
-    "pattern": "severity: low",
+    "pattern": "only tidy findings go to the backlog as a bug story on the run's own say",
     "target": "ref:pipeline-wave.md",
-    "why": "defects found in the sprint are fixed in the sprint; only low severity may leave it"
+    "why": "defects found in the sprint are fixed in the sprint; only tidy findings may leave it without the owner (after the review of round B: a severity word the reviewer picks lowered the bar)"
   },
   {
     "name": "human_probe_deferred_to_review",
@@ -4947,8 +4947,8 @@
     "name": "milestone_green_owner_way_through",
     "type": "contains",
     "target": "ref:pipeline-sprint-complete.md",
-    "pattern": "milestone_green_accepted sprint=<id> reason=\\\"<their words>\\\"`, emitted only with the owner's own words",
-    "why": "4.1 review fix: the owner's way through, never emitted by the session on its own"
+    "pattern": "milestone accept --answer \\\"<their words>\\\"`, emitted only with the owner's own words",
+    "why": "4.1 review fix: the owner's way through, never emitted by the session on its own; rev-E F7: a verb with --answer, no longer an events emit"
   },
   {
     "name": "milestone_map_exit_meaning",
@@ -5446,5 +5446,273 @@
     "pattern": "`--from-here`",
     "target": "ref:pipeline-readiness.md",
     "why": "review 413 #6: a branch with commits of its own is not left behind"
+  },
+  {
+    "name": "fix_work_through_logcap",
+    "type": "contains",
+    "pattern": "Their\\ builds\\ and\\ tests\\ run\\ through\\ `shipyard\\-logcap\\ run`\\ \\(the\\ build\\ gate\\);\\ the\\ orchestrator\\ writes\\ no\\ queue,\\ slot\\ or\\ lock\\ script\\ of\\ its\\ own",
+    "why": "build61: on a real sprint the fix builds ran through a slot script the session wrote, around the build gate."
+  },
+  {
+    "name": "rungs_bound_to_rule_one",
+    "type": "contains",
+    "pattern": "\\*\\*Rungs\\ 2\\ to\\ 4\\ decide\\ only\\ what\\ rung\\ 1\\ leaves\\ open\\.\\*\\*",
+    "why": "4.1.0 let a consult move 140 review fixes to the project's own plan tools, on the reason 'patch budget spent (19/10)'."
+  },
+  {
+    "name": "budget_spent_never_a_reason",
+    "type": "contains",
+    "pattern": "\"The\\ fix\\ budget\\ is\\ spent\"\\ is\\ never\\ a\\ reason:\\ the\\ budget\\ is\\ a\\ number\\ to\\ show\\ \\(`shipyard\\-data\\ patch\\-budget`\\),\\ not\\ a\\ way\\ out\\.",
+    "why": "The budget is a count, not a stop."
+  },
+  {
+    "name": "task_dispatch_reads_rubric_open",
+    "type": "contains",
+    "pattern": "`shipyard\\-data\\ rubric\\ open\\ <TASK_ID>\\ \\-\\-data\\-dir\\ <SHIPYARD_DATA>`\\ reads\\ what\\ the\\ builder\\ wrote\\ with\\ `rubric=`\\ and\\ `endings=`",
+    "why": "The per-step gate reads the builder's own open items from CLI state."
+  },
+  {
+    "name": "remote_runner_brief_line",
+    "type": "contains",
+    "pattern": "add\\ the\\ line\\ `Runner:\\ push\\ first`\\ to\\ each\\ builder\\ brief",
+    "why": "B5: the dispatcher now writes it (dispatching-task-loop runner_push)."
+  },
+  {
+    "name": "join61_marked_fix_wave_runs_tests",
+    "type": "contains",
+    "pattern": "A\\ fix\\-only\\ wave\\ whose\\ heading\\ says\\ `\\(milestone\\)`\\ is\\ the\\ exception",
+    "target": "ref:pipeline-wave.md",
+    "why": "After 4.1.1: a red milestone's fix lands in a wave marked (milestone); its build and tests must run, or the story's review waits for the sprint's end"
+  },
+  {
+    "name": "planB_review_point_order",
+    "type": "contains",
+    "pattern": "done\\ list\\ \\(mechanical\\)\\ →\\ mutation\\ on\\ budget\\ \\(shipyard\\-data\\ mutation\\ run\\ \\-\\-story\\ <id>\\)",
+    "why": "planB: one real sprint's review found plan gaps, staged test subjects and weak tests the plan could have caught"
+  },
+  {
+    "name": "planB_mutation_before_round_1",
+    "type": "contains",
+    "pattern": "Mutation\\ runs\\ before\\ round\\ 1,\\ never\\ beside\\ it",
+    "why": "planB: one real sprint's review found plan gaps, staged test subjects and weak tests the plan could have caught"
+  },
+  {
+    "name": "planB_mutation_cli_in_sprint_refactor",
+    "type": "contains",
+    "pattern": "run\\ `shipyard\\-data\\ mutation\\ run\\ \\-\\-story\\ <id>`\\ before\\ the\\ refactor\\ agent\\ starts",
+    "target": "ref:pipeline-sprint-complete.md",
+    "why": "planB: one real sprint's review found plan gaps, staged test subjects and weak tests the plan could have caught"
+  },
+  {
+    "name": "planB_survivor_is_test_fix_step",
+    "type": "contains",
+    "pattern": "shipyard\\-data\\ mutation\\ fixes\\ \\-\\-story\\ <id>\\ \\-\\-out\\ <file>",
+    "target": "ref:pipeline-sprint-complete.md",
+    "why": "planB: one real sprint's review found plan gaps, staged test subjects and weak tests the plan could have caught"
+  },
+  {
+    "name": "planB_refactor_agent_no_own_mutation",
+    "type": "contains",
+    "pattern": "no\\ mutation\\ check\\ of\\ its\\ own:\\ the\\ CLI\\ ran\\ it\\ above",
+    "target": "ref:pipeline-sprint-complete.md",
+    "why": "planB: one real sprint's review found plan gaps, staged test subjects and weak tests the plan could have caught"
+  },
+  {
+    "name": "reviewB_tidy_second_call",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "story\\-review\\ fixes\\ <story>\\ \\-\\-tidy",
+    "why": "After 4.1.1 (reviewB): 49 of 140 real review fixes were tidying; tidy findings are batched into one step per story after the defect steps"
+  },
+  {
+    "name": "reviewB_tidy_in_sprint_complete",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-sprint-complete.md",
+    "pattern": "\\-\\-tidy\\ \\-\\-probe",
+    "why": "After 4.1.1 (reviewB): 49 of 140 real review fixes were tidying; tidy findings are batched into one step per story after the defect steps"
+  },
+  {
+    "name": "reviewB_nothing_dropped",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "names\\ any\\ finding\\ of\\ the\\ round\\ no\\ fix\\ step\\ holds\\ yet",
+    "why": "After 4.1.1 (reviewB): 49 of 140 real review fixes were tidying; tidy findings are batched into one step per story after the defect steps"
+  },
+  {
+    "name": "reviewB_test_check_think_tier",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "It\\ runs\\ at\\ the\\ think\\ tier:\\ `shipyard\\-data\\ resolve\\-model\\ think`",
+    "why": "After 4.1.1 (reviewB): one tester reading only the test files caught 4 of 10 late finds that three code-reviewer shapes missed; a second run of the same reviewer caught 0"
+  },
+  {
+    "name": "reviewB_test_check_findings_defect",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "Every\\ finding\\ is\\ a\\ defect:\\ it\\ goes\\ back\\ to\\ the\\ still\\-warm\\ test\\ builder",
+    "why": "After 4.1.1 (reviewB): one tester reading only the test files caught 4 of 10 late finds that three code-reviewer shapes missed; a second run of the same reviewer caught 0"
+  },
+  {
+    "name": "reviewB_round1_tester",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "in\\ round\\ 1,\\ beside\\ it,\\ ONE\\ tester",
+    "why": "After 4.1.1 (reviewB): one tester reading only the test files caught 4 of 10 late finds that three code-reviewer shapes missed; a second run of the same reviewer caught 0"
+  },
+  {
+    "name": "reviewB_done_list_on_record",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "story\\-review\\ done\\-list\\ <story>",
+    "why": "After 4.1.1 (reviewB): six late finds were done-list items no reader caught; the CLI checks what a machine can, the rest reaches the reviewer as by-eye lines"
+  },
+  {
+    "name": "reviewB_confirm_after_open_steps",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "every defect of that round is held by a fix step that is `done`",
+    "why": "After 4.1.1 (reviewB), tightened by the review of round B: a round confirms only on a real commit after the awaited head with every defect's fix step done; a forged or same head confirmed nothing yet settled the story"
+  },
+  {
+    "name": "reviewB_no_per_unit_runs",
+    "type": "not_contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "tester (?:runs|builds) (?:the )?tests",
+    "why": "The owner's rule, confirmed by the replay (1 of 93): the tester runs nothing"
+  },
+  {
+    "name": "joinB_wave_per_story_order",
+    "type": "contains",
+    "target": "ref:pipeline-wave.md",
+    "pattern": "\\(2\\)\\ mutation\\ on\\ budget,\\ `shipyard\\-data\\ mutation\\ run\\ \\-\\-story\\ <story>`",
+    "why": "joinB: item 3b names the same per-story order as SKILL.md Step 4: done list, mutation, round 1, defect fixes, one tidy step, confirming round"
+  },
+  {
+    "name": "joinB_wave_mutation_before_round_1",
+    "type": "contains",
+    "target": "ref:pipeline-wave.md",
+    "pattern": "before\\ round\\ 1\\ and\\ never\\ beside\\ it",
+    "why": "joinB: no reviewer reads a mutated file"
+  },
+  {
+    "name": "joinB_wave_one_call_tidy",
+    "type": "contains",
+    "target": "ref:pipeline-wave.md",
+    "pattern": "one\\ call\\ writes\\ the\\ defect\\ steps\\ and\\ ONE\\ tidy\\ step\\ that\\ depends\\ on\\ them",
+    "why": "joinB: the tidy step is written in the same file as the defects it waits for"
+  },
+  {
+    "name": "joinB_wave_restore_verb",
+    "type": "contains",
+    "target": "ref:pipeline-wave.md",
+    "pattern": "shipyard\\-data\\ mutation\\ restore",
+    "why": "joinB: a stopped run's journal has a documented verb"
+  },
+  {
+    "name": "joinB_skill_per_story_order",
+    "type": "contains",
+    "target": "skill",
+    "pattern": "done\\ list\\ \\(mechanical\\)\\ →\\ mutation\\ on\\ budget",
+    "why": "joinB: SKILL.md and pipeline-wave.md say the same order"
+  },
+  {
+    "name": "fixG_accepted_needs_answer",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "`accepted` only with the owner's words",
+    "why": "review of round B: an unattended run accepted a defect on its own say; the CLI now refuses accepted without --answer"
+  },
+  {
+    "name": "fixG_no_change_path",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "--via no_change --finding <id>",
+    "why": "review of round B: a finding the next round cannot reproduce needs a way forward that is not a person"
+  },
+  {
+    "name": "fixG_overruled_approve",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "is stored as overruled and reads as changes",
+    "why": "review of round B: an approve over CLI-counted defects settled the story"
+  },
+  {
+    "name": "joinC_readers_wait_for_mutation",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-sprint-complete.md",
+    "pattern": "`story-review files`, `stray`, `shipyard-context check-dirty-tree` and `verify-wave-integrated` also exit 75",
+    "why": "joinC: a reader that ran while a mutant sat in a file stashed or reviewed the mutant; the CLI now waits with 75 and the skill must say run again"
+  },
+  {
+    "name": "joinC_box_resumes",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-sprint-complete.md",
+    "pattern": "the next `run` or `recheck` picks up the rest, it does not start again",
+    "why": "joinC: a pass stopped at its 8-minute box records the not-run count; restarting would spend the budget on the same mutants"
+  },
+  {
+    "name": "joinC_box_wave",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "a pass stopped by its 8-minute box says `N not run`: run it again, it picks up the rest",
+    "why": "joinC: same rule at the per-story boundary"
+  },
+  {
+    "name": "joinC_survivor_until_recheck",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "a survivor stays a finding in every later round until `mutation recheck` kills it",
+    "why": "rev-mutation finding 6: a survivor's fix step was never confirmed by a recheck; the CLI now keeps it open until killed or accepted by the owner"
+  },
+  {
+    "name": "gapD_fix_outside_adopt_verb",
+    "type": "contains",
+    "pattern": "`shipyard\\-data\\ sprint\\ fix\\-step\\ adopt\\ \\-\\-story\\ <id>\\ \\-\\-commits\\ <shas>`: a confirming round counts such commits and the story does not settle until they are adopted\\. `\\-\\-finding <id>` holds a finding only when an adopted commit after its round changes its file",
+    "why": "gapD D2: in a real sprint 0 of 140 review fixes went through fix-step add; the session wrote them outside the steps after a consult ruled the budget spent, and no check saw them. rev-E F1: --finding is not suggested blindly; it holds only a finding a commit really fixed."
+  },
+  {
+    "name": "gapD_budget_never_a_reason_kept",
+    "type": "contains",
+    "pattern": "\"The\\ fix\\ budget\\ is\\ spent\"\\ is\\ never\\ a\\ reason",
+    "why": "gapD D2: in a real sprint 0 of 140 review fixes went through fix-step add; the session wrote them outside the steps after a consult ruled the budget spent, and no check saw them."
+  },
+  {
+    "name": "gapD_journeys_at_milestone",
+    "type": "contains",
+    "pattern": "\\*\\*Journeys\\ run\\ here\\ too:\\*\\*\\ the\\ run\\ includes\\ `test_commands\\.e2e`\\ after\\ the\\ unit\\ tier",
+    "why": "gapD D3: in a real sprint the only defect a test run would have caught early sat in a journey suite that first ran at the sprint's end."
+  },
+  {
+    "name": "gapD_journeys_gate_review",
+    "type": "contains",
+    "pattern": "a\\ story\\ is\\ green\\ for\\ its\\ review\\ only\\ when\\ its\\ journeys\\ ran\\ green",
+    "why": "gapD D3: in a real sprint the only defect a test run would have caught early sat in a journey suite that first ran at the sprint's end."
+  },
+  {
+    "name": "fixE_mutation_off_by_default_skill",
+    "type": "contains",
+    "pattern": "Mutation\\ is\\ off\\ by\\ default\\ \\(`execution\\.mutants_per_story:\\ 0`,\\ experimental\\)\\ and\\ runs\\ only\\ when\\ the\\ project\\ turned\\ it\\ on",
+    "why": "fixE: mutation is off by default and experimental until a clean run on a real project; the skill must not tell the session to run it when the project did not turn it on"
+  },
+  {
+    "name": "fixE_mutation_off_by_default_wave",
+    "type": "contains",
+    "pattern": "default\\ 0\\ =\\ off:\\ run\\ only\\ when\\ the\\ project\\ turned\\ it\\ on",
+    "target": "ref:pipeline-wave.md",
+    "why": "fixE: mutation is off by default and experimental until a clean run on a real project; the skill must not tell the session to run it when the project did not turn it on"
+  },
+  {
+    "name": "fixE_mutation_off_by_default_sprint_complete",
+    "type": "contains",
+    "pattern": "\\(default\\ 0,\\ off;\\ experimental:\\ run\\ only\\ when\\ the\\ project\\ turned\\ it\\ on\\)",
+    "target": "ref:pipeline-sprint-complete.md",
+    "why": "fixE: mutation is off by default and experimental until a clean run on a real project; the skill must not tell the session to run it when the project did not turn it on"
+  },
+  {
+    "name": "fixE_no_default_6_wave",
+    "type": "not_contains",
+    "pattern": "default\\ 6,\\ 0\\ off",
+    "target": "ref:pipeline-wave.md",
+    "why": "fixE: mutation is off by default and experimental until a clean run on a real project; the skill must not tell the session to run it when the project did not turn it on"
   }
 ]

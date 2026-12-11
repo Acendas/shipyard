@@ -9,8 +9,14 @@
  *
  *   record <S###> --verdict <approve|changes> [--spec <PASS|FINDINGS>] [--gaps <n>] [--head <sha>] [--sprint <id>] [--note "..."]
  *     → ledger entry in sprints/current/.story-reviews.json (CLI-owned) + event `story_reviewed`.
- *   disposition <S###> --via <patch_steps|bug_story|needs_attention|accepted> [--ids <id,id>] [--sprint <id>]
+ *   disposition <S###> --via <patch_steps|bug_story|needs_attention|accepted> [--ids <id,id>] [--answer "<owner's words>"] [--sprint <id>]
  *     → event `story_review_dispositioned` (a `changes` verdict is settled only once dispositioned).
+ *     `accepted`, and `bug_story` / `needs_attention` over defects the CLI counted, need the
+ *     owner's words (`--answer`): a defect leaves the sprint only on the owner's word.
+ *   disposition <S###> --via no_change --finding <id> --reason "<why>"
+ *     → a finding a later approving round could not reproduce (its return said
+ *       `NOT_REPRODUCED: <id>`) is closed with no change; logged as an
+ *       `execute_decision` the review lists under decisions made for you.
  *   check [--sprint <id>] [--json]
  *     → one line per story in SPRINT.md: steps done/total, verdict, disposition, settled?;
  *       exit 3 naming stories that are COMPLETE (every step done or parked) but not settled;
@@ -24,7 +30,29 @@
  * `check` lists the story as held, not unsettled. The terminal rule is not
  * relaxed: a held story is still not settled there.
  *
- * Settled = verdict approve, or verdict changes with a later disposition.
+ * Rounds (after 4.1.1): `record` appends a round, never overwrites one.
+ *   record … [--returns <file>[,<file>…]]   the saved reviewer returns of this round:
+ *       their READ / NOT_READ lines give the round's coverage of its sweep list,
+ *       their findings are kept in one findings file per round, and a later
+ *       round's findings are marked missed_earlier / in_fix from git.
+ *   files <S###> [--head <sha>] [--json]     the next round's sweep list, prior findings, fix diff
+ *                                            and the endings its steps say they reach
+ *   rounds <S###> [--json]                   every round of a story
+ *   fixes <S###> --probe "<cmd>" [--round <n>] [--out <fixes.json>]
+ *       the round's findings as fix steps for `sprint fix-step add --input`,
+ *       batched by shared files, at most execution.review_fix_batch (6) each.
+ *
+ * Settled = verdict approve, or verdict changes with a later disposition
+ * (a disposition to fix steps also needs a confirming round: storySettled).
+ *
+ * A confirming round (after the review of round B) counts only when its head
+ * is a real commit that descends from the awaited round's head, and every
+ * defect of that round is held by a fix step that is `done` (or was closed
+ * with `--via no_change`). `record` judges this from git and the step files
+ * and stamps the result on its event; it never refuses. An approve over
+ * defects the CLI itself counted (saved findings, a failed done rule, an
+ * unresolved mutation survivor, a return whose findings did not parse) is
+ * stored with `approve_overruled: true` and read as `changes`.
  * The terminal gate and sprint-complete invariant 9 use the same `storySettled`
  * so the three readers never disagree. `execution.story_review: false`
  * restores the pre-4.1 behavior (no per-story requirement).
@@ -32,17 +60,46 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWrite, logEvent } from "./_hook_lib.mjs";
-import { parseFrontmatter, parseWaves, readEvents, storySettled, sprintStoryIds } from "./terminal-gate.mjs";
+import { parseFrontmatter, parseWaves, readEvents, readSprintEvents, storySettled, sprintStoryIds } from "./terminal-gate.mjs";
 export { storySettled };
 import { eventMatches, inSprintWindow, isBuilderRecord, isStoryId, WAVE_UNIT_ID_SRC } from "./vocab.mjs";
 import { parseFlags } from "./cli-flags.mjs";
-import { readExecuteCodeReview, readExecuteDesignReview } from "./config-read.mjs";
+import { readExecuteCodeReview, readExecuteDesignReview, readMutantsPerStory } from "./config-read.mjs";
 import { readDesign } from "./design.mjs";
 import { isMilestoneWave, milestoneGreenFor, GREEN_ACCEPTED_EVENT } from "./milestone.mjs";
+import { repoFor } from "./branches.mjs";
+import { batchFindings, classifyFindings, coverageOf, diffHunks, diffNames, findingClass, findingsHeld, roundFindings, isCommit, parseReturn, pathContext, readBatchTidy, readFixBatch, roundsLine, samePath } from "./review-rounds.mjs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { stepKind } from "./rubric.mjs";
+import { isTestFile } from "./test-files.mjs";
+import { doneCounts, doneRules, runDoneList } from "./done-list.mjs";
+import { outsideFixWork, outsideLine } from "./fix-step.mjs";
+import { mutationLine, mutationRunning, mutationShown, readMutation, readMutationState, survivorLine, unresolved, waitCode, waitLine } from "./mutation-record.mjs";
 
 export const LEDGER_BASENAME = ".story-reviews.json";
+
+/**
+ * The repository the story's review reads: the breadcrumb's checkout, or,
+ * when the project's folder sits below the repository root (no `.git` in it),
+ * the repository that folder is in. Never the current directory. Paths from
+ * git are then repository paths; the done list strips the project's prefix
+ * for its globs (pathContext).
+ */
+export function reviewRepo(dataDir) {
+  const r = repoFor(dataDir);
+  if (r) return r;
+  try { return pathContext(dataDir).root || null; } catch { return null; }
+}
+/** The tester's checklist lives in the spec reviewer's "Scope step" section; this file is its test-economy source. */
+const TEST_ECONOMY = "skills/tdd-cycle/references/test-economy.md";
 const VERDICTS = ["approve", "changes"];
-const VIAS = ["patch_steps", "bug_story", "needs_attention", "accepted"];
+const VIAS = ["patch_steps", "bug_story", "needs_attention", "accepted", "no_change"];
+/** A fix step in one of these states no longer runs: a confirming round does not wait for it as open (it waits for it as not done). */
+const STEP_CLOSED = ["done", "blocked", "needs-attention", "parked", "cancelled"];
+const idsOf = (v) => String(v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+const short = (sha) => String(sha ?? "").slice(0, 12);
+const sameSha = (a, b) => !!a && !!b && (a.startsWith(b) || b.startsWith(a));
 
 function ledgerPath(dataDir) {
   return join(dataDir, "sprints", "current", LEDGER_BASENAME);
@@ -56,6 +113,268 @@ export function readLedger(dataDir) {
   } catch {
     return { version: 1, stories: {} };
   }
+}
+
+/** The rounds of a ledger entry; an entry written before rounds existed is its own round 1. */
+export function roundsOf(entry) {
+  if (!entry) return [];
+  if (Array.isArray(entry.rounds)) return entry.rounds;
+  const { disposition, ...rest } = entry;
+  return [{ ...rest, round: 1, coverage: "unknown", ...(disposition ? { disposition } : {}) }];
+}
+
+function headOf(repo, ref = "HEAD") {
+  if (!repo) return null;
+  const r = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { cwd: repo, encoding: "utf8" });
+  return r.status === 0 ? r.stdout.trim() : null;
+}
+
+/** Is `a` an ancestor of `b`? true, false, or null when git cannot say. */
+function isAncestor(repo, a, b) {
+  if (!repo || !a || !b) return null;
+  const r = spawnSync("git", ["merge-base", "--is-ancestor", a, b], { cwd: repo, encoding: "utf8", timeout: 15000 });
+  return r.status === 0 ? true : r.status === 1 ? false : null;
+}
+
+/** Status of every step file (spec/steps, legacy spec/tasks): id -> status. */
+function allStepStatus(dataDir) {
+  const out = new Map();
+  for (const sub of ["steps", "tasks"]) {
+    let names = [];
+    try { names = readdirSync(join(dataDir, "spec", sub)); } catch { continue; }
+    for (const n of names) {
+      const id = (n.match(new RegExp(`^(${WAVE_UNIT_ID_SRC})(?=-|\\.md$)`)) || [])[1];
+      if (!id || out.has(id) || !n.endsWith(".md")) continue;
+      try { out.set(id, String(parseFrontmatter(readFileSync(join(dataDir, "spec", sub, n), "utf8")).status ?? "").trim()); } catch { /* unreadable: unknown */ }
+    }
+  }
+  return out;
+}
+
+/** Defect finding ids of a stored round, or null when its findings are unknown. Stored classes are never re-judged. */
+function roundDefectIds(story, r) {
+  if (!r || r.findings === null || r.findings === undefined || !Array.isArray(r.findings_list)) return null;
+  return roundFindings(story, r).filter((f) => f.finding_class !== "tidy").map((f) => f.id);
+}
+
+/**
+ * What the story still owes (fixE, the team lead's decision a): the rounds
+ * since the last settling point that the CLI itself counted defects in (saved
+ * defect findings, failed done rules, survivors), or that were overruled, or
+ * whose findings did not parse. A settling point is a disposition that took
+ * the findings out of the sprint (bug_story, needs_attention, accepted) or an
+ * approve that settled (not overruled, and confirmed when stamped). A round
+ * with no counted findings (recorded without returns, or written by 4.1.1)
+ * owes nothing. No-change closes recorded on any round excuse their finding.
+ * { rounds: [n], ids (defect ids, or null when one round's findings are
+ *   unknown), findings (every finding of those rounds), head (the last owing
+ *   round's head), last (its number), unparsed, overruled }
+ */
+export function owedDefects(story, rounds) {
+  let owing = [];
+  for (const r of rounds ?? []) {
+    const stampOk = r.confirm_head === undefined || r.confirm_head === "" || (r.confirm_head === "moved" && !String(r.confirm_waits ?? "").trim() && r.confirm_unknown !== true);
+    if (r.verdict === "approve" && r.approve_overruled !== true && stampOk) { owing = []; continue; }
+    if (r.approve_overruled === true || Number(r.defects) > 0 || Number(r.findings_unparsed) > 0) owing.push(r);
+    if (r.disposition && ["bug_story", "needs_attention", "accepted"].includes(r.disposition.via)) owing = [];
+  }
+  const excused = new Set((rounds ?? []).flatMap((r) => (r.no_change ?? []).map((x) => x.finding)));
+  let ids = [];
+  for (const r of owing) {
+    const d = roundDefectIds(story, r);
+    if (d === null || Number(r.findings_unparsed) > 0) { ids = null; break; }
+    ids.push(...d.filter((id) => !excused.has(id)));
+  }
+  const last = owing[owing.length - 1] ?? null;
+  return { rounds: owing.map((r) => r.round), ids: ids === null ? null : [...new Set(ids)], findings: owing.flatMap((r) => roundFindings(story, r)), head: last?.head ?? null, last: last?.round ?? null, unparsed: owing.reduce((n, r) => n + (Number(r.findings_unparsed) || 0), 0), overruled: owing.filter((r) => r.approve_overruled === true).map((r) => r.round) };
+}
+
+/**
+ * The round a story waits on: the last disposition to fix steps of this
+ * sprint, with the head and the defect ids of the round it settled.
+ * { round, head, defects (ids, or null when unknown), stepIds } or null.
+ */
+function awaitedRound(events, story, sprintId, rounds) {
+  const d = [...events].reverse().find((e) => e?.type === "story_review_dispositioned" && (e.story || e.feature) === story && (!sprintId || !e.sprint || e.sprint === sprintId) && e.confirm === "round");
+  if (!d) return null;
+  const r = rounds.find((x) => x.round === Number(d.round)) ?? rounds[rounds.length - 1] ?? null;
+  return { round: r?.round ?? (Number(d.round) || 1), head: r?.head ?? null, findings: rounds.flatMap((x) => roundFindings(story, x)), defects: d.defects !== undefined ? idsOf(d.defects) : roundDefectIds(story, r), stepIds: idsOf(d.ids).filter((x) => new RegExp(`^(?:${WAVE_UNIT_ID_SRC})$`).test(x) && !isStoryId(x)), outsideCheck: d.outside === "steps" };
+}
+
+/**
+ * What a round recorded while the story waits confirms (stamped on its event,
+ * read by storySettled): { confirm_head, confirm_waits, confirm_unknown, confirm_note, reason }.
+ * The head: a real commit, not the awaited head, and descending from it (when
+ * the awaited head is still a commit; a boundary rebase rewrites builder
+ * commits, never the working branch, so a head that is not a descendant
+ * reviewed some other line of work). The fix: every defect of the awaited
+ * round held by a fix step that is `done`; with its findings unknown, every
+ * step its disposition named is `done`.
+ */
+function confirmStamp(dataDir, { story, repo, head, events, aw, outside = null }) {
+  const exists = (sha) => !!sha && isCommit(repo, sha);
+  const state = !repo || !head ? "unknown" : !exists(head) ? "not_commit" : sameSha(head, aw.head) ? "same" : exists(aw.head) && isAncestor(repo, aw.head, head) !== true ? "not_descendant" : "moved";
+  const reason = {
+    unknown: `no repository to read this round's head from, so no round of this data folder can confirm a fix by its head: close each finding a later round could not reproduce with \`story-review disposition ${story} --via no_change --finding <id> --reason "<why>"\`, or take the owner's words (\`--via accepted --answer "<what the owner said>"\`)`,
+    not_commit: `${head} is not a commit in the repository`,
+    same: `no commit since round ${aw.round} (head ${short(aw.head)})`,
+    not_descendant: `${short(head)} does not descend from round ${aw.round}'s head ${short(aw.head)}: review the branch that holds the fix. If the working branch was rebased, record this head as a changes round (\`story-review record ${story} --verdict changes …\`) and route it with \`--via patch_steps\`. That alone settles nothing: the next approve needs a commit after this head (a fix step's), or a round whose return says \`NOT_REPRODUCED: <id>\` and then \`story-review disposition ${story} --via no_change --finding <id> --reason "<why>"\` for each finding`,
+    moved: "",
+  }[state];
+  const held = heldByMutant(findingsHeld(events, story), aw.findings);
+  // A survivor a recheck killed is held whether or not a fix step holds it (fixE N6).
+  const killed = resolvedMutants(dataDir, story);
+  for (const f of aw.findings ?? []) if (f.mutant && killed.has(f.mutant) && !held.has(f.id)) held.set(f.id, KILLED_BY_RECHECK);
+  const status = allStepStatus(dataDir);
+  const waits = [], notes = [];
+  let known = true;
+  const stepNote = (step) => `${step} (${status.get(step) || "no step file"})`;
+  if (aw.defects === null && !aw.stepIds.length) {
+    known = false;
+    notes.push(`round ${aw.round} has no saved findings and its disposition names no fix step, so nothing says what was fixed: name the fix steps (\`shipyard-data story-review disposition ${story} --via patch_steps --ids <steps>\`)`);
+  }
+  for (const id of aw.defects ?? []) {
+    const step = held.get(id);
+    if (step === KILLED_BY_RECHECK) continue;
+    if (!step) { waits.push(id); notes.push(`${id} has no fix step`); }
+    else if (status.get(step) !== "done") { waits.push(id); notes.push(`${id} waits for ${stepNote(step)}`); }
+  }
+  for (const step of aw.stepIds) if (status.get(step) !== "done" && !waits.includes(step)) { waits.push(step); notes.push(`waits for ${stepNote(step)}`); }
+  // gapD D2: fix work no step made on the story's files waits until it is adopted (`sprint fix-step adopt`).
+  if (outside?.commits?.length) {
+    for (const c of outside.commits) waits.push(`outside:${c.sha}`);
+    notes.push(`${outsideLine(outside)} (${outside.commits.map((c) => c.sha).join(", ")}): record it with \`shipyard-data sprint fix-step adopt --story ${story} --commits ${outside.commits.map((c) => c.sha).join(",")}\` (add \`--finding <id>\` only for a finding a commit after its round changed the file of; any other stays open)`);
+  }
+  return { confirm_head: state, confirm_waits: waits.join(","), confirm_unknown: known ? undefined : true, confirm_note: [reason, ...notes].filter(Boolean).join("; "), reason, notes };
+}
+
+/**
+ * A finding of a survived mutant is held by the step that holds its mutant id
+ * (`mutation fixes` writes `finding: M1,M2`; a review fix writes both ids).
+ * Adds those finding ids to `held` (finding id -> step) and returns it.
+ */
+function heldByMutant(held, findings) {
+  for (const f of findings ?? []) if (f.mutant && !held.has(f.id) && held.has(f.mutant)) held.set(f.id, held.get(f.mutant));
+  return held;
+}
+
+/** Marks a survivor finding whose mutant a recheck killed (or that left the story's diff): it waits for nothing. */
+const KILLED_BY_RECHECK = "\0resolved";
+
+/** Ids of the story's mutants that were survivors and are resolved now (killed by a recheck, or gone). Empty when the record is missing or unreadable. */
+function resolvedMutants(dataDir, story) {
+  const { rec } = readMutationState(dataDir, story);
+  if (!rec || !Array.isArray(rec.mutants)) return new Set();
+  const open = new Set(unresolved(rec).map((m) => m.id));
+  return new Set(rec.mutants.filter((m) => !open.has(m.id) && (m.rechecked || m.result === "gone" || m.result === "covered")).map((m) => m.id));
+}
+
+/**
+ * rev-E F5: is mutation on? With `execution.mutants_per_story: 0` (the
+ * default) a record left by an earlier run is display only: no finding, no
+ * overrule, no wait (its way out, `mutation recheck`, would run nothing).
+ */
+function mutationOn(dataDir) {
+  try { return readMutantsPerStory(dataDir) > 0; } catch { return false; }
+}
+
+/** Survived mutants of the story not yet killed by a recheck: a count, or "unreadable" when the record exists and cannot be read. 0 while mutation is off. */
+function unresolvedSurvivors(dataDir, story) {
+  if (!mutationOn(dataDir)) return 0;
+  const { rec, unreadable } = readMutationState(dataDir, story);
+  if (unreadable) return "unreadable";
+  return rec ? unresolved(rec).length : 0;
+}
+
+/**
+ * Round 1's sweep list: the files the story's own steps changed (storyOwnFiles,
+ * the risk reader), else every file of the sprint range (attributed: false).
+ * { files, attributed, base, head } or null when nothing can be read.
+ */
+async function storyFiles(dataDir, story, { head = null } = {}) {
+  const repo = reviewRepo(dataDir);
+  const base = String(sprintInfo(dataDir)?.fm?.base_sha ?? "").trim().replace(/^["']|["']$/g, "");
+  if (!repo || !base) return null;
+  const h = head || headOf(repo) || "HEAD";
+  // A step anchor git cannot read drops that step's files from the story's own list: then the
+  // list is not attributed, and the whole sprint range is swept instead (say how many).
+  const anchors = new Map();
+  for (const e of readEvents(dataDir, 20000)) if (e?.type === "task_commit_anchored" && /^[0-9a-f]{7,40}$/i.test(String(e.sha ?? ""))) anchors.set(String(e.task ?? e.step ?? ""), String(e.sha));
+  const owners = stepOwners(dataDir, [...anchors.keys()]);
+  const mine = [...anchors].filter(([id]) => owners.get(id)?.story === story);
+  const unreadable = mine.filter(([, sha]) => !isCommit(repo, sha)).length;
+  const { storyOwnFiles } = await import("./risk.mjs");
+  let own = null;
+  if (!unreadable) { try { own = storyOwnFiles(dataDir, story, { base, head: h, cwd: repo }); } catch { own = null; } }
+  if (own) return { files: own, attributed: true, base, head: h };
+  const all = diffNames(repo, `${base}..${h}`);
+  return all ? { files: all, attributed: false, base, head: h, ...(unreadable ? { unreadable_anchors: unreadable, anchors: mine.length } : {}) } : null;
+}
+
+/**
+ * The next round's brief: round 1 sweeps the story's own files; a later round
+ * sweeps the fix diff (last round's head..head) plus the files no earlier
+ * round read, and is told the prior findings file.
+ */
+async function nextRound(dataDir, story, { head = null } = {}) {
+  const rounds = roundsOf(readLedger(dataDir).stories[story]);
+  if (!rounds.length) {
+    const sf = await storyFiles(dataDir, story, { head });
+    return { story, round: 1, files: sf?.files ?? null, attributed: sf?.attributed ?? false, base: sf?.base ?? null, head: sf?.head ?? head, prior_findings: null, fix_diff: null, ...(sf?.unreadable_anchors ? { unreadable_anchors: sf.unreadable_anchors, anchors: sf.anchors } : {}) };
+  }
+  const repo = reviewRepo(dataDir);
+  const last = rounds[rounds.length - 1];
+  const h = head || "HEAD";
+  const range = last.head ? `${last.head}..${h}` : null;
+  const fix = repo && range && isCommit(repo, last.head) ? diffNames(repo, range) : null;
+  const unread = [];
+  const ctx = pathContext(dataDir);
+  rounds.forEach((r, i) => {
+    for (const f of r.unread ?? []) if (!rounds.slice(i + 1).some((x) => (x.read ?? []).some((y) => samePath(y, f, ctx))) && !unread.includes(f)) unread.push(f);
+  });
+  const files = fix === null ? null : [...new Set([...fix, ...unread])];
+  const pf = [...rounds].reverse().find((r) => r.findings_file)?.findings_file ?? null;
+  // The findings of the last round that has any, by id: a reviewer who cannot reproduce one writes NOT_REPRODUCED: <id>.
+  const withFindings = [...rounds].reverse().find((r) => Array.isArray(r.findings_list) && r.findings_list.length);
+  const prior_ids = withFindings ? roundFindings(story, withFindings).map((f) => ({ id: f.id, class: f.finding_class, file: f.file ?? null, line: f.line ?? null, summary: String(f.summary ?? "").slice(0, 160) })) : [];
+  return { story, round: rounds.length + 1, prior_ids, files, attributed: true, base: last.head ?? null, head: h, prior_findings: pf ? join(dataDir, pf) : null, fix_diff: range, fix_files: fix ?? [], not_read_earlier: unread, fix_diff_unknown: fix === null };
+}
+
+/** The endings each step of the story says it reaches (its `endings:` field): [{ step, endings }]. */
+function storyEndings(dataDir, story) {
+  const info = sprintInfo(dataDir);
+  const ids = (info?.waves ?? []).flatMap((w) => w.tasks);
+  const owners = stepOwners(dataDir, ids);
+  const out = [];
+  for (const id of ids) {
+    if (owners.get(id)?.story !== story) continue;
+    let endings = [];
+    try { endings = stepKind(dataDir, id).endings; } catch { endings = []; }
+    if (endings.length) out.push({ step: id, endings });
+  }
+  return out;
+}
+
+function storyText(dataDir, story) {
+  for (const sub of ["stories", "features", "bugs"]) {
+    let names = [];
+    try { names = readdirSync(join(dataDir, "spec", sub)); } catch { continue; }
+    const n = names.find((x) => x === `${story}.md` || x.startsWith(`${story}-`));
+    if (n) { try { return readFileSync(join(dataDir, "spec", sub, n), "utf8"); } catch { return ""; } }
+  }
+  return "";
+}
+
+/** The story's done list run on its own files: { rules, checked, pass, fail, by_eye, invalid } or null. */
+async function storyDone(dataDir, story, { head = null } = {}) {
+  let root = null;
+  try { root = readFileSync(join(dataDir, ".project-root"), "utf8").trim() || null; } catch { root = null; }
+  const rules = doneRules(dataDir, storyText(dataDir, story), root);
+  if (!rules.length) return null;
+  const sf = await storyFiles(dataDir, story, { head });
+  const info = sprintInfo(dataDir);
+  const rows = runDoneList({ dataDir, repo: reviewRepo(dataDir), base: sf?.base ?? null, head: sf?.head ?? head ?? "HEAD", files: sf?.files ?? [], rules, sprintId: info?.id ?? null, prefix: pathContext(dataDir).prefix ?? "", sprintText: info?.text ?? "" });
+  return { rules: rows, ...doneCounts(rows) };
 }
 
 /** The approved (not waived) design of a `ui: true` story, or null. */
@@ -78,7 +397,7 @@ function sprintInfo(dataDir) {
   if (!existsSync(p)) return null;
   const text = readFileSync(p, "utf8");
   const fm = parseFrontmatter(text);
-  return { id: String(fm.id || "").trim() || null, storyIds: sprintStoryIds(text), waves: parseWaves(text), text };
+  return { id: String(fm.id || "").trim() || null, storyIds: sprintStoryIds(text), waves: parseWaves(text), text, fm };
 }
 
 /** Which story each sprint step belongs to, from spec/steps + legacy spec/tasks frontmatter. */
@@ -141,16 +460,19 @@ export function computeStoryReviewStatus(dataDir, { sprint = null } = {}) {
   const sprintId = sprint ?? info.id;
   const stepIds = info.waves.flatMap((w) => w.tasks);
   const owners = stepOwners(dataDir, stepIds);
-  const events = readEvents(dataDir);
+  // The sprint's own window, never a fixed tail (fixE N3).
+  const events = readSprintEvents(dataDir, sprintId);
+  const ledger = readLedger(dataDir);
   const rows = info.storyIds.map((story) => {
     const mine = stepIds.filter((s) => owners.get(s)?.story === story);
     const done = mine.filter((s) => ["done", "blocked", "needs-attention"].includes(owners.get(s)?.status));
-    const { verdict, settled } = storySettled(events, story, sprintId);
+    const { verdict, settled, awaiting = false, waits = "", overruled = false, unconfirmed = false } = storySettled(events, story, sprintId);
     const complete = mine.length > 0 && done.length === mine.length;
     // Held: complete but its code waits for a milestone's tests, so it cannot
     // be reviewed yet. It is owed a review, not missing one.
     const held = complete && !settled && !greenFor(dataDir, story);
-    return { story, steps: mine.length, done: done.length, complete, verdict, settled, held };
+    const rounds = roundsOf(ledger.stories[story]);
+    return { story, steps: mine.length, done: done.length, complete, verdict, settled, held, awaiting, ...(waits ? { waits } : {}), ...(overruled ? { overruled } : {}), ...(unconfirmed ? { unconfirmed } : {}), rounds: rounds.length, partial_sweep: rounds.filter((r) => r.coverage === "partial").map((r) => r.round), rounds_line: roundsLine(rounds) };
   });
   return {
     sprint: sprintId,
@@ -160,21 +482,47 @@ export function computeStoryReviewStatus(dataDir, { sprint = null } = {}) {
   };
 }
 
+/**
+ * One line for leaving the review stage (`cursor advance` out of
+ * sprint_code_review or a wave boundary): each story with more than one
+ * round, or a partial sweep, and its counts. A count, never a stop. "" when
+ * there is nothing to say.
+ */
+export function reviewRoundsNote(dataDir) {
+  let ledger;
+  try { ledger = readLedger(dataDir); } catch { return ""; }
+  const parts = [];
+  for (const [story, entry] of Object.entries(ledger.stories ?? {})) {
+    const rounds = roundsOf(entry);
+    if (rounds.length > 1 || rounds.some((r) => r.coverage === "partial")) parts.push(`${story} ${roundsLine(rounds)}`);
+  }
+  return parts.length ? `review rounds: ${parts.join(" | ")}` : "";
+}
+
 function usage(msg) {
   process.stderr.write(
     `shipyard-data story-review: ${msg}\n` +
       "  Usage: story-review record <S###> --verdict <approve|changes> --code <CLEAN|FINDINGS> [--code-findings <n>] [--design <MATCHES|DIFFERS|UNVERIFIED> [--design-findings <n>]] [--spec <PASS|FINDINGS>] [--gaps <n>] [--head <sha>] [--sprint <id>] [--note \"...\"]\n" +
-      "         story-review disposition <S###> --via <patch_steps|bug_story|needs_attention|accepted> [--ids <id,...>] [--sprint <id>]\n" +
-      "         story-review check [--sprint <id>] [--json]\n",
+      "         story-review disposition <S###> --via <patch_steps|bug_story|needs_attention|accepted> [--ids <id,...>] [--answer \"<the owner's words>\"] [--sprint <id>]\n" +
+      "         story-review disposition <S###> --via no_change --finding <id> --reason \"<why no change was needed>\"\n" +
+      "         story-review check [--sprint <id>] [--json]\n" +
+      "         story-review files <S###> [--head <sha>] [--json]\n" +
+      "         story-review rounds <S###> [--json]\n" +
+      "         story-review fixes <S###> --probe \"<story tests by name>\" [--round <n>] [--out <fixes.json>]\n" +
+      "         record also takes --returns <file>[,<file>...]: the saved reviewer returns of this round\n",
   );
   process.exit(2);
 }
 
 const flags = (args) => parseFlags(args, usage);
 
-export function main(dataDir, args = []) {
+export async function main(dataDir, args = []) {
   const sub = args[0];
-  const o = flags(args.slice(1));
+  // `--tidy` is the one flag of this verb with no value (parseFlags gives every other flag one).
+  const rest = args.slice(1);
+  const o = flags(rest.filter((a) => a !== "--tidy" && a !== "--tests"));
+  if (rest.includes("--tidy")) o.tidy = true;
+  if (rest.includes("--tests")) o.tests = true;
   const info = sprintInfo(dataDir);
   const sprintId = o.sprint ?? info?.id ?? "unknown";
   if (sub === "record") {
@@ -192,7 +540,7 @@ export function main(dataDir, args = []) {
       process.stderr.write(
         `shipyard-data story-review: ${story}'s code has not been built and tested yet — its review waits for the next milestone, ${nextMilestone(dataDir, info, story)}. ` +
           "Green means every configured test command (test_commands.*) run inside that stage ended green through `shipyard-logcap run`, in the project's own checkout with its changes committed (a run on a changed tree, or in a worktree, leaves no proof). Record the review after that run. " +
-          `If this project's test runs cannot be recorded that way, the owner's word stands in for the record: \`shipyard-data events emit ${GREEN_ACCEPTED_EVENT} sprint=${sprintId} reason="<the owner's words>"\` after the story's steps came back.\n`,
+          `If this project's test runs cannot be recorded that way, the owner's word stands in for the record: \`shipyard-data milestone accept --answer "<the owner's words>"\` after the story's steps came back.\n`,
       );
       process.exit(3);
     }
@@ -241,11 +589,79 @@ export function main(dataDir, args = []) {
       if (o.design === "DIFFERS" && o.verdict === "approve") usage("--design DIFFERS cannot be recorded with --verdict approve; use changes and disposition the findings (a patch step, or re-approve the design with the owner)");
     }
     const ledger = readLedger(dataDir);
-    const entry = { verdict: o.verdict, spec: o.spec ?? null, gaps, code: o.code ?? null, code_findings: codeFindings, design: o.design ?? null, design_findings: designFindings, head: o.head ?? null, sprint: sprintId, note: o.note ?? "", at: new Date().toISOString() };
-    ledger.stories[story] = entry;
+    const prior = roundsOf(ledger.stories[story]);
+    const repo = reviewRepo(dataDir);
+    // A given head is stored as the full sha when git knows it, else as written (the stamp says it is not a commit).
+    const head = o.head !== undefined ? (headOf(repo, o.head) ?? o.head) : headOf(repo);
+    const warn = (m) => process.stderr.write(`shipyard-data story-review: ${m}\n`);
+    const round = await recordRound(dataDir, { story, prior, repo, head, returns: o.returns, info, warn });
+    const entry = { verdict: o.verdict, spec: o.spec ?? null, gaps, code: o.code ?? null, code_findings: codeFindings, design: o.design ?? null, design_findings: designFindings, head: head ?? null, sprint: sprintId, note: o.note ?? "", at: new Date().toISOString() };
+    const thisRound = { ...entry, ...round.fields };
+    // Approve over defects the CLI itself counted: stored as it was said, marked overruled, read as changes.
+    const over = [];
+    if (o.verdict === "approve") {
+      const mut = (thisRound.findings_list ?? []).filter((f) => f.concern === "mutation" && f.mutant);
+      const redRecheck = mut.some((f) => /last recheck confirmed nothing/.test(f.summary ?? ""));
+      if (thisRound.defects) over.push(`${thisRound.defects} defect finding${thisRound.defects === 1 ? "" : "s"}${thisRound.done?.fail ? " (failed done rules included)" : ""}${mut.length ? ` (${mut.length} unresolved mutation survivor${mut.length === 1 ? "" : "s"}: open until \`shipyard-data mutation recheck --story ${story}\` kills ${mut.length === 1 ? "it" : "them"}${redRecheck ? "; the last recheck ran on red tests and confirmed nothing" : ""})` : ""}`);
+      if (thisRound.findings_unparsed) over.push(`${thisRound.findings_unparsed} finding${thisRound.findings_unparsed === 1 ? "" : "s"} a return says it holds and that did not parse`);
+      const counted = (thisRound.findings_list ?? []).filter((f) => f.concern === "mutation").length;
+      const open = unresolvedSurvivors(dataDir, story);
+      if (open === "unreadable") over.push(`a mutation record that cannot be read (its survivors are unknown, never zero: \`shipyard-data mutation run --story ${story}\` plans the pass again)`);
+      else if (open - counted > 0) over.push(`${open - counted} unresolved mutation survivor${open - counted === 1 ? "" : "s"}`);
+    }
+    if (over.length) { thisRound.approve_overruled = true; thisRound.overruled_by = over.join("; "); }
+    // While the story waits for a confirming round: judge this round now, from git and the step files.
+    const evs = readSprintEvents(dataDir, sprintId);
+    let stamp = null;
+    // What earlier rounds still owe (fixE N1/N2): counted over every round since the last settling point.
+    const owed = owedDefects(story, prior);
+    if (storySettled(evs, story, sprintId).awaiting) {
+      const aw = awaitedRound(evs, story, sprintId, prior);
+      if (aw && owed.rounds.length) {
+        if (owed.ids === null) aw.defects = null;
+        else if (aw.defects !== null) aw.defects = [...new Set([...aw.defects, ...owed.ids])];
+        else if (!aw.stepIds.length) aw.defects = owed.ids;
+      }
+      let outside = null;
+      if (aw?.outsideCheck && aw.head && repo && head) {
+        try { outside = await outsideFixWork(dataDir, story, { from: aw.head, head, repo }); } catch { outside = null; }
+        if (outside?.commits?.length) { thisRound.outside_commits = outside.commits.length; thisRound.outside_files = outside.files.length; thisRound.outside = outside.commits.map((c) => c.sha); }
+      }
+      if (aw) stamp = confirmStamp(dataDir, { story, repo, head, events: evs, aw, outside });
+      if (stamp) for (const k of ["confirm_head", "confirm_waits", "confirm_unknown", "confirm_note"]) if (stamp[k] !== undefined) thisRound[k] = stamp[k];
+    } else if (o.verdict === "approve" && !thisRound.approve_overruled && owed.rounds.length) {
+      // The confirm rule is not opt-in: an approve after rounds that owe defects, with no disposition, is judged
+      // like a confirming round. It confirms (stamped, settles), or it is stored overruled with the reason.
+      const aw = { round: owed.last, head: owed.head, findings: owed.findings, defects: owed.ids, stepIds: [], outsideCheck: false };
+      const st = confirmStamp(dataDir, { story, repo, head, events: evs, aw });
+      const rs = owed.rounds.length === 1 ? `round ${owed.rounds[0]}` : `rounds ${owed.rounds.join(", ")}`;
+      if (st.confirm_head === "moved" && !st.confirm_waits && !st.confirm_unknown) {
+        stamp = st;
+        for (const k of ["confirm_head", "confirm_waits", "confirm_note"]) thisRound[k] = st[k];
+      } else {
+        const why = owed.ids === null ? `the findings of ${rs} are unknown (they did not parse, or were not saved)` : st.confirm_note || "the fix is not confirmed";
+        thisRound.approve_overruled = true;
+        thisRound.overruled_by = `${rs} still owe${owed.rounds.length === 1 ? "s" : ""} ${owed.ids === null ? "findings" : `defect${owed.ids.length === 1 ? "" : "s"} ${owed.ids.join(", ")}`} with no settling disposition: ${why}`;
+      }
+    }
+    ledger.stories[story] = { ...entry, round: thisRound.round, rounds: [...prior, thisRound] };
     atomicWrite(ledgerPath(dataDir), JSON.stringify(ledger, null, 2) + "\n");
-    try { logEvent(dataDir, "story_reviewed", { story, sprint: sprintId, verdict: o.verdict, spec: entry.spec ?? "", gaps: gaps ?? "", code: entry.code ?? "", code_findings: codeFindings ?? "", design: entry.design ?? "", design_findings: designFindings ?? "", head: entry.head ?? "" }); } catch { /* best-effort */ }
-    process.stdout.write(`${story}: reviewed — ${o.verdict}${o.verdict === "changes" ? " (settle it with `story-review disposition` after the findings are routed)" : ""}\n`);
+    try { logEvent(dataDir, "story_reviewed", { story, sprint: sprintId, verdict: o.verdict, spec: entry.spec ?? "", gaps: gaps ?? "", code: entry.code ?? "", code_findings: codeFindings ?? "", design: entry.design ?? "", design_findings: designFindings ?? "", head: entry.head ?? "", round: thisRound.round, coverage: thisRound.coverage, unread: thisRound.unread.length, findings: thisRound.findings === null ? "" : thisRound.findings, ...(thisRound.findings_unparsed ? { findings_unparsed: thisRound.findings_unparsed } : {}), ...(thisRound.not_reproduced?.length ? { not_reproduced: thisRound.not_reproduced.join(",") } : {}), ...(thisRound.approve_overruled ? { approve_overruled: true, overruled_by: thisRound.overruled_by } : {}), ...(stamp ? { confirm_head: stamp.confirm_head, confirm_waits: stamp.confirm_waits, confirm_note: stamp.confirm_note, ...(stamp.confirm_unknown ? { confirm_unknown: true } : {}) } : {}), missed_earlier: thisRound.missed_earlier ?? "", in_fix: thisRound.in_fix ?? "", findings_file: thisRound.findings_file ?? "", defects: thisRound.defects ?? "", tidy: thisRound.tidy ?? "", ...(thisRound.done ? { done_failed: thisRound.done.fail, done_checked: thisRound.done.checked, done_by_eye: thisRound.done.by_eye } : {}), ...(thisRound.open_steps?.length ? { open_steps: thisRound.open_steps.join(",") } : {}), ...(thisRound.outside_commits ? { outside_commits: thisRound.outside_commits, outside_files: thisRound.outside_files, outside: thisRound.outside.join(",") } : {}) }); } catch { /* best-effort */ }
+    process.stdout.write(`${story}: reviewed, round ${thisRound.round}: ${o.verdict}${round.summary ? `; ${round.summary}` : ""}${o.verdict === "changes" ? " (settle it with `story-review disposition` after the findings are routed)" : ""}\n`);
+    // fixE N11: with mutation on, a story with no pass, or mutants not run, says "not done" on its round.
+    let shown = null;
+    try { shown = mutationShown(readMutation(dataDir, story), readMutantsPerStory(dataDir), story); } catch { shown = null; }
+    if (shown && /^mutation: not done/.test(shown)) process.stdout.write(`${story}: ${shown}\n`);
+    if (thisRound.approve_overruled) process.stdout.write(`${story}: round ${thisRound.round}'s approve is recorded as overruled: the CLI counted ${thisRound.overruled_by}. It reads as changes: route the findings (\`shipyard-data story-review fixes ${story} --probe "<cmd>" --out <file>\`, then \`sprint fix-step add --input <file>\`) and \`story-review disposition ${story} --via patch_steps\`\n`);
+    if (stamp && o.verdict === "approve" && !thisRound.approve_overruled) {
+      const after = storySettled(readSprintEvents(dataDir, sprintId), story, sprintId);
+      if (after.settled) process.stdout.write(`${story}: round ${thisRound.round} confirms the fix: settled\n`);
+      else if (!thisRound.open_steps?.length) {
+        process.stdout.write(`${story}: round ${thisRound.round} confirms nothing: ${stamp.confirm_note || "the fix is not confirmed"}.\n` +
+          `  Ways forward: build each fix through its fix step (\`shipyard-data sprint fix-step add\`), let it reach done with its commit, and review the fixed head again. ` +
+          `A finding a later round could not reproduce: that round's return says \`NOT_REPRODUCED: <id>\`, then \`shipyard-data story-review disposition ${story} --via no_change --finding <id> --reason "<why no change was needed>"\`.\n`);
+      }
+    }
     return;
   }
   if (sub === "disposition") {
@@ -258,10 +674,40 @@ export function main(dataDir, args = []) {
       process.stderr.write(`shipyard-data story-review: ${story} has no review record yet — run \`story-review record\` first\n`);
       process.exit(3);
     }
-    ledger.stories[story] = { ...prior, disposition: { via: o.via, ids: o.ids ?? "", at: new Date().toISOString() } };
+    const rounds = roundsOf(prior);
+    const last = rounds[rounds.length - 1];
+    const answer = typeof o.answer === "string" ? o.answer.trim() : "";
+    if (o.via === "no_change") return noChange(dataDir, { story, o, ledger, rounds, sprintId });
+    // A defect leaves the sprint, or is accepted, only on the owner's word (after the review of round B).
+    const owedNow = owedDefects(story, rounds);
+    const openDefects = owedNow.rounds.length > 0;
+    if (!answer && (o.via === "accepted" || (openDefects && ["bug_story", "needs_attention"].includes(o.via)))) {
+      process.stderr.write(`shipyard-data story-review: --via ${o.via} ${o.via === "accepted" ? "accepts the findings as they are" : `takes ${story}'s defects out of the sprint`}, so it needs the owner's words: --answer "<what the owner said>". ` +
+        `Without them, fix in the sprint (\`--via patch_steps\`), or close a finding a later round could not reproduce with \`--via no_change --finding <id> --reason "<why>"\`. Nothing was recorded.\n`);
+      process.exit(2);
+    }
+    // A fix made in the sprint is confirmed on its own diff: the story then
+    // waits for a later round (storySettled reads the marker).
+    const confirm = o.via === "patch_steps" ? "round" : null;
+    let defects = confirm ? (owedNow.rounds.length ? owedNow.ids : roundDefectIds(story, last)) : null;
+    // A story already waiting on an earlier round still owes that round's defects too.
+    if (confirm) {
+      const evs = readSprintEvents(dataDir, sprintId);
+      if (storySettled(evs, story, sprintId).awaiting) {
+        const aw = awaitedRound(evs, story, sprintId, rounds);
+        if (aw?.defects && aw.round !== last?.round) defects = defects === null ? null : [...new Set([...aw.defects, ...defects])];
+      }
+    }
+    const disposition = { via: o.via, ids: o.ids ?? "", at: new Date().toISOString(), ...(confirm ? { confirm } : {}), ...(answer ? { answer: answer.slice(0, 500) } : {}) };
+    if (rounds.length) rounds[rounds.length - 1] = { ...rounds[rounds.length - 1], disposition };
+    ledger.stories[story] = { ...prior, disposition, rounds };
     atomicWrite(ledgerPath(dataDir), JSON.stringify(ledger, null, 2) + "\n");
-    try { logEvent(dataDir, "story_review_dispositioned", { story, sprint: sprintId, via: o.via, ids: o.ids ?? "" }); } catch { /* best-effort */ }
-    process.stdout.write(`${story}: findings dispositioned via ${o.via}\n`);
+    try { logEvent(dataDir, "story_review_dispositioned", { story, sprint: sprintId, via: o.via, ids: o.ids ?? "", round: rounds.length || 1, ...(confirm ? { confirm, outside: "steps" } : {}), ...(defects !== null && confirm ? { defects: defects.join(",") } : {}), ...(answer ? { answer: answer.slice(0, 500) } : {}) }); } catch { /* best-effort */ }
+    process.stdout.write(`${story}: findings dispositioned via ${o.via}${confirm ? `. When the fix steps are done, review the fix diff as round ${rounds.length + 1} (\`shipyard-data story-review files ${story}\` prints its brief lines); the story is settled by that round` : ""}\n`);
+    if (confirm && rounds.length) {
+      const loose = uncoveredFindings(dataDir, story, last);
+      if (loose.length) process.stdout.write(`${story}: ${loose.length} finding${loose.length === 1 ? "" : "s"} of round ${last.round} ha${loose.length === 1 ? "s" : "ve"} no fix step yet: ${loose.join(", ")} (tidy ones: \`shipyard-data story-review fixes ${story} --tidy --probe "<cmd>" --out <file>\`, then \`sprint fix-step add --input <file>\`)\n`);
+    }
     return;
   }
   if (sub === "check") {
@@ -270,8 +716,8 @@ export function main(dataDir, args = []) {
     else {
       if (!r.sprint) process.stdout.write("no current sprint\n");
       for (const s of r.stories) {
-        const state = s.settled ? " (settled)" : s.held ? " (held until the next milestone)" : s.verdict ? " (unsettled)" : "";
-        process.stdout.write(`${s.story}: steps ${s.done}/${s.steps}${s.complete ? " complete" : ""}; review ${s.verdict ?? "none"}${state}\n`);
+        const state = s.settled ? " (settled)" : s.held ? " (held until the next milestone)" : s.unconfirmed ? ` (the last approve confirmed nothing: ${s.waits ?? ""})` : s.awaiting ? ` (fixed by fix steps: waits for a confirming round on the fixed head${s.waits ? `: ${s.waits}` : ""})` : s.overruled ? " (approve overruled: the CLI counted defects; route them and disposition)" : s.verdict ? " (unsettled)" : "";
+        process.stdout.write(`${s.story}: steps ${s.done}/${s.steps}${s.complete ? " complete" : ""}; review ${s.verdict ?? "none"}${state}${s.rounds_line ? `; ${s.rounds_line}` : ""}\n`);
       }
     }
     if (r.unsettled.length) {
@@ -280,5 +726,341 @@ export function main(dataDir, args = []) {
     }
     return;
   }
+  if (sub === "files") {
+    const story = o._[0];
+    if (!story || !isStoryId(story)) usage("files needs a story id");
+    // The brief is for a reviewer who reads the checkout: never while a mutant may be in a file.
+    const running = mutationRunning(dataDir);
+    if (running) { process.stderr.write(`shipyard-data story-review: ${waitLine(running)}\n`); process.exit(waitCode(running)); }
+    const n = await nextRound(dataDir, story, { head: o.head ?? null });
+    n.endings = storyEndings(dataDir, story);
+    let budget = 0;
+    try { budget = readMutantsPerStory(dataDir); } catch { budget = 0; }
+    n.mutation = mutationShown(readMutation(dataDir, story), budget, story);
+    n.tests = (n.files ?? []).filter(isTestFile);
+    if (n.round > 1) n.fix_tests = (n.fix_files ?? []).filter(isTestFile);
+    if (o.tests) { n.files = n.files === null ? null : n.tests; n.perspective = "tester"; }
+    if (o.json) { process.stdout.write(JSON.stringify(n) + "\n"); return n; }
+    const L = [];
+    if (o.tests) L.push("Perspective: tester", `Test economy: ${TEST_ECONOMY}`, "Run nothing: no build and no test");
+    if (n.files === null) L.push(`Files to sweep: unknown (${n.round === 1 ? "no repository or no base_sha for the sprint" : `round ${n.round - 1}'s head is not in the repository any more`}); sweep the whole diff and say so`);
+    else { L.push(`Files to sweep: ${n.files.length}${n.attributed ? "" : ` (not attributed to the story's steps: the whole sprint range${n.unreadable_anchors ? `; ${n.unreadable_anchors} of ${n.anchors} step anchor${n.anchors === 1 ? "" : "s"} cannot be read in the repository` : ""})`}`); for (const f of n.files) L.push(`  ${f}`); }
+    if (n.round > 1) {
+      L.push(`Prior findings: ${n.prior_findings ?? `none saved (round ${n.round - 1} was recorded without --returns)`}`);
+      L.push(`Fix diff: ${n.fix_diff ?? "unknown"}`);
+      if (n.prior_ids?.length) {
+        L.push("Prior findings by id (one you cannot reproduce on this head: write NOT_REPRODUCED: <id> in your return, never leave it out silently):");
+        for (const f of n.prior_ids) L.push(`  ${f.id} [${f.class}] ${f.file ? `${f.file}${f.line ? `:${f.line}` : ""}: ` : ""}${f.summary}`);
+      }
+      if (n.not_read_earlier.length) L.push(`Not read by an earlier round: ${n.not_read_earlier.join(", ")}`);
+      L.push("Fix diff check: for each fix, what it changed beyond its finding (a fix's regressions sit in code no test reaches; only reading finds them)");
+      if (n.fix_tests?.length) L.push(`Tests the fix added or changed (tester view): ${n.fix_tests.join(", ")}`);
+    }
+    if (n.endings.length) { L.push("Endings to check:"); for (const e of n.endings) L.push(`  ${e.step}: ${e.endings.join(" ; ")}`); }
+    // The story's mutation pass (run before round 1): each unresolved survivor is a defect in its tests, open in every round.
+    const mut = readMutation(dataDir, story);
+    if (!mut && n.mutation) L.push(`Mutation: ${n.mutation.replace(/^mutation: /, "")}`);
+    if (mut) {
+      L.push(`Mutation: ${n.mutation ?? mutationLine(mut)}`);
+      for (const m of unresolved(mut)) L.push(`  ${m.result === "survived" ? "survived" : "unresolved"} ${survivorLine(m)}: the story's tests stay green; an open test finding of every round until \`mutation recheck\` kills it`);
+    }
+    let done = null;
+    try { done = await storyDone(dataDir, story, { head: o.head ?? null }); } catch { done = null; }
+    for (const r of done?.rules ?? []) if (r.state === "by eye") L.push(`Done by eye: ${r.text}${r.detail ? ` (${r.detail})` : ""}`);
+    // gapD D2: fix work no step made since the awaited round, said before the round is spent.
+    try {
+      const evs = readSprintEvents(dataDir, sprintInfo(dataDir)?.id ?? null);
+      const info = sprintInfo(dataDir);
+      if (storySettled(evs, story, info?.id ?? null).awaiting) {
+        const aw = awaitedRound(evs, story, info?.id ?? null, roundsOf(readLedger(dataDir).stories[story]));
+        const repo = reviewRepo(dataDir);
+        if (aw?.outsideCheck && aw.head && repo) {
+          const ow = await outsideFixWork(dataDir, story, { from: aw.head, head: o.head ?? "HEAD", repo });
+          if (ow?.commits?.length) L.push(`${outsideLine(ow)}: ${ow.commits.map((c) => `${c.sha} ${c.subject.slice(0, 60)}`).join("; ")}. The story is not settled until they are recorded: shipyard-data sprint fix-step adopt --story ${story} --commits ${ow.commits.map((c) => c.sha).join(",")} --finding <the finding ids they fixed>`);
+        }
+      }
+    } catch { /* a note only */ }
+    process.stdout.write(L.join("\n") + "\n");
+    return n;
+  }
+  if (sub === "done-list") {
+    const story = o._[0];
+    if (!story || !isStoryId(story)) usage("done-list needs a story id");
+    let d = null;
+    try { d = await storyDone(dataDir, story, { head: o.head ?? null }); } catch (e) { process.stderr.write(`shipyard-data story-review: the done list could not be read (${String(e?.message ?? e).slice(0, 200)})\n`); }
+    if (o.json) { process.stdout.write(JSON.stringify({ story, ...(d ?? { rules: [] }) }) + "\n"); return; }
+    if (!d) { process.stdout.write(`${story}: no done rules (Definition of Done lines, <data>/done.md, execution.done_rules)\n`); return; }
+    for (const r of d.rules) process.stdout.write(`${r.state === "pass" ? "pass   " : r.state === "fail" ? "FAIL   " : r.state === "by eye" ? "by eye " : "invalid"} ${r.text}${r.check ? ` \`${r.check}\`` : ""}${r.detail ? `: ${r.detail}` : ""}\n`);
+    process.stdout.write(`${story}: ${d.fail} of ${d.checked} checked rule${d.checked === 1 ? "" : "s"} failed; ${d.by_eye} by eye${d.invalid ? `; ${d.invalid} could not run` : ""}\n`);
+    return;
+  }
+  if (sub === "rounds") {
+    const story = o._[0];
+    if (!story || !isStoryId(story)) usage("rounds needs a story id");
+    const rounds = roundsOf(readLedger(dataDir).stories[story]);
+    if (o.json) { process.stdout.write(JSON.stringify({ story, rounds, line: roundsLine(rounds) }) + "\n"); return; }
+    if (!rounds.length) { process.stdout.write(`${story}: no review round recorded\n`); return; }
+    for (const r of rounds) process.stdout.write(`round ${r.round}: ${r.verdict}, findings ${r.findings ?? "?"}, coverage ${r.coverage ?? "unknown"}${r.unread?.length ? ` (not read: ${r.unread.join(", ")})` : ""}${r.missed_earlier ? `, ${r.missed_earlier} missed earlier` : ""}${r.in_fix ? `, ${r.in_fix} inside the fix diff` : ""}${r.disposition ? `; dispositioned via ${r.disposition.via}` : ""}\n`);
+    process.stdout.write(`${story}: ${roundsLine(rounds)}\n`);
+    return;
+  }
+  if (sub === "fixes") {
+    const story = o._[0];
+    if (!story || !isStoryId(story)) usage("fixes needs a story id");
+    if (!(o.probe && o.probe.trim())) usage("fixes needs --probe \"<the story's tests, run by name>\": a fix step proves itself");
+    const rounds = roundsOf(readLedger(dataDir).stories[story]);
+    const want = o.round === undefined ? rounds.length : Number(o.round);
+    const r = rounds.find((x) => x.round === want);
+    if (!r) { process.stderr.write(`shipyard-data story-review: ${story} has no round ${want}\n`); process.exit(3); }
+    const found = roundFindings(story, r);
+    if (!found.length && Number(r.findings_unparsed) > 0) { process.stderr.write(`shipyard-data story-review: round ${r.round} of ${story}: its returns say they hold ${r.findings_unparsed} finding${r.findings_unparsed === 1 ? "" : "s"}, and they were not parsed (none is in the block shape \`[concern] summary\` then \`  file: path:line\`). Have the reviewer write them in that shape and record the round again with --returns\n`); process.exit(3); }
+    if (!found.length) { process.stderr.write(`shipyard-data story-review: round ${r.round} of ${story} has no saved findings (record it with --returns)\n`); process.exit(3); }
+    const batchTidy = readBatchTidy(dataDir);
+    const defects = batchTidy ? found.filter((f) => f.finding_class !== "tidy") : found;
+    const tidy = batchTidy ? found.filter((f) => f.finding_class === "tidy") : [];
+    const write = (fixes, tail = "") => {
+      const text = JSON.stringify({ fixes }, null, 2) + "\n";
+      if (o.out) { atomicWrite(o.out, text); process.stdout.write(`${fixes.length} fix step${fixes.length === 1 ? "" : "s"} for ${fixes.reduce((n, x) => n + x.finding.split(",").length, 0)} finding${found.length === 1 ? "" : "s"} written to ${o.out}; next: shipyard-data sprint fix-step add --input ${o.out}\n${tail}`); }
+      else process.stdout.write(text + tail);
+    };
+    const tidyFix = (depends) => ({
+      story, from: "review", tidy: true, probe: o.probe.trim(), touches: [...new Set(tidy.map((f) => f.file).filter(Boolean))], depends,
+      finding: tidy.map((f) => f.id).join(","),
+      title: `tidy, review round ${r.round}: ${tidy.length} finding${tidy.length === 1 ? "" : "s"}`,
+      what: [`Tidy these review findings in one step (round ${r.round}; the round's returns: ${r.findings_file ?? "not saved"}). Behaviour does not change: structure, placement, names, comments and wording only:`, ...tidy.map(findingLine)].join("\n"),
+    });
+    if (o.tidy) {
+      if (!tidy.length) { process.stdout.write(`${story}: round ${r.round} has no tidy finding${batchTidy ? "" : " held back (execution.batch_tidy: false batches them with the defects)"}\n`); return; }
+      const held = stepsHolding(dataDir, story, found);
+      const already = tidy.filter((f) => held.has(f.id));
+      if (already.length === tidy.length) { process.stdout.write(`${story}: the tidy findings of round ${r.round} are in step ${[...new Set(already.map((f) => held.get(f.id)))].join(", ")} already\n`); return; }
+      const missing = defects.filter((f) => !held.has(f.id)).map((f) => f.id);
+      if (missing.length) {
+        process.stderr.write(`shipyard-data story-review: the tidy step runs after ${story}'s defect steps, and ${missing.join(", ")} ha${missing.length === 1 ? "s" : "ve"} no step yet: add them first (\`shipyard-data story-review fixes ${story} --probe "<cmd>" --out <file>\`, then \`shipyard-data sprint fix-step add --input <file>\`); nothing was written\n`);
+        process.exit(3);
+      }
+      write([tidyFix([...new Set(defects.map((f) => held.get(f.id)))])]);
+      return;
+    }
+    // Never twice: a finding a live fix step holds is not written again (that step is named).
+    const live = liveHeld(dataDir, story, info, found);
+    const already = found.filter((f) => live.has(f.id));
+    const note = already.length ? `${already.length} finding${already.length === 1 ? " is" : "s are"} already held, not written again: ${already.map((f) => `${f.id} (${live.get(f.id)})`).join(", ")}\n` : "";
+    const defectsNew = defects.filter((f) => !live.has(f.id));
+    const tidyLeft = tidy.filter((f) => !live.has(f.id));
+    const heldSteps = [...new Set(defects.filter((f) => live.has(f.id)).map((f) => live.get(f.id)))];
+    const tidyStep = (depends) => { const t = tidyFix(depends); t.touches = [...new Set(tidyLeft.map((f) => f.file).filter(Boolean))]; t.finding = tidyLeft.map((f) => f.id).join(","); t.title = `tidy, review round ${r.round}: ${tidyLeft.length} finding${tidyLeft.length === 1 ? "" : "s"}`; t.what = [t.what.split("\n")[0], ...tidyLeft.map(findingLine)].join("\n"); return t; };
+    if (!defectsNew.length && !tidyLeft.length) { process.stdout.write(`${story}: round ${r.round}: every finding is already held: ${already.map((f) => `${f.id} (${live.get(f.id)})`).join(", ")}; nothing written\n`); return; }
+    if (!defectsNew.length) { write([tidyStep(heldSteps)], note); return; }
+    const n = o.batch !== undefined ? Number(o.batch) : readFixBatch(dataDir);
+    const groups = batchFindings(defectsNew, Number.isInteger(n) && n > 0 ? n : readFixBatch(dataDir));
+    const fixes = groups.map((g) => ({
+      story, from: "review", probe: o.probe.trim(), touches: [...new Set([...g.files, ...g.findings.flatMap((f) => f.touches ?? [])])],
+      finding: g.findings.flatMap((f) => (f.mutant ? [f.id, f.mutant] : [f.id])).join(","),
+      title: `review round ${r.round}: ${g.findings[0].summary || "finding"}${g.findings.length > 1 ? ` (+${g.findings.length - 1} more)` : ""}`.slice(0, 120),
+      what: [`Fix these review findings (round ${r.round}; the round's returns: ${r.findings_file ?? "not saved"}):`, ...g.findings.map(findingLine)].join("\n"),
+    }));
+    // One file, one call: the defect steps, then ONE tidy step that depends on them (`#n`: the n-th fix of this file)
+    // and on any live step that already holds one of the round's defects.
+    if (tidyLeft.length) {
+      write([...fixes, tidyStep([...fixes.map((_, i) => `#${i + 1}`), ...heldSteps])], `${note}the last step is the story's one tidy step: it depends on the ${fixes.length} defect step${fixes.length === 1 ? "" : "s"} above (\`#n\`), so \`fix-step add --input\` places it after them\n`);
+    } else write(fixes, note);
+    return;
+  }
   usage(`unknown subcommand "${sub ?? ""}"`);
+}
+
+/**
+ * `disposition --via no_change --finding <id> --reason "<why>"`: a finding of
+ * the awaited round that a later approving round could not reproduce (its
+ * return said `NOT_REPRODUCED: <id>`) is closed with no change. A decision
+ * the CLI makes for the person, so it is an `execute_decision` the review
+ * lists. Refused (exit 3) without that round: this is a decision verb, and the
+ * reviewer's word is its evidence.
+ */
+function noChange(dataDir, { story, o, ledger, rounds, sprintId }) {
+  const fail = (code, msg) => { process.stderr.write(`shipyard-data story-review: ${msg}\n`); process.exit(code); };
+  const id = String(o.finding ?? "").trim();
+  const reason = String(o.reason ?? "").replace(/\s+/g, " ").trim();
+  if (!id) fail(2, "--via no_change needs --finding <id> (one finding id, as `story-review rounds` and the round's brief print it)");
+  if (reason.split(" ").filter((w) => /[\p{L}\p{N}]/u.test(w)).length < 3) fail(2, `--via no_change needs --reason "<why no change was needed>" (three or more words)`);
+  // A survivor is closed by a recheck that kills it, never by a reviewer's word.
+  const surv = rounds.flatMap((r) => roundFindings(story, r)).find((f) => f.id === id && f.mutant);
+  const evs = readSprintEvents(dataDir, sprintId);
+  const st = storySettled(evs, story, sprintId);
+  if (surv && resolvedMutants(dataDir, story).has(surv.mutant)) { process.stdout.write(`${story}: ${id} is mutation survivor ${surv.mutant}, which is resolved already (a recheck killed it, or its line left the story): no round waits for it; nothing recorded\n`); return; }
+  if (!st.awaiting && !surv) fail(3, `${story} does not wait for a confirming round (${st.settled ? "it is settled" : `its review is ${st.verdict ?? "not recorded"}`}); no_change closes a finding of a round whose findings went to fix steps`);
+  if (surv) fail(3, `${id} is mutation survivor ${surv.mutant}: the record says the story's tests stayed green with it, so a reviewer cannot "not reproduce" it. It closes when \`shipyard-data mutation recheck --story ${story}\` kills it, or on the owner's words (\`story-review disposition ${story} --via accepted --answer "<what the owner said>"\`)`);
+  const aw = awaitedRound(evs, story, sprintId, rounds);
+  if (aw?.defects && !aw.defects.includes(id)) fail(3, `${id} is not a defect finding of round ${aw.round} (${aw.defects.join(", ") || "none"})`);
+  const later = rounds.filter((r) => r.round > (aw?.round ?? 0) && r.verdict === "approve" && r.approve_overruled !== true && (r.not_reproduced ?? []).includes(id));
+  if (!later.length) fail(3, `no approving round after round ${aw?.round ?? "?"} names ${id} as not reproduced. The next reviewer re-reads the finding on the current head and, when it cannot reproduce it, writes \`NOT_REPRODUCED: ${id}\` in its return; record that round (\`story-review record ${story} --verdict approve … --returns <file>\`), then run this again`);
+  const at = new Date().toISOString();
+  const r = later[later.length - 1];
+  r.no_change = [...(r.no_change ?? []).filter((x) => x.finding !== id), { finding: id, reason: reason.slice(0, 500), at }];
+  ledger.stories[story] = { ...ledger.stories[story], rounds };
+  atomicWrite(ledgerPath(dataDir), JSON.stringify(ledger, null, 2) + "\n");
+  try {
+    logEvent(dataDir, "story_review_dispositioned", { story, sprint: sprintId, via: "no_change", finding: id, reason: reason.slice(0, 500), round: r.round });
+    logEvent(dataDir, "execute_decision", { sprint: sprintId, stage: "story_review", subject: "story_review_no_change", source: "rule", decision: `${story}: finding ${id} closed with no change (round ${r.round} could not reproduce it)`, rationale: reason.slice(0, 500) });
+  } catch { /* best-effort */ }
+  const after = storySettled(readSprintEvents(dataDir, sprintId), story, sprintId);
+  process.stdout.write(`${story}: ${id} closed with no change (round ${r.round} could not reproduce it); ${after.settled ? "settled" : `still waits${after.waits ? `: ${after.waits}` : " for a confirming round"}`}\n`);
+}
+
+/** One finding as a line of a fix step; a classed one is fixed everywhere in the story's files. */
+function findingLine(f) {
+  return `- ${f.file ? `${f.file}${f.line ? `:${f.line}` : ""}: ` : ""}${f.summary || "(no summary)"}${f.class ? ` (class ${f.class}: fix every instance in the story's files, not only this line)` : ""}`;
+}
+
+/** finding id -> the live fix step that holds it: in the plan's waves and not blocked, parked, needing attention or cancelled. */
+function liveHeld(dataDir, story, info, findings = []) {
+  const held = stepsHolding(dataDir, story, findings);
+  const inPlan = new Set((info?.waves ?? []).flatMap((w) => w.tasks));
+  const status = allStepStatus(dataDir);
+  const out = new Map();
+  for (const [id, step] of held) if (inPlan.has(step) && !["blocked", "parked", "needs-attention", "cancelled"].includes(status.get(step))) out.set(id, step);
+  return out;
+}
+
+/** finding id -> the fix step that holds it, from `patch_step_created` events of the story. */
+function stepsHolding(dataDir, story, findings = []) {
+  let evs = [];
+  try { evs = readSprintEvents(dataDir, sprintInfo(dataDir)?.id ?? null); } catch { evs = []; }
+  return heldByMutant(findingsHeld(evs, story), findings);
+}
+
+/** Findings of a round that no fix step holds yet: their ids. */
+function uncoveredFindings(dataDir, story, round) {
+  const found = roundFindings(story, round);
+  const held = stepsHolding(dataDir, story, found);
+  return found.map((f) => f.id).filter((id) => !held.has(id));
+}
+
+/**
+ * The story's unresolved mutants as findings of every round: class defect, on
+ * the story's test file (the fix changes a test, never the code), with every
+ * test file of the story as the fix step's files. A survivor stays open until
+ * a recheck kills it: a fix step that holds it does not close it (the next
+ * round still lists it, and a confirming round waits on it), and a recheck
+ * that ran on red tests confirmed nothing.
+ */
+function survivorFindings(dataDir, story) {
+  if (!mutationOn(dataDir)) return [];
+  const { rec } = readMutationState(dataDir, story);
+  const open = unresolved(rec);
+  if (!open.length) return [];
+  const tests = (rec.test_files ?? []).filter(Boolean);
+  const red = rec.recheck?.baseline === "red" ? `; the last recheck confirmed nothing: the story's tests failed without a mutant (exit ${rec.recheck.exit ?? "?"}), make them green and recheck again` : "";
+  return open.map((m) => ({
+    file: tests[0] ?? null, line: null, concern: "mutation", kind: "defect", class: "mutation-survivor", finding_class: "defect", mutant: m.id,
+    touches: tests,
+    summary: `mutation survivor ${survivorLine(m)}${m.result === "survived" ? "" : ` (rechecked, not killed: ${m.result === "stale" ? "its line changed" : m.result})`}: the story's tests stay green when this line changes; make a test fail for it (never change the code to suit the test), then \`shipyard-data mutation recheck --story ${story}\`${red}`,
+  }));
+}
+
+/** The story's parked steps of the running sprint (named in the round's warning). */
+function parkedSteps(dataDir, info, story) {
+  const ids = (info?.waves ?? []).flatMap((w) => w.tasks);
+  const owners = stepOwners(dataDir, ids);
+  return ids.filter((id) => owners.get(id)?.story === story && owners.get(id)?.status === "parked");
+}
+
+/** The story's steps of the running sprint that are not done (a confirming round waits for them). */
+function openSteps(dataDir, info, story) {
+  const ids = (info?.waves ?? []).flatMap((w) => w.tasks);
+  const owners = stepOwners(dataDir, ids);
+  return ids.filter((id) => owners.get(id)?.story === story && !STEP_CLOSED.includes(owners.get(id)?.status));
+}
+
+/**
+ * Work out one round from the saved returns: coverage of its sweep list, its
+ * findings (kept in one file), and for a later round which findings were
+ * missed earlier or written by the fix. Never refuses: anything it cannot
+ * read is recorded as unknown and warned.
+ */
+async function recordRound(dataDir, { story, prior, repo, head, returns, info, warn }) {
+  const roundNo = prior.length + 1;
+  const parsed = [];
+  const texts = [];
+  for (const p of String(returns ?? "").split(",").map((x) => x.trim()).filter(Boolean)) {
+    let t = null;
+    try { t = readFileSync(p, "utf8"); } catch { warn(`--returns ${p} cannot be read; this round's coverage leaves it out`); continue; }
+    texts.push(`<!-- return: ${p} -->\n${t.trimEnd()}\n`);
+    const pr = parseReturn(t);
+    pr.path = p;
+    parsed.push(pr);
+  }
+  // A return that says it holds findings and has none in the block shape: unknown, never 0.
+  let unparsed = 0;
+  for (const pr of parsed) {
+    if (!pr.says_findings || pr.findings.length) continue;
+    const n = Number(pr.claimed) > 0 ? Number(pr.claimed) : 1;
+    unparsed += n;
+    warn(`${pr.path}: the return says it holds ${pr.claimed ? `${pr.claimed} findings` : "findings"}, and they are not in the block shape (\`[concern] summary\` then \`  file: path:line\`), so none was read; this round's findings are recorded as unknown`);
+  }
+  const n = await nextRound(dataDir, story, { head });
+  const sweep = n.files;
+  const ctx = pathContext(dataDir);
+  const cov = coverageOf({ sweep, returns: parsed, ctx });
+  const findings = parsed.flatMap((r) => r.findings).map((f) => ({ ...f, finding_class: findingClass(f) }));
+  // The done list runs on the story's own files; a failing rule is a finding (class by rule). Never refuses.
+  let done = null;
+  try { done = await storyDone(dataDir, story, { head }); } catch (e) { warn(`the done list could not be run (${String(e?.message ?? e).slice(0, 200)}); recorded without it`); }
+  // Every round holds the story's unresolved mutation survivors: a defect in the TEST, on its test file,
+  // open until a recheck kills it (a fix step that holds it does not close it).
+  for (const f of survivorFindings(dataDir, story)) findings.push(f);
+  for (const r of done?.rules ?? []) if (r.state === "fail") findings.push({ file: r.at?.file ?? null, line: r.at?.line ?? null, summary: `done rule: ${r.text} (${r.check})${r.detail ? `: ${r.detail}` : ""}`, concern: "done", source: "done-rule", kind: r.class, class: null, finding_class: r.class });
+  const notReproduced = [...new Set(parsed.flatMap((r) => r.notReproduced ?? []))];
+  const fields = { round: roundNo, sweep: sweep ?? null, read: cov.read, unread: cov.unread, coverage: cov.coverage, not_read: parsed.flatMap((r) => r.notRead), findings: unparsed ? null : parsed.length || done?.fail ? findings.length : null, findings_list: findings, missed_earlier: null, in_fix: null, findings_file: null, ...(unparsed ? { findings_unparsed: unparsed } : {}), ...(notReproduced.length ? { not_reproduced: notReproduced } : {}), ...(done ? { done } : {}) };
+  const notes = [];
+  if (unparsed) notes.push(`findings not parsed (${unparsed} said)`);
+  if (findings.length) {
+    fields.defects = findings.filter((f) => f.finding_class === "defect").length;
+    fields.tidy = findings.length - fields.defects;
+    notes.push(`${fields.defects} defect, ${fields.tidy} tidy`);
+  }
+  // A confirming round is meant for the fixed head: steps of the story still open make it confirm nothing.
+  if (roundNo > 1) {
+    const open = openSteps(dataDir, info, story);
+    if (open.length) { fields.open_steps = open; warn(`steps of ${story} still open: ${open.join(", ")}; this round is kept, and it confirms the fix only once they are done (review again then)`); }
+    const parkedNow = parkedSteps(dataDir, info, story);
+    if (parkedNow.length) warn(`fix step${parkedNow.length === 1 ? "" : "s"} of ${story} parked: ${parkedNow.join(", ")}. A parked step is not done, so a finding it holds still waits: add a new fix step for it (\`shipyard-data sprint fix-step add\`), or close it with \`story-review disposition ${story} --via no_change\` when a round could not reproduce it`);
+  }
+  if (texts.length) {
+    const rel = join("sprints", "current", "story-reviews", `${story}-round-${roundNo}.md`);
+    try {
+      mkdirSync(join(dataDir, "sprints", "current", "story-reviews"), { recursive: true });
+      atomicWrite(join(dataDir, rel), `# ${story} review round ${roundNo}\n\n${texts.join("\n")}`);
+      fields.findings_file = rel;
+    } catch { warn(`the findings file of round ${roundNo} could not be written`); }
+  }
+  if (cov.coverage === "unknown") warn(`round ${roundNo} of ${story}: coverage unknown: no reviewer return said what it READ (pass the saved returns with --returns; each reviewer ends with READ: and NOT_READ: lines)`);
+  else if (cov.coverage === "partial") notes.push(`partial sweep: not read by any reviewer of this round: ${cov.unread.join(", ")}`);
+  else notes.push("full sweep");
+  if (roundNo > 1) {
+    const last = prior[prior.length - 1];
+    const earlierRead = prior.flatMap((r) => r.read ?? []);
+    const hunks = repo && last.head && isCommit(repo, last.head) && head ? diffHunks(repo, `${last.head}..${head}`) : null;
+    const marked = classifyFindings(findings, { earlierRead, hunks, ctx });
+    fields.findings_list = marked;
+    if (!hunks) {
+      const whose = !repo ? "no repository is known" : head && !isCommit(repo, head) ? `this round's head ${head} is not a commit in the repository` : `round ${roundNo - 1}'s head ${last.head ?? "(none recorded)"} cannot be read in the repository`;
+      warn(`round ${roundNo} of ${story}: missed earlier: unknown (${whose}, so the fix diff is unknown)`);
+    }
+    else {
+      fields.missed_earlier = marked.filter((f) => f.missed_earlier).length;
+      fields.in_fix = marked.filter((f) => f.in_fix).length;
+      notes.push(`${fields.findings ?? 0} finding${fields.findings === 1 ? "" : "s"}, ${fields.missed_earlier} missed earlier, ${fields.in_fix} inside the fix diff`);
+    }
+    // Fix work stays in the step list: commits since the last round that name no step.
+    if (repo && last.head && isCommit(repo, last.head)) {
+      try {
+        const { unledgeredCommits } = await import("./fix-step.mjs");
+        const u = unledgeredCommits(dataDir, { base: last.head, head: head ?? "HEAD" });
+        if (!u.unknown && u.count > 0) warn(`${u.count} commit${u.count === 1 ? "" : "s"} since round ${roundNo - 1} name${u.count === 1 ? "s" : ""} no step: review fixes belong in fix steps (\`shipyard-data sprint fix-step add\`), built by a Shipyard builder. \`shipyard-data sprint fix-step outside --base ${String(last.head).slice(0, 12)}\` lists them`);
+      } catch { /* a count, never a refusal */ }
+    }
+  }
+  return { fields, summary: notes.join("; ") };
 }

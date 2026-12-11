@@ -102,6 +102,8 @@ export function stepRecords(dataDir, ids) {
         uses: listOf(m[1], "uses"),
         proves: listOf(m[1], "proves"),
         proved_by: listOf(m[1], "proved_by"),
+        endings: listOf(m[1], "endings"),
+        wiring: listOf(m[1], "wiring"),
         rules: listOf(m[1], "rules"),
         probe: stepHasProbe(text),
         // 4.1.1: the step writes the story's scenario text into the project (a `.feature` file, or marked).
@@ -602,13 +604,15 @@ export function renderScore(s) {
   return L.join("\n") + "\n";
 }
 
-const ACCEPTABLE = ["gate", "journey", "uses"];
-const USAGE = "  Usage: sprint plan-score [--draft|--next] [--check] [--json]\n         sprint plan-score [--draft|--next] --accept <gate|journey|uses> [--story <id>] --answer \"<the owner's words>\"\n";
+const ACCEPTABLE = ["gate", "journey", "uses", "endings", "review", "contract"];
+const USAGE = "  Usage: sprint plan-score [--draft|--next] [--check] [--json]\n         sprint plan-score [--draft|--next] --accept <gate|journey|uses|endings|review|contract> [--story <id>] --answer \"<the owner's words>\"\n";
 
 /** `--accept <rule> [--story <id>] --answer "<words>"`: the owner's exception to a plan rule, for this sprint. */
 function accept(dataDir, opts, rule, story, answer) {
   if (!ACCEPTABLE.includes(rule)) { process.stderr.write(`shipyard-data sprint plan-score: --accept takes ${ACCEPTABLE.join(" or ")}\n${USAGE}`); process.exit(2); }
   if (rule === "gate" && !story) { process.stderr.write(`shipyard-data sprint plan-score: --accept gate needs --story <id>: the exception is for one story's scenarios\n${USAGE}`); process.exit(2); }
+  if (rule === "endings" && !story) { process.stderr.write(`shipyard-data sprint plan-score: --accept endings needs --story <id>: the exception is for one story's path map\n${USAGE}`); process.exit(2); }
+  if (rule === "contract" && !story) { process.stderr.write(`shipyard-data sprint plan-score: --accept contract needs --story <id>: the exception is for one story's contract review\n${USAGE}`); process.exit(2); }
   if (rule === "uses" && !story) { process.stderr.write(`shipyard-data sprint plan-score: --accept uses needs --story <id>: the exception is for one story's steps\n${USAGE}`); process.exit(2); }
   if (String(answer ?? "").split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length < 3) { process.stderr.write("shipyard-data sprint plan-score: --answer needs the owner's own words (three or more): what they said about this exception\n"); process.exit(2); }
   const text = readIf(planFile(dataDir, opts));

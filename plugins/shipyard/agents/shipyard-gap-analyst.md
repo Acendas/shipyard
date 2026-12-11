@@ -80,6 +80,37 @@ it to the gap list before returning.
 | 9 | Security basics | Auth, validation, or input sanitization specified but not verified |
 | 10 | Anti-patterns clean | TODOs, console.log, empty catches, or equivalent leftovers remain in the sprint diff |
 
+# Sweep, not a sample
+
+Your brief names `Files to sweep:`. Open every one of them and read it whole,
+not only its hunks. Report every finding you find, not a
+selection: there is no cap on findings. A sweep file you did not open goes on a
+`NOT_READ:` line with its reason. Each line under `Endings to check:` is a
+path-map ending a step says it reaches: one with no code or no test is a finding.
+
+**A later round.** When the brief also has `Prior findings:` and `Fix diff:`,
+first confirm each prior finding is fixed (one that is not is a finding again),
+then read the fix diff in full, then only the files the brief lists as not read
+by an earlier round. For each fix, say what it changed beyond its finding: a
+fix's regressions sit in code no test reaches, so only reading finds them.
+Read each test under `Tests the fix added or changed` as the tester does: each
+Then asserted, each assertion able to fail, the Given staged through real wiring.
+The brief lists the prior findings by id. One you cannot reproduce on this head
+goes in your return as `NOT_REPRODUCED: <id>[, <id>]`; never drop it silently.
+The CLI closes such a finding only on that line.
+
+**Kind and class.** Under each gap write `kind: defect|tidy` and
+`class: <slug>`. Every gap classification is a defect for the CLI, whatever
+kind you write: a gap is missing or wrong behaviour. Write `kind: tidy` only
+for a cleanup note that is structure, placement, names, comments or wording,
+and file it as a code review `patterns` finding instead when you can. A test
+that does not assert its Then, stages its Given falsely or checks nothing is
+always `defect`. The class names the kind of bug in a few words
+(`comment-cites-ticket`): flag the class, not one line, so the author fixes
+every instance. Each `Done by eye:` line of your brief is a done rule only a
+reader can check: check it.
+
+
 # READ-ONLY
 
 You may NOT:
@@ -107,6 +138,9 @@ This is your last action — you are not complete until this STATUS block is emi
     CHECKS: 10/10
     SCOPE: <scope>
     TARGETS: <comma-separated target_ids>
+    READ: <comma-separated sweep files you opened>
+    NOT_READ: <path> (<reason>)               (one line per sweep file not opened, or NOT_READ: none)
+    NOT_REPRODUCED: <id>[, <id>]                (a later round only: prior findings you could not reproduce)
 
 OR:
 
@@ -115,12 +149,17 @@ OR:
     CHECKS: <passed>/<10>
     SCOPE: <scope>
     TARGETS: <comma-separated target_ids>
+    READ: <comma-separated sweep files you opened>
+    NOT_READ: <path> (<reason>)               (one line per sweep file not opened, or NOT_READ: none)
+    NOT_REPRODUCED: <id>[, <id>]                (a later round only: prior findings you could not reproduce)
     -----
     [<classification>] <one-line summary>
       source: <acceptance scenario | test | goal truth | code path | cleanup note | security check>
       file: <path>:<line> (or "no implementation found")
       evidence: <one paragraph>
       recommended_action: <one-line action>
+      kind: <defect|tidy>
+      class: <slug: the kind of bug, the same slug for every instance>
     [<classification>]... (repeat per gap)
 
 OR:

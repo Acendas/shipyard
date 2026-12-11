@@ -2686,5 +2686,45 @@
     "pattern": "Emit `patch_step_created task_id=<id> feature=<F> source=review-inline-fix verdict=<outcome>`",
     "target": "ref:scanner-dispatch.md",
     "why": "real sprint: 38 fix steps written by the orchestrator's own script and ~90 review-fix packages run through the project's own agent; the step count, budget, builder names, model check and slow-worker watch saw none of it"
+  },
+  {
+    "name": "r1_builtin_scanner_uncapped",
+    "type": "contains",
+    "target": "ref:scanner-dispatch.md",
+    "pattern": "--max-findings all",
+    "why": "After 4.1.1, from a real five-story sprint with 140 review fixes: no findings cap anywhere; a cap makes the review a sample."
+  },
+  {
+    "name": "r1_builtin_scanner_no_cap_10",
+    "type": "not_contains",
+    "target": "ref:scanner-dispatch.md",
+    "pattern": "--max-findings 10",
+    "why": "The old cap of 10 is gone."
+  },
+  {
+    "name": "r1_workflow_returns_recorded",
+    "type": "contains",
+    "target": "ref:workflow-fanout.md",
+    "pattern": "--returns <spec file>,<gaps file>",
+    "why": "The workflow path records coverage too, or it is always unknown."
+  },
+  {
+    "name": "r1_workflow_schema_has_read",
+    "type": "contains",
+    "target": "plugin:workflows/story-review.js",
+    "pattern": "required: \\['gaps', 'read', 'not_read'\\]",
+    "why": "The workflow agents must return what they read."
+  },
+  {
+    "name": "reviewB_rule_proposals_owner_word",
+    "type": "contains",
+    "pattern": "rubric\\ accept\\ <id>\\ \\-\\-answer\\ \"<their\\ words>\"",
+    "why": "After 4.1.1 (reviewB): a finding class that repeats becomes a rule proposal; only the owner's recorded word adds it"
+  },
+  {
+    "name": "reviewB_workflow_tester_perspective",
+    "type": "contains",
+    "pattern": "\"perspective\":\\ \"tester\"",
+    "why": "After 4.1.1 (reviewB): one tester reading only the test files caught 4 of 10 late finds that three code-reviewer shapes missed; a second run of the same reviewer caught 0"
   }
 ]

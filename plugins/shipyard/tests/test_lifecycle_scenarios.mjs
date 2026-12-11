@@ -3,6 +3,7 @@
  * leaving clean state for the next sprint, upgrade notice, and migration guards.
  * Every scenario drives the real CLI against a throwaway git repo and data dir.
  */
+import { logEvent as logGateEvent } from "../bin/_hook_lib.mjs"; // rev-E F7: gate events are not emitted by hand; fixtures write them as the verbs do
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync, execFileSync } from "node:child_process";
@@ -301,8 +302,8 @@ test("patch budget grows with the sprint's stories and is counted from the event
     assert.equal(r.code, 0, r.err);
     assert.deepEqual((({ cap, used, left, stories }) => [cap, used, left, stories])(JSON.parse(r.out)), [8, 0, 8, 4], "4 stories x 2 beats the floor of 5");
     p.run(["events", "emit", "pipeline_tick_completed", "sprint=sprint-031", "stage=preflight"]);
-    for (let i = 0; i < 8; i++) p.run(["events", "emit", "patch_step_created", `step=P80${i}`, "story=S071", "source=story-review"]);
-    p.run(["events", "emit", "patch_step_created", "step=P800", "story=S071", "source=story-review"]); // the same step twice counts once
+    for (let i = 0; i < 8; i++) logGateEvent(p.dataDir, "patch_step_created", { step: `P80${i}`, story: "S071", source: "story-review" });
+    logGateEvent(p.dataDir, "patch_step_created", { step: "P800", story: "S071", source: "story-review" }); // the same step twice counts once
     r = p.run(["patch-budget"]);
     assert.equal(r.code, 3, r.out);
     assert.match(r.out, /patch budget: 0 left \(8 used of 8; 4 stories × 2, floor 5\)/);

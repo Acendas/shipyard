@@ -911,5 +911,159 @@
     "dotall": true,
     "target": "",
     "why": "after 4.1 (fix-M5): fix-M1 H11: fix work goes through the verb; a cross-story fix names no story's ticket."
+  },
+  {
+    "name": "brief_has_rubric_line",
+    "type": "contains",
+    "pattern": "\\ \\ \\ \\ Rubric:\\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\{\\{rubric\\ path\\ from\\ shipyard\\-data\\ rubric\\ \\-\\-step\\ <task_id>\\ \\-\\-write\\}\\}",
+    "why": "After 4.1.1 (build61): 22 review fixes were judged by rules the builder never saw. Every brief carries the rubric."
+  },
+  {
+    "name": "rubric_every_effort",
+    "type": "contains",
+    "pattern": "`Rubric:`\\ for\\ EVERY\\ step,\\ both\\ agents,\\ at\\ every\\ effort\\ \\(no\\ effort\\ gate\\ for\\ this\\ one\\)",
+    "why": "After 4.1.1 (build61): 22 review fixes were judged by rules the builder never saw. Units are always effort S, so the old M/L/XL gate kept the rules from them."
+  },
+  {
+    "name": "rubric_from_marked_lines",
+    "type": "contains",
+    "pattern": "taken\\ from\\ the\\ marked\\ lines\\ of\\ `code\\-quality\\-standards\\.md`\\ \\(the\\ same\\ ids\\ the\\ code\\ reviewer\\ cites\\)",
+    "why": "One rubric, two readers: never a second copy."
+  },
+  {
+    "name": "brief_has_endings_line",
+    "type": "contains",
+    "pattern": "written\\ as\\ the\\ brief\\ line\\ `Endings:\\ <names,\\ separated\\ by\\ \"\\ ;\\ \">`\\ \\(a\\ name\\ may\\ hold\\ commas:\\ it\\ is\\ the\\ path\\ map's\\ text\\)\\.\\ Omit\\ the\\ line\\ when\\ the\\ list\\ is\\ empty\\.",
+    "why": "The step's endings field reaches the builder; absent field, no line."
+  },
+  {
+    "name": "runner_push_written_by_dispatcher",
+    "type": "contains",
+    "pattern": "the\\ brief\\ line\\ `Runner:\\ push\\ first`,\\ only\\ with\\ `Verify:\\ step`",
+    "why": "B5: the builder obeyed `Runner: push first` but no dispatcher wrote it."
+  },
+  {
+    "name": "runner_push_needs_recorded_go",
+    "type": "contains",
+    "pattern": "`shipyard\\-data\\ build\\-gate\\ runner\\ show\\ \\-\\-json`\\ gives\\ an\\ `allow`\\ with\\ a\\ non\\-empty\\ `push_urls`",
+    "why": "Only on the owner's recorded go."
+  },
+  {
+    "name": "brief_template_runner_line",
+    "type": "contains",
+    "pattern": "\\ \\ \\ \\ Runner:\\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\{\\{push\\ first,\\ only\\ as\\ runner_push\\ says;\\ otherwise\\ omit\\ this\\ line\\}\\}",
+    "why": "The template carries the line the builder reads."
+  },
+  {
+    "name": "rubric_open_warm_fix",
+    "type": "contains",
+    "pattern": "Run\\ `shipyard\\-data\\ rubric\\ open\\ <task_id>\\ \\-\\-data\\-dir\\ \\{\\{data_dir\\}\\}`\\.\\ Exit\\ 3\\ lists",
+    "why": "An item the builder marked open is fixed before the wave gate by the same builder."
+  },
+  {
+    "name": "rubric_round_not_an_attempt",
+    "type": "contains",
+    "pattern": "emit\\ no\\ `dispatch_attempt`\\ for\\ it\\ and\\ do\\ not\\ count\\ it\\ toward\\ the\\ two\\-attempt\\ cap",
+    "why": "Honesty must not cost the builder a rung; otherwise `ok` is cheaper than `open`."
+  },
+  {
+    "name": "rubric_not_stated_never_redispatch",
+    "type": "contains",
+    "pattern": "A\\ rubric\\ or\\ endings\\ line\\ \"not\\ stated\"\\ is\\ a\\ warning\\ in\\ the\\ progress\\ report,\\ never\\ a\\ redispatch\\.",
+    "why": "Capture is never gated."
+  },
+  {
+    "name": "unit_writer_reads_rubric",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "the\\ file\\ on\\ your\\ `Rubric:`\\ line\\ and\\ your\\ `Endings:`\\ line",
+    "why": "The unit writer reads the rubric with the other contract fields."
+  },
+  {
+    "name": "unit_writer_rubric_self_check",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "every\\ rule\\ and\\ every\\ Rubric\\ rule\\ holds,\\ and\\ every\\ ending\\ is\\ handled,\\ or\\ you\\ name\\ it\\ open\\ in\\ the\\ return",
+    "why": "Every rule holds or is named in the return."
+  },
+  {
+    "name": "unit_writer_returns_rubric",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "Before\\ `\\-\\-data\\-dir`\\ add\\ `rubric=\"<id>:ok\\|na:<why>\\|open:<why>,\\.\\.\\.\"`",
+    "why": "The return says it."
+  },
+  {
+    "name": "builder_rubric_exception",
+    "type": "contains",
+    "target": "agent:shipyard-disciplined-builder",
+    "pattern": "The one exception is your `Rubric:` file: before the commit, check each of its\\s+rules",
+    "why": "The 'do not self-review' sentence changes for the digest only."
+  },
+  {
+    "name": "builder_returns_rubric",
+    "type": "contains",
+    "target": "agent:shipyard-disciplined-builder",
+    "pattern": "rubric=\"<id>:ok\\|na:<why>\\|open:<why>,\\.\\.\\.\"",
+    "why": "The full builder's task-return names the rubric too."
+  },
+  {
+    "name": "join61_warm_fix_takes_test_check",
+    "type": "contains",
+    "pattern": "a\\ test\\ check's\\ findings\\ \\(a\\ spec\\ reviewer\\ with\\ `scope:\\ step`",
+    "target": "SKILL.md",
+    "why": "After 4.1.1: a test step's tests are checked on paper when it returns, and the findings go back to the still-warm builder; the warm-fix route must name that source"
+  },
+  {
+    "name": "planB_brief_wiring_input",
+    "type": "contains",
+    "pattern": "written\\ numbered\\ as\\ the\\ brief\\ line\\ `Wiring:\\ 1\\)\\ <entry>\\ ;\\ 2\\)\\ <entry>`",
+    "why": "planB: one real sprint's review found plan gaps, staged test subjects and weak tests the plan could have caught"
+  },
+  {
+    "name": "planB_brief_wiring_template",
+    "type": "contains",
+    "pattern": "Wiring:\\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\{\\{wiring,\\ numbered,\\ or\\ omit\\ this\\ line\\}\\}",
+    "why": "planB: one real sprint's review found plan gaps, staged test subjects and weak tests the plan could have caught"
+  },
+  {
+    "name": "planB_unit_writer_wiring_tick",
+    "type": "contains",
+    "pattern": "add\\ `wiring=\"<n>:handled\\|open:<why>,\\.\\.\\.\"`,\\ one\\ per\\ numbered\\ entry",
+    "target": "agent:shipyard-unit-writer",
+    "why": "planB: one real sprint's review found plan gaps, staged test subjects and weak tests the plan could have caught"
+  },
+  {
+    "name": "planB_builder_wiring_tick",
+    "type": "contains",
+    "pattern": "\\[wiring=\"<n>:handled\\|open:<why>,\\.\\.\\.\"\\]",
+    "target": "agent:shipyard-disciplined-builder",
+    "why": "planB: one real sprint's review found plan gaps, staged test subjects and weak tests the plan could have caught"
+  },
+  {
+    "name": "gapD_brief_markers_line",
+    "type": "contains",
+    "pattern": "\\{\\{markers\\ line\\ from\\ shipyard\\-data\\ rubric\\ \\-\\-step\\ <task_id>\\ \\-\\-json\\}\\}",
+    "why": "gapD D1: a real sprint failed the coverage gate at its end with 0 of 52 criteria marked while its own scenario tags linked every test; the marker form now comes from one setting and is checked at each return."
+  },
+  {
+    "name": "gapD_markers_every_step",
+    "type": "contains",
+    "pattern": "written\\ as\\ it\\ is\\ \\(it\\ starts\\ `Markers:`\\)\\ for\\ EVERY\\ step",
+    "why": "gapD D1: a real sprint failed the coverage gate at its end with 0 of 52 criteria marked while its own scenario tags linked every test; the marker form now comes from one setting and is checked at each return."
+  },
+  {
+    "name": "gapD_builder_reads_markers",
+    "type": "contains",
+    "target": "agent:shipyard-disciplined-builder",
+    "pattern": "in\\ the\\ form\\ your\\ `Markers:`\\ brief\\ line\\ gives",
+    "why": "gapD D1: a real sprint failed the coverage gate at its end with 0 of 52 criteria marked while its own scenario tags linked every test; the marker form now comes from one setting and is checked at each return."
+  },
+  {
+    "name": "gapD_unit_writer_reads_markers",
+    "type": "contains",
+    "target": "agent:shipyard-unit-writer",
+    "pattern": "in\\ the\\ form\\ your\\ `Markers:`\\ brief\\ line\\ gives",
+    "why": "gapD D1: a real sprint failed the coverage gate at its end with 0 of 52 criteria marked while its own scenario tags linked every test; the marker form now comes from one setting and is checked at each return."
   }
 ]

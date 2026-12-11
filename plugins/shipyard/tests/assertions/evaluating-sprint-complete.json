@@ -5,6 +5,13 @@
     "pattern": "verify-ac-coverage"
   },
   {
+    "name": "ac_coverage_unknown_is_not_passed",
+    "type": "contains",
+    "target": "ref:invariants.md",
+    "pattern": "is NOT passed and NOT orphans, whatever `enforce_ac_coverage` says",
+    "why": "rev-E F2/F6: an unreadable diff or slow patterns read as unknown, never 0 covered"
+  },
+  {
     "name": "has_frontmatter_name",
     "type": "frontmatter_field",
     "field": "name",
@@ -112,5 +119,12 @@
     "pattern": "FAIL\\ =\\ one\\ or\\ more\\ dirty,\\ or\\ `check\\-dirty\\-tree`\\ exit\\ 3\\ \\(the\\ tree\\ could\\ not\\ be\\ read\\)\\.",
     "target": "ref:invariants.md",
     "why": "review 411: a git failure read as a clean tree, so the in-place gate and the invariant passed on a tree nobody looked at"
+  },
+  {
+    "name": "join61_invariant_9_confirming_round",
+    "type": "contains",
+    "pattern": "A\\ disposition\\ to\\ fix\\ steps\\ also\\ waits\\ for\\ a\\ confirming\\ round",
+    "target": "ref:invariants.md",
+    "why": "After 4.1.1: a fix is confirmed on its own diff; the CLI's storySettled already waits for a later round on another head, so the invariant text must say so"
   }
 ]

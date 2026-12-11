@@ -16,7 +16,7 @@ The scripts ship with the plugin under `workflows/` and are called **by name** â
 | Workflow | Call | Returns |
 |---|---|---|
 | `shipyard:review-scan` (Stage 0a scanner wave, `/ship-review`) | `Workflow({ name: "shipyard:review-scan", args: { dimensions: [...], target_ids: [...], base_ref, head_ref, data_dir, project_rules_path?, quality_standards_path?, model?, effort? } })` | `{ findings: [...], dropped: [<dimension>, ...], assumed_load? }` (show `assumed_load` beside the findings when it is there) |
-| `shipyard:story-review` (per-story spec review then gap analysis, `/ship-execute` Step 4 item 3b, several stories in one wave) | `Workflow({ name: "shipyard:story-review", args: { stories: [...], base_ref, head_ref, data_dir, model?, effort? } })` | `[{ story, spec, gaps }, ...]` |
+| `shipyard:story-review` (per-story spec review then gap analysis, `/ship-execute` Step 4 item 3b, several stories in one wave) | `Workflow({ name: "shipyard:story-review", args: { stories: [...], base_ref, head_ref, data_dir, sweep: { <story>: <the JSON of `shipyard-data story-review files <story> --json`> }, tester: <true in round 1>, model?, effort? } })` | `[{ story, spec, tester, gaps }, ...]`, each with `read` and `not_read`; `tester` is ONE reviewer of the story's test files (`sweep.tests`) in the tester perspective, or null |
 
 `args` are real JSON values, not a string; `model`/`effort` come from `shipyard-data resolve-model think` and are omitted when empty.
 
@@ -24,7 +24,7 @@ Pass `quality_standards_path` as the literal path of `project-files/references/c
 
 **After `review-scan` returns:** assign stable ids (`R001â€¦`), write REVIEW-FINDINGS.json, emit `review_scan_recorded source=workflow findings=<n> dropped=<n>`, re-run any dropped dimension through `dispatching-code-review`, then continue with `shipyard-data review plan` exactly as the plain path does.
 
-**After `story-review` returns:** for each `{story, spec, gaps}`: `shipyard-data story-review record <story> --verdict <approve when spec.status is PASS and gaps is empty, else changes> --spec <PASS|FINDINGS> --gaps <gaps.length> --head <HEAD>`; a story missing from the result (agent skipped or died) goes through the plain `dispatching-spec-review` + `dispatching-gap-analysis` playbooks instead. Findings take the normal disposition path.
+**After `story-review` returns:** for each `{story, spec, tester, gaps}`: write `spec`, `gaps` and (when present) `tester` as JSON files with the Write tool (`<SHIPYARD_DATA>/sprints/current/story-reviews/<story>-spec.json`, `-gaps.json`, `-tester.json`; the tester's result carries `"perspective": "tester"`, so the CLI records its findings as defects), then `shipyard-data story-review record <story> --verdict <approve when spec.status is PASS, gaps is empty and the tester found nothing, else changes> --spec <PASS|FINDINGS> --gaps <gaps.length> --head <HEAD> --returns <spec file>,<gaps file>,<tester file>,<the code review's saved return>` (the CLI reads `read` / `not_read` from them for the round's coverage); a story missing from the result (agent skipped or died) goes through the plain `dispatching-spec-review` + `dispatching-gap-analysis` playbooks instead. Findings take the normal disposition path.
 
 ## Probe record (AC-4 "probe resume behavior")
 

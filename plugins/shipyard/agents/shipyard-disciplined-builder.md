@@ -94,13 +94,14 @@ Otherwise, proceed.
    sentence in your return notes — an IDEA file is the only channel the carry-over
    scan and /ship-backlog can see, and a finding recorded anywhere else is lost.
 
-3a. **Mark the acceptance criteria you satisfy (`// AC-<n>`).** Read your
+3a. **Mark the acceptance criteria you satisfy (your `Markers:` line).** Read your
    story file (the `Story file:` path in your brief) and find the
    `@AC-<n>` tags in its `## Acceptance Criteria` section. For each tagged
-   acceptance criterion your task implements, leave an `AC-<n>` marker in the
-   code or test that satisfies it — a `// AC-<n>` (C/JS/Java/Go/Rust/…),
-   `# AC-<n>` (Python/Ruby/shell), or the `@AC-<n>` tag inside the
-   corresponding test. This is what the sprint-complete AC-coverage gate
+   acceptance criterion your task implements, leave a marker in the code or
+   test that satisfies it, in the form your `Markers:` brief line gives (the
+   project's own scenario tag when it has one). No such line: `// <story>-AC-<n>`
+   (C/JS/Java/Go/Rust/…), `# <story>-AC-<n>` (Python/Ruby/shell), or the
+   `@AC-<n>` tag inside the corresponding test. This is what the sprint-complete AC-coverage gate
    (`verify-ac-coverage`) keys on: a tagged AC with no marker anywhere in the
    sprint diff is an ORPHAN and blocks sprint completion. One short marker per
    AC you touch is enough; do not manufacture markers for ACs another task
@@ -152,6 +153,9 @@ Reading list (read these files before doing anything else):
 - the code-quality construction digest path from your brief, if present (included for effort: M|L|XL tasks,
   omitted for trivial effort: S — if your brief has no such path, skip this). Write so its `### Construct`
   dimensions hold on the first pass, bounded by the scope rule in Construction Standards below.
+- the file on your `Rubric:` line (every brief has one), your `Endings:` line and your `Wiring:` line, if
+  present: the short rules the reviewer judges by, with their ids, the ways your step must end, and the
+  real entries your code or test must go through (never a stand-in rig).
 
 # Code first (`Verify:` and `Ticket:` in your brief)
 
@@ -241,7 +245,9 @@ stop there.
 This is construction guidance only. You do not score confidence, classify findings, or
 self-review against it — that adjudication happens in `dispatching-code-review` and
 `dispatching-spec-review`, in a fresh context, after you're done. Write; the reviewer
-reviews.
+reviews. The one exception is your `Rubric:` file: before the commit, check each of its
+rules and each `Endings:` and `Wiring:` item against your diff, and name each in the return
+(`rubric=`, `endings=`, `wiring=` below). A rule you could not meet is `open:<why>`, never a quiet `ok`.
 
 A deliberate shortcut gets one comment where it lives: `shortcut: <the limit>, <when to revisit>`
 (`// shortcut: loads the whole cart, revisit above 500 items`), never a silent one.
@@ -305,11 +311,16 @@ This is the `Verify: step` way of working. Loop until the acceptance probe passe
            output-tail-file=<data_dir>/sprints/current/.subagent-returns/<task_id>.probe-tail.txt \
            [escalation-code=<code-if-blocked>] \
            not-checked="<one line, or none>" \
+           rubric="<id>:ok|na:<why>|open:<why>,..." \
+           [endings="<name>:handled|open:<why>,..."] \
+           [wiring="<n>:handled|open:<why>,..."] \
            --data-dir <data_dir>
    `not-checked=` is the same line as `NOT_CHECKED:` in your return: what this step
    could not check (an ending the probe cannot stage, a platform you could not run on),
    or exactly `none` when you left nothing unchecked. A long note goes in a file passed as `not-checked-file=<path>`. The CLI
-   records it for the review and never refuses a return over it.
+   records it for the review and never refuses a return over it. `rubric=` names every id
+   of your `Rubric:` file once; `endings=` every item of your `Endings:` line; `wiring=` every numbered entry of your `Wiring:` line. An `open:`
+   item comes back to you as one fix round; a missing line is recorded as not stated.
    **Always pass `--data-dir <data_dir>` from the brief, verbatim.** You are
    running inside a builder worktree, and a builder worktree's own git-based
    resolution can land in a DIFFERENT project data dir than the one the

@@ -176,6 +176,51 @@ export const EVENT_ALIASES = Object.freeze({
   bug_created: "story_created",
 });
 
+/**
+ * Events a gate reads as a decision or a proof, each with the verb that
+ * writes it (rev-E F7). `events emit` refuses these, with no override:
+ * `events emit story_review_dispositioned via=accepted` had settled a story
+ * with an open defect in one call, past the owner rule on `--via accepted`.
+ * The readers: storySettled and confirmStamp (review rounds, dispositions,
+ * fix steps holding findings, adoptions), milestoneGreenFor (proofs, step
+ * returns, the owner's acceptance), outsideFixWork and storyFiles (step
+ * anchors), the UI check on a designed story. Events a gate reads that are
+ * still written by `events emit` in the skills (`task_dispatch_returned`,
+ * `sprint_complete_passed`, `pipeline_tick_completed` by the cursor, and
+ * the owner acceptances `terminal_parked_accepted`, `idea_backlog_accepted`)
+ * are not here: refusing them would leave a documented step with no way.
+ * Old spellings (EVENT_ALIASES) are refused with their new name.
+ * `patch_step_created` is refused only with a field a gate reads as a fix
+ * holding a finding (GATE_EVENT_FIELDS): /ship-review's needs-changes path
+ * still writes the plain form for a completed sprint, where `fix-step add`
+ * has no running sprint to place a step in.
+ */
+export const GATE_EVENTS = Object.freeze({
+  story_reviewed: "shipyard-data story-review record <story> --verdict … --code …",
+  story_review_dispositioned: "shipyard-data story-review disposition <story> --via … (--answer \"<the owner's words>\" where the owner decides)",
+  fix_outside_adopted: "shipyard-data sprint fix-step adopt --story <story> --commits <shas> [--finding <id>]",
+  milestone_green_accepted: "shipyard-data milestone accept --answer \"<the owner's words>\"",
+  verification_recorded: "shipyard-logcap run (or shipyard-data verify record)",
+  verification_reused: "shipyard-logcap run --reuse",
+  task_return_recorded: "shipyard-data task-return <step> …",
+  task_commit_anchored: "shipyard-data anchor-commit <step> <sha>",
+  ui_verified: "shipyard-data ui verify …",
+});
+
+/** Events refused only when they carry one of these fields (each read by a gate as a decision). */
+export const GATE_EVENT_FIELDS = Object.freeze({
+  patch_step_created: { fields: ["finding", "adopted", "commits"], verb: "shipyard-data sprint fix-step add --story <story> --title \"<t>\" --from review --finding <id> (a step that holds a finding), or sprint fix-step adopt" },
+});
+
+/** The verb that writes a gate event (any spelling) with these fields, or null when `events emit` may write it. */
+export function gateEventVerb(type, fields = {}) {
+  // rev-F G12: read trimmed and in lower case, so `Story_Review_Dispositioned` or " story_reviewed" is refused too.
+  const t = canonicalEventType(String(type ?? "").trim().toLowerCase());
+  if (GATE_EVENTS[t]) return GATE_EVENTS[t];
+  const f = GATE_EVENT_FIELDS[t];
+  return f && f.fields.some((k) => fields?.[k] !== undefined) ? f.verb : null;
+}
+
 const EVENT_ALIASES_REVERSE = Object.freeze(Object.fromEntries(Object.entries(EVENT_ALIASES).map(([o, n]) => [n, o])));
 
 /** Emitted (new) name for any event type. */

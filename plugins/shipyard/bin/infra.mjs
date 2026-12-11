@@ -27,6 +27,7 @@ import { readGateConfig } from "./build-gate.mjs";
 import { readStepProbe } from "./step-probe.mjs";
 import { readPortRange, readPortEnv, readUiConfig, readExecutionIsolation } from "./config-read.mjs";
 import { parseWaves } from "./terminal-gate.mjs";
+import { detectTagScheme, readMarkerConfig, storyAliases, storyScenarios } from "./ac-markers.mjs";
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "shipyard-data.mjs");
 export const SLOW_SUITE_SECONDS = 60;
@@ -158,7 +159,7 @@ export function infraReport(dataDir, { projectDir = null } = {}) {
     closed_task: infraTask(dataDir) && !infraTask(dataDir).open ? infraTask(dataDir).id : null,
     worth_a_task: needsTask && slow && !infraTask(dataDir),
     can_apply: items.some((i) => i.fix?.type === "config"),
-    notes: (() => { try { return sharedResourceNotes(dataDir); } catch { return []; } })(),
+    notes: (() => { const n = []; try { n.push(...sharedResourceNotes(dataDir)); } catch { /* none */ } try { n.push(...testSchemeNotes(dataDir, folder)); } catch { /* none */ } return n; })(),
   };
 }
 
@@ -202,6 +203,58 @@ export function sharedResourceNotes(dataDir) {
   try { base = readUiConfig(dataDir).base_url ?? ""; } catch { base = ""; }
   if (base && isolated) notes.push(`ui.base_url (${base}) is one address for every isolated builder: with more than one builder in a wave, each screen check reaches the same server. Give each builder its own port (\`execution.port_env\`) or declare it (\`execution.exclusive_resources: [port:${fixedPort(base) ?? "<port>"}]\`).`);
   return notes;
+}
+
+/**
+ * After 4.1.1 (gapD): what the tests say about scenarios and journeys.
+ *  - the project's own scenario tags (D1d): suggested as
+ *    `execution.ac_marker_patterns`, never set here (the owner's answer sets it);
+ *  - no journey command (D3): milestone runs then check no journey.
+ */
+export function testSchemeNotes(dataDir, folder) {
+  const notes = [];
+  if (!readMarkerConfig(dataDir).patterns.length) {
+    const s = detectTagScheme(folder);
+    if (s) notes.push(tagSchemeNote(dataDir, s));
+  }
+  const config = readIf(join(dataDir, "config.md"));
+  if (blockScalar(config, "test_commands", "unit") && !blockScalar(config, "test_commands", "e2e")) {
+    notes.push("journeys have no command (test_commands.e2e is not set): milestone runs check no journey test, and a defect in one shows only when someone runs it. Set it with `shipyard-data config set test-commands-e2e \"<command>\"` when the project has journey tests");
+  }
+  return notes;
+}
+
+/**
+ * rev-E F4: what to suggest for a project's own scenario tags. A pattern's
+ * `story` group must give a story's id or its ticket (a tag naming no sprint
+ * story counts for nothing). When the tags name the spec's own scenario ids
+ * instead, a `ref` pattern maps each tag by the scenario's tag line in its
+ * story file (`@AC-3 @F065-S3`); with no story file carrying them, there is
+ * no honest mapping and nothing is suggested.
+ */
+function tagSchemeNote(dataDir, s) {
+  const head = `the tests carry their own scenario tags (${s.files} files, like ${s.example}) and no \`AC-<n>\` markers, so the coverage check would find none.`;
+  const ids = new Set(), tags = new Set();
+  for (const sub of ["stories", "features", "bugs"]) {
+    let names = [];
+    try { names = readdirSync(join(dataDir, "spec", sub)).filter((n) => n.endsWith(".md")); } catch { continue; }
+    for (const n of names.slice(0, 2000)) {
+      const id = (n.match(/^([A-Z]+-?\d+[a-z]?)(?=-|\.md$)/) ?? [])[1];
+      if (id) ids.add(id);
+      const text = readIf(join(dataDir, "spec", sub, n)) ?? "";
+      for (const a of storyAliases(text)) ids.add(a);
+      for (const sc of storyScenarios(text)) for (const t of sc.tags) tags.add(t);
+    }
+  }
+  const parts = s.parts ?? [];
+  if (parts.length && parts.every((p) => ids.has(p))) {
+    return `${head} Their first part names stories, so the story group fits. Ask the owner; on a yes: shipyard-data config set ac-marker-patterns '${s.pattern}' (and ac-marker-example '<how a builder writes one>'). The story group must give a story's id or its ticket: a tag whose story part names no sprint story counts for nothing`;
+  }
+  const mapped = (s.tokens ?? []).filter((t) => tags.has(t));
+  if (mapped.length && s.refPattern) {
+    return `${head} Their first part is not a story id or ticket (for example ${parts.slice(0, 3).join(", ")}): they name the spec's own scenario ids, so a story group would read them wrongly. ${mapped.length} of them sit on a scenario's tag line in a story file (like @${mapped[0]}), and a tag counts for the scenario whose tag line carries the same id. Ask the owner; on a yes: shipyard-data config set ac-marker-patterns '${s.refPattern}' (and ac-marker-example '<how a builder writes one>'). Each scenario needs its id on its tag line (\`@AC-3 @${mapped[0]}\`)`;
+  }
+  return `${head} Their first part is not a story id or ticket (for example ${parts.slice(0, 3).join(", ") || "none read"}): they name the spec's own scenario ids, and no story file carries them on a scenario's tag line, so there is no honest mapping from a tag to a story's criterion and nothing is suggested. To link them, put each id on its scenario's tag line in the story file (\`@AC-3 @${(s.tokens ?? [])[0] ?? "<id>"}\`) and run infra check again`;
 }
 
 export function renderInfra(r) {

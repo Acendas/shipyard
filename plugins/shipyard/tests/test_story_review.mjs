@@ -50,6 +50,14 @@ test("check: a story whose steps are all done is complete and unsettled until re
     assert.equal(run(d, "disposition", "S009", "--via", "accepted").status, 3, "no record yet");
     r = run(d, "disposition", "S001", "--via", "patch_steps", "--ids", "P010");
     assert.equal(r.status, 0, r.stderr);
+    // After 4.1.1 a fix made in the sprint is confirmed by a later round on the fixed head.
+    assert.equal(run(d, "check").status, 3, "fix steps: waits for a confirming round");
+    r = run(d, "record", "S001", "--verdict", "approve", "--spec", "PASS", "--gaps", "0", "--code", "CLEAN", "--head", "0123456789ac");
+    assert.equal(r.status, 0, r.stderr);
+    // After the review of round B: with no repository to read, a head cannot be shown to be the fix: it confirms nothing.
+    assert.equal(run(d, "check").status, 3, "a head no repository can show confirms nothing");
+    r = run(d, "disposition", "S001", "--via", "accepted", "--answer", "the owner looked at the fix and accepts it");
+    assert.equal(r.status, 0, r.stderr);
     r = run(d, "check", "--json");
     assert.equal(r.status, 0, r.stderr);
     const j = JSON.parse(r.stdout);
@@ -57,9 +65,11 @@ test("check: a story whose steps are all done is complete and unsettled until re
     assert.equal(j.stories.find((s) => s.story === "S001").settled, true);
 
     const ledger = JSON.parse(readFileSync(join(d, "sprints/current/.story-reviews.json"), "utf8"));
-    assert.equal(ledger.stories.S001.verdict, "changes");
-    assert.equal(ledger.stories.S001.gaps, 2);
-    assert.equal(ledger.stories.S001.disposition.via, "patch_steps");
+    assert.equal(ledger.stories.S001.verdict, "approve", "the top holds the latest round");
+    assert.equal(ledger.stories.S001.rounds[1].confirm_head, "unknown");
+    assert.equal(ledger.stories.S001.rounds[0].verdict, "changes");
+    assert.equal(ledger.stories.S001.rounds[0].gaps, 2);
+    assert.equal(ledger.stories.S001.rounds[0].disposition.via, "patch_steps");
     const events = readFileSync(join(d, ".shipyard-events.jsonl"), "utf8");
     assert.match(events, /"story_reviewed".*"story":"S001".*"verdict":"changes"/);
     assert.match(events, /"story_review_dispositioned".*"via":"patch_steps"/);
@@ -141,9 +151,9 @@ test("record (R4 #1): an advance after a red suite is not green; the refusal nam
     const args = ["record", "S001", "--verdict", "approve", "--code", "CLEAN"];
     let r = run(d, ...args);
     assert.equal(r.status, 3, "a red sprint_full_tests advanced to code review must not open the review");
-    assert.match(r.stderr, /milestone_green_accepted sprint=sprint-001/);
-    // The owner's word, through the real verb the refusal names.
-    const e = spawnSync("node", [CLI, "events", "emit", "milestone_green_accepted", "sprint=sprint-001", "reason=the runner is remote", "--data-dir", d], { encoding: "utf8" });
+    assert.match(r.stderr, /milestone accept --answer/);
+    // The owner's word, through the real verb the refusal names (rev-E F7: no longer an events emit).
+    const e = spawnSync("node", [CLI, "milestone", "accept", "--answer", "the runner is remote", "--data-dir", d], { encoding: "utf8" });
     assert.equal(e.status, 0, e.stderr);
     r = run(d, ...args);
     assert.equal(r.status, 0, r.stderr);

@@ -25,6 +25,7 @@ On entering PLAN mode, `TaskCreate` one task per step so the user can watch the 
 | 17 | Step 9: Prepare Sprint Plan |
 | 18 | Step 9.5: Quality Gate (self-review loop) |
 | 19 | Step 9.7: Adversarial Critique |
+| 19b | Step 9.8: Contract Review |
 | 20 | Step 10: Generate Quality Gate Manifest |
 | 21 | Step 11: Present Sprint Plan |
 | 22 | Step 12: Create Sprint (after approval) |
@@ -41,7 +42,7 @@ Run `shipyard-data reconcile --fix` before anything else and say what it repaire
 
 Run `shipyard-data check-idea-backlog`. **Exit 0 → proceed to Step 1 silently** (do not report a passing gate). **Exit 3 → the undispositioned idea backlog is over cap and you must stop before spending any planning work.**
 
-**Step 0.8: Test setup (4.0).** Run `shipyard-data infra apply` (while another sprint is running, drafting ahead: `shipyard-data infra check` only, and apply when this sprint is promoted). It sets what the project's own test tool already supports (a failed-only run, an affected-tests run, a keep-going flag) and, when the rest has to be built once and the whole suite takes a minute or more, files one land-now task. Say nothing when it changed nothing. When it set something, show those lines. When a task is filed or still open, say it in one line now and put it first under the plan's NEXT UP (`/ship-execute --task T###`, before the sprint): every wave boundary of the sprint is faster once it is built. Not a question.
+**Step 0.8: Test setup (4.0).** Run `shipyard-data infra apply` (while another sprint is running, drafting ahead: `shipyard-data infra check` only, and apply when this sprint is promoted). It sets what the project's own test tool already supports (a failed-only run, an affected-tests run, a keep-going flag) and, when the rest has to be built once and the whole suite takes a minute or more, files one land-now task. Say nothing when it changed nothing. When it set something, show those lines. When a task is filed or still open, say it in one line now and put it first under the plan's NEXT UP (`/ship-execute --task T###`, before the sprint): every wave boundary of the sprint is faster once it is built. Not a question. Show its `note:` lines as they are (a journey suite with no command is one). The one note that needs the owner is the scenario-tag suggestion: ask it once, and only on a yes run the `config set ac-marker-patterns` it prints.
 
 **Step 0.7: Risk profile (E004, lazy capture).** Run `shipyard-data risk profile status`. `present` → continue silently. `missing` → one short capture, at most three asks, before any planning work: (1) "What must never happen in this product?" — the user names harms in their own words ("a user is charged twice", "a ticket stays valid after a refund"); (2) for each, a severity (`low|medium|high|critical`) and the areas it lives in (paths, tables, endpoints, stories; globs are fine); (3) the checks that must exist before such a change ships. Record each with `shipyard-data risk profile add-harm --name "<harm>" --severity <s> [--paths g,g] [--tables t,t] [--endpoints e,e] [--stories S###] [--check "..."]...` — never by hand (the file is CLI-owned). "Floors only" is a valid answer: the baseline floors (auth, secrets, migrations, payments = high; deploy, dependency manifests = medium) apply with or without a profile, and the capture is offered again next sprint. Named harms seed acceptance probes and negative tests in Step 4; `shipyard-data risk score` reads the profile at every per-story review.
 
@@ -191,6 +192,10 @@ See `references/spec-validation.md` § "Step 9.5" for the full 26-row checklist 
 After the self-review quality gate passes, spawn the critics to challenge the plan from angles the self-review doesn't cover: **one critic per story group, all in one message** (the groups the decomposition used; one group → one critic). **Determine stakes level:** `high` if sprint has 10+ tasks, total story_points >= 20, any feature touches auth/payments/data, or critical path has 4+ tasks; `standard` otherwise.
 
 See `references/spec-validation.md` § "Step 9.7" for the full critic dispatch prompt and the findings-processing rules (the critic emits PRIORITY_ACTIONS, TASK_GAPS, WAVE_CONFLICTS, ESTIMATE_RISKS, ASSUMPTION_RISKS — process each by fix-shape, routing genuine scope/priority calls and load-bearing assumptions through AskUserQuestion). **Do NOT re-run the critic after fixes.** One round only.
+
+### Step 9.8: Contract Review (planB)
+
+After the critics' findings are processed, the future reviewer reads each story's unit contracts against its ticket, before anything is built: **one think-tier `shipyard-spec-reviewer` per story group, all in one message**, with `Scope: plan`. It returns, per story, endings or states the ticket or spec names that no unit claims, wiring no unit owns, scenarios whose test step does not say how the Given is staged for real, and done-list lines no step produces. Save each return and run `shipyard-data sprint contract-review record --story <id> --returns <file>` per story (add `--next` for a sprint drafted ahead). Each gap gets a plan change (then `resolve --gap <G#> --plan "<step ids: what changed>"`) or a reason (`--reason "<why not>"`). An open gap is a plan problem (`contract:`). The brief and the return shape: `references/spec-validation.md` § "Step 9.8". **Why:** of 32 plan-gap fixes in one real sprint, 13 needed a careful read of the ticket against the units, and 12 more were wiring and shipped config.
 
 ### Step 10: Generate Quality Gate Manifest
 

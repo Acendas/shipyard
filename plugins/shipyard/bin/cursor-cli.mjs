@@ -49,7 +49,7 @@
 
 import { strayChanges } from "./stray.mjs";
 import { normalizeCursorKey, tutorialBlock } from "./tutorial.mjs";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { logEvent, atomicWrite } from "./_hook_lib.mjs";
 import { ensureLock, releaseLock, resolveSessionIdentity } from "./skill-lock.mjs";
@@ -78,6 +78,7 @@ import { reconcileSessionClock } from "./session-clock.mjs";
 import { readyOwed, readySettled } from "./build-gate.mjs";
 import { noteIsolation, runOwnIsolation } from "./readiness-check.mjs";
 import { milestoneSkips } from "./milestone.mjs";
+import { reviewRoundsNote } from "./story-review.mjs";
 
 /** Edges of the sprint end that only milestone mode may take (4.1, review after green). */
 const MILESTONE_ONLY_EDGES = new Set([
@@ -130,17 +131,35 @@ function collapsibleKeys(dataDir) {
  * test and document changes. `execution.patch_wave_tests: wave` restores a
  * run per fix wave. Any read failure means "not a fix wave" (run the suite).
  */
+/** Does step `id`'s own file (spec/steps, legacy spec/tasks) say it is a fix step (`fix_from:`)? Unreadable: no. */
+function stepIsFix(dataDir, id) {
+  for (const sub of ["steps", "tasks"]) {
+    let names = [];
+    try { names = readdirSync(join(dataDir, "spec", sub)); } catch { continue; }
+    const n = names.find((x) => x.endsWith(".md") && (x === `${id}.md` || x.startsWith(`${id}-`)));
+    if (!n) continue;
+    try { return String(parseFrontmatter(readFileSync(join(dataDir, "spec", sub, n), "utf8")).fix_from ?? "").replace(/^["']|["']$/g, "").trim() !== ""; } catch { return false; }
+  }
+  return false;
+}
+
 function fixOnlyWave(dataDir, n) {
   try {
     if (readPatchWaveTests(dataDir) !== "sprint") return false;
     const text = readFileSync(join(dataDir, "sprints", "current", "SPRINT.md"), "utf8");
     const wave = parseWaves(text).find((w) => w.wave === n);
     if (!wave || !wave.tasks.length) return false;
+    // A fix wave marked a milestone (fix-step add, for a story whose milestone ran red) runs its tests:
+    // that run is what lets the story's review happen before the sprint's end.
+    if (wave.milestone) return false;
     const fixes = new Set();
     for (const e of readEvents(dataDir, 20000)) {
       if (e.type === "patch_step_created" || e.type === "patch_task_created") fixes.add(String(e.step ?? e.task_id ?? e.task ?? ""));
     }
-    return wave.tasks.every((id) => fixes.has(id));
+    // rev-F G3: the event alone is never enough (`events emit patch_step_created step=<planned>`
+    // can still write it): the step's own record must be a fix step too. `sprint fix-step add` and
+    // `adopt` write `fix_from:` into the step file (4.1.1 did as well).
+    return wave.tasks.every((id) => fixes.has(id) && stepIsFix(dataDir, id));
   } catch { return false; }
 }
 
@@ -616,7 +635,7 @@ export function cursorAdvance(dataDir, pipelineArg, stage, rest, { now = new Dat
           `cursor advance: --via ${v} is not collapsible in this project. Collapsing emits its ` +
             `pipeline_tick_completed event — which downstream gates read as proof the stage ran — so a stage ` +
             `may only be chained when its command/agent is unconfigured and it genuinely does nothing. ` +
-            `Collapsible here: ${[...allowed].join(", ") || "(none)"}; the build and tests of a wave made only of fix steps; ` +
+            `Collapsible here: ${[...allowed].join(", ") || "(none)"}; the build and tests of a wave made only of fix steps (not one whose heading says (milestone): run its tests with \`shipyard-data milestone run --wave <n>\`); ` +
             `and the build and tests of a wave whose steps are all code-only, waiting for the next milestone (execution.verify: milestone, no foundation step in the wave). Advance to ${v} on its own tick.`,
         );
       }
@@ -1032,6 +1051,10 @@ export function cursorAdvance(dataDir, pipelineArg, stage, rest, { now = new Dat
   process.stdout.write(`cursor: ${pathText} (${path})\n`);
   if (via.length > 0) {
     process.stdout.write(`  (collapsed ${chain.length} stages into one tick — ${via.length} pass-through stage(s) skipped)\n`);
+  }
+  // Leaving a review stage: how many rounds each story took (a count, never a stop).
+  if (from && from !== stage && (from === "sprint_code_review" || /^wave_\d+_boundary$/.test(from))) {
+    try { const line = reviewRoundsNote(dataDir); if (line) process.stdout.write(`${line}\n`); } catch { /* a note never fails a tick */ }
   }
   // A tutorial run says what this stage is, before the tick line (the stop marker stays the final line).
   try { const block = tutorialBlock(dataDir, `cursor:${normalizeCursorKey(stage)}`); if (block) process.stdout.write(block); } catch { /* narration never fails a tick */ }

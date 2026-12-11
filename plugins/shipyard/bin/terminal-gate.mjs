@@ -32,7 +32,8 @@
  */
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { eventMatches, WAVE_UNIT_ID_RE, WAVE_UNIT_ID_SRC } from "./vocab.mjs";
+import { eventMatches, inSprintWindow, WAVE_UNIT_ID_RE, WAVE_UNIT_ID_SRC } from "./vocab.mjs";
+import { EVENTS_ARCHIVE_DIR } from "./_hook_lib.mjs";
 import { readStoryReview } from "./config-read.mjs";
 import { join } from "node:path";
 import { evaluateFreshness, FULL_SUITE_KEY } from "./verify-ledger.mjs";
@@ -164,14 +165,18 @@ export function readEvents(dataDir, tail = 5000) {
     return [];
   }
   const lines = content.split("\n").filter((l) => l.length > 0);
-  const start = Math.max(0, lines.length - tail);
+  return parseEventLines(lines.slice(Math.max(0, lines.length - tail)));
+}
+
+/** Parsed events of JSONL lines; malformed lines are skipped, `event` is read as `type`. */
+function parseEventLines(lines) {
   const events = [];
-  for (let i = start; i < lines.length; i++) {
+  for (const l of lines) {
+    if (!l) continue;
     try {
-      const ev = JSON.parse(lines[i]);
-      if (!ev.type && ev.event) {
-        ev.type = ev.event;
-      }
+      const ev = JSON.parse(l);
+      if (!ev || typeof ev !== "object") continue;
+      if (!ev.type && ev.event) ev.type = ev.event;
       events.push(ev);
     } catch {
       // skip malformed tail
@@ -180,27 +185,194 @@ export function readEvents(dataDir, tail = 5000) {
   return events;
 }
 
+/** Bytes a window read takes from the archive at most (the terminal gate runs inside a hook). */
+const WINDOW_ARCHIVE_BYTES = 32 * 1024 * 1024;
+
+/**
+ * The sprint's own events (fixE, N3): from the first event of its window
+ * (`inSprintWindow`, the same rule as every other reader) to the end of the
+ * live log, reading the rotated archive (`events-archive/`, newest day first)
+ * back to the window's start when the live log begins inside it. Never a
+ * fixed tail: a busy sprint wrote more than 5,000 events after a story's
+ * disposition, and a tail read lost it. Bounded: at most
+ * WINDOW_ARCHIVE_BYTES of the archive is read. With no sprint id, or no
+ * event of the sprint anywhere, the whole live log is returned.
+ */
+export function readSprintEvents(dataDir, sprintId) {
+  let live = [];
+  try { live = parseEventLines(readFileSync(join(dataDir, ".shipyard-events.jsonl"), "utf8").split("\n")); } catch { live = []; }
+  if (!sprintId) return live;
+  // rev-E F3: the window starts at the sprint's first event. The search back through the archive
+  // ends only at an event BEFORE that first event which is older than the sprint's recorded start
+  // (or, when the start is not on record, belongs to another sprint). An untagged event (a queue or stub-scan line at the top of a day)
+  // never ends it, and neither does a sprint planned ahead writing inside this window.
+  let startMs = NaN;
+  try {
+    const fm = parseFrontmatter(readFileSync(join(dataDir, "sprints", "current", "SPRINT.md"), "utf8"));
+    if (String(fm.id ?? "").trim() === sprintId) startMs = Date.parse(String(fm.started_at ?? "").trim().replace(/^["']|["']$/g, ""));
+  } catch { /* no start known: only another sprint's event ends the search */ }
+  const startIn = (evs) => evs.findIndex((e) => inSprintWindow(e, sprintId));
+  const endsBefore = (evs, at) => {
+    for (let i = at - 1; i >= 0; i--) {
+      const e = evs[i];
+      const t = Date.parse(String(e?.ts ?? e?.timestamp ?? ""));
+      // With the start known, time decides (a sprint planned ahead writes after it); without it, another sprint's event does.
+      if (Number.isFinite(startMs)) { if (Number.isFinite(t) && t < startMs) return true; continue; }
+      if (e?.sprint && e.sprint !== sprintId) return true;
+    }
+    return false;
+  };
+  let events = live;
+  let at = startIn(events);
+  if (at >= 0 && endsBefore(events, at)) return events.slice(at);
+  // The window may begin in the archive: prepend whole days, newest first, until its start is in view.
+  let names = [];
+  try { names = readdirSync(join(dataDir, EVENTS_ARCHIVE_DIR)).filter((n) => /^events-\d{4}-\d{2}-\d{2}\.jsonl$/.test(n)).sort().reverse(); } catch { names = []; }
+  let bytes = 0;
+  for (const n of names) {
+    if (bytes > WINDOW_ARCHIVE_BYTES) break;
+    let text = "";
+    try { text = readFileSync(join(dataDir, EVENTS_ARCHIVE_DIR, n), "utf8"); } catch { continue; }
+    bytes += text.length;
+    events = [...parseEventLines(text.split("\n")), ...events];
+    at = startIn(events);
+    if (at >= 0 && endsBefore(events, at)) break;
+  }
+  return at > 0 ? events.slice(at) : events;
+}
+
 /**
  * F028: is a story's per-story review settled? `approve` settles; `changes`
  * settles only once a later story_review_dispositioned records where the
  * findings went. Shared by the execute terminal gate, `story-review check`
  * and the sprint-complete invariant so the three never disagree.
+ *
+ * A fix is confirmed on its own diff (after 4.1.1): a disposition to fix
+ * steps written by the current CLI carries `confirm: "round"`, and the story
+ * then waits for a later review round on another head (one that reads the fix
+ * diff). Its approve settles; its changes are dispositioned like any round.
+ * Why: in a real sprint 19 review fixes were regressions written by earlier
+ * fixes, found only because a later round happened to re-read the story.
+ * Dispositions without the marker (written before this change, or via a bug
+ * story, needs-attention or accepted, where nothing was fixed in the sprint)
+ * settle on the disposition alone, as before. An approve on the same head as
+ * the round it should confirm confirms nothing and is ignored here.
+ *
+ * After the review of round B, `record` and `disposition` stamp what they
+ * judged from git and the step files, and this reader only reads the stamps
+ * (it stays pure over events):
+ *  - a `story_reviewed` event stamped with `confirm_head` (moved, same,
+ *    not_commit, not_descendant, unknown) and `confirm_waits` (the ids still
+ *    owed: a defect with no fix step or one that is not done) confirms only
+ *    when the head moved AND nothing waits (or what waits was excused);
+ *  - an `approve` stamped `approve_overruled` (the CLI counted defects the
+ *    verdict skipped) is read as `changes`;
+ *  - a disposition `via: no_change` excuses one finding; when every defect of
+ *    the awaited round is excused, the approving round that named them as not
+ *    reproduced confirms whatever its head.
+ * A stamped round with new findings while the story waits keeps it waiting;
+ * the next disposition to fix steps owes that round's defects and the earlier
+ * ones (the CLI writes both in its `defects`), and the owner's word ends it.
+ * Events without the stamps keep the earlier rule: nothing recorded before is
+ * judged again.
+ * After 4.1.1 (gapD): a round's `confirm_waits` may name `outside:<sha>`, a
+ * commit on the story's files that no step made (counted only after a
+ * disposition the new CLI marked `outside: "steps"`). A `fix_outside_adopted`
+ * event (`sprint fix-step adopt`) covers those waits, and the findings the
+ * adopted step holds, only when the round read every adopted commit.
+ * Returns { verdict, settled } plus `awaiting: true` while a confirming round is
+ * owed (and `waits`, the reason, once a round was recorded that did not confirm),
+ * plus `overruled: true` when the latest approve was overruled.
  */
 export function storySettled(events, storyId, sprintId = null) {
   let verdict = null;
   let settled = false;
+  let head = "";
+  let awaiting = null;
+  let overruled = false;
+  let unconfirmed = false;
+  const same = (a, b) => !!a && !!b && (a.startsWith(b) || b.startsWith(a));
+  const ids = (v) => String(v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  const yes = (v) => v === true || v === "true";
+  const allExcused = (a) => Array.isArray(a.defects) && a.defects.length > 0 && a.defects.every((id) => a.excused.has(id));
+  // gapD D2: an adoption covers a wait only when the round read it: every adopted commit is one of
+  // that round's `outside:` waits. So adopting cannot settle a round that read nothing (same head),
+  // and a commit made after the round waits for the next one. Kept apart from `excused`, so it
+  // never feeds the all-excused shortcut.
+  const adoptedCovers = (a, id) => (a.adopted ?? []).some((ad) => {
+    const outs = a.cand.waits.filter((w) => w.startsWith("outside:")).map((w) => w.slice(8));
+    const read = ad.commits.length > 0 && ad.commits.every((c) => outs.some((o) => same(o, c)));
+    if (!read) return false;
+    return id.startsWith("outside:") ? ad.commits.some((c) => same(c, id.slice(8))) : ad.findings.includes(id);
+  });
+  const confirmed = (a) => !!a.cand && (allExcused(a) || (a.cand.headOk && a.cand.known && a.cand.waits.every((id) => a.excused.has(id) || adoptedCovers(a, id))));
   for (const e of events) {
     if (sprintId && e.sprint && e.sprint !== sprintId) continue;
     const sid = e.story || e.feature;
     if (sid !== storyId) continue;
     if (eventMatches(e, "story_reviewed")) {
-      verdict = String(e.verdict || "");
-      settled = verdict === "approve";
-    } else if (eventMatches(e, "story_review_dispositioned") && verdict === "changes") {
-      settled = true;
+      const h = String(e.head || "");
+      const v = String(e.verdict || "");
+      const over = v === "approve" && yes(e.approve_overruled);
+      const eff = over ? "changes" : v;
+      if (awaiting) {
+        if (e.confirm_head !== undefined && e.confirm_head !== "") {
+          if (eff === "approve") {
+            // a round recorded while a fix step of the story was still open confirms nothing
+            if (String(e.open_steps ?? "").trim()) continue;
+            awaiting.cand = { headOk: e.confirm_head === "moved", known: !yes(e.confirm_unknown), waits: ids(e.confirm_waits), note: String(e.confirm_note ?? "") };
+            if (confirmed(awaiting)) { verdict = "approve"; settled = true; head = h; awaiting = null; overruled = false; unconfirmed = false; }
+            continue;
+          }
+          // New findings while waiting (changes, or an overruled approve): the story keeps waiting.
+          // Only a disposition ends it: to fix steps (it then waits for a round past this one, owing
+          // both rounds' defects), or the owner's word. A plain approve after it is judged as a
+          // confirming round, never taken as settled (that was a way around the confirm rule).
+          verdict = "changes"; settled = false; head = h; overruled = over; awaiting.cand = null;
+          continue;
+        } else {
+          if (same(h, awaiting.head)) continue;
+          if (String(e.open_steps ?? "").trim()) continue;
+          awaiting = null;
+        }
+      }
+      verdict = eff;
+      // fixE N3: a stamped approve settles only when its own stamp says it confirmed (the head moved and
+      // nothing waits), whatever part of the log is in view: a cut log must never turn "confirms nothing" into settled.
+      const stamped = e.confirm_head !== undefined && e.confirm_head !== "";
+      const stampOk = !stamped || (e.confirm_head === "moved" && !ids(e.confirm_waits).length && !yes(e.confirm_unknown));
+      settled = eff === "approve" && stampOk;
+      unconfirmed = eff === "approve" && !stampOk;
+      head = h;
+      overruled = over;
+    } else if (e.type === "fix_outside_adopted") {
+      // gapD D2: fix work adopted as a done fix step after the round that counted it. Its
+      // commits stop waiting, and so do the findings the adopted step holds.
+      if (awaiting) {
+        (awaiting.adopted ??= []).push({ commits: ids(e.commits), findings: ids(e.findings) });
+        if (confirmed(awaiting)) { verdict = "approve"; settled = true; awaiting = null; overruled = false; }
+      }
+    } else if (eventMatches(e, "story_review_dispositioned") && (verdict === "changes" || unconfirmed)) {
+      if (e.via === "no_change") {
+        if (awaiting) {
+          awaiting.excused.add(String(e.finding ?? ""));
+          if (confirmed(awaiting)) { verdict = "approve"; settled = true; awaiting = null; overruled = false; }
+        }
+        continue;
+      }
+      unconfirmed = false;
+      if (e.confirm === "round") { settled = false; awaiting = { head, defects: e.defects !== undefined ? ids(e.defects) : null, excused: awaiting?.excused ?? new Set(), adopted: awaiting?.adopted ?? [], cand: null }; }
+      else { settled = true; awaiting = null; } // the owner's later disposition ends the wait
     }
   }
-  return { verdict, settled };
+  const out = { verdict, settled };
+  if (awaiting) {
+    out.awaiting = true;
+    if (awaiting.cand) out.waits = awaiting.cand.note || (awaiting.cand.headOk ? "" : "no commit since the awaited round");
+  }
+  if (overruled && !settled) out.overruled = true;
+  if (unconfirmed && !settled && !awaiting) { out.unconfirmed = true; out.waits = out.waits ?? "the last approve confirmed nothing"; }
+  return out;
 }
 
 /** The SPRINT.md list that names the sprint's stories (`stories:` canonical, `features:` read), as parseFrontmatterList returns it. */
@@ -343,11 +515,19 @@ export function evaluateExecuteTerminal({ dataDir }) {
   // merged needs no sprint-end repeat; one never reviewed blocks the terminal.
   if (readStoryReview(dataDir)) {
     const sprintId = String(parseFrontmatter(sprintContent).id || "").trim() || null;
+    // The sprint's own window, never the 5,000-event tail (fixE N3).
+    const storyEvents = readSprintEvents(dataDir, sprintId);
     for (const story of sprintStoryIds(sprintContent)) {
-      const { verdict, settled } = storySettled(events, story, sprintId);
+      const { verdict, settled, awaiting, waits = "", overruled = false, unconfirmed = false } = storySettled(storyEvents, story, sprintId);
       if (settled) continue;
       reasons.push(
-        verdict === "changes"
+        awaiting
+          ? `Story ${story} review findings went to fix steps, so it waits for a confirming round on the fixed head${waits ? ` (the last round confirmed nothing: ${waits})` : ""}: when the fix steps are done, review the fix diff (\`shipyard-data story-review files ${story}\` prints the sweep list, prior findings and fix range) and record it with \`shipyard-data story-review record ${story}\`. A finding that round could not reproduce (its return says \`NOT_REPRODUCED: <id>\`) is closed with \`shipyard-data story-review disposition ${story} --via no_change --finding <id> --reason "<why>"\``
+          : unconfirmed
+          ? `Story ${story}'s last approve confirmed nothing (${waits}): \`shipyard-data story-review rounds ${story}\` shows why. Build each owed fix through its fix step, review the fixed head again, or close a finding a later round could not reproduce with \`shipyard-data story-review disposition ${story} --via no_change --finding <id> --reason "<why>"\``
+          : overruled
+          ? `Story ${story}'s approve was overruled: the CLI counted defects it did not settle (\`shipyard-data story-review rounds ${story}\`). Route them to fix steps and \`shipyard-data story-review disposition ${story} --via patch_steps\``
+          : verdict === "changes"
           ? `Story ${story} review verdict is 'changes' with no disposition — route the findings (patch steps, bug story, needs-attention or accepted) and run \`shipyard-data story-review disposition ${story} --via <how>\``
           : `Missing per-story review for ${story} — run spec review + gap analysis for the story and record it with \`shipyard-data story-review record ${story} --verdict approve|changes\` (or set execution.story_review: false to review only at sprint end)`,
       );

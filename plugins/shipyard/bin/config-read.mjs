@@ -455,6 +455,11 @@ function scanBlockScalar(dataDir, block, key) {
   return undefined;
 }
 
+/** The raw value of `<key>:` under `<block>:` (comment-stripped, quotes kept), or undefined. For values written as one JSON line. */
+export function readBlockRaw(dataDir, block, key) {
+  return scanBlockScalar(dataDir, block, key);
+}
+
 /**
  * Read a scalar under a top-level block. Returns undefined when the file,
  * block or key is absent/unreadable; otherwise the comment-stripped,
@@ -740,4 +745,38 @@ export function readTicketCoverage(dataDir) {
 /** `execution.impact_map` (default true, 4.1): each sprint story needs a recorded impact map before the sprint starts. */
 export function readImpactMap(dataDir) {
   return String(readExecutionScalar(dataDir, "impact_map")).toLowerCase() !== "false";
+}
+
+/**
+ * `execution.mutants_per_story` (default 0: mutation is off until the project
+ * turns it on; experimental until a clean run on a real project): at most
+ * this many line mutants per story at its review point (bin/mutation.mjs).
+ */
+export function readMutantsPerStory(dataDir) {
+  const raw = String(readBlockScalar(dataDir, "execution", "mutants_per_story") ?? "").trim();
+  return /^\d+$/.test(raw) ? Number(raw) : 0;
+}
+
+/**
+ * `execution.batch_tidy` (default true): a round's tidy findings become ONE
+ * step per story, after its defect steps. false batches them with the defects.
+ */
+export function readBatchTidy(dataDir) {
+  return String(readBlockScalar(dataDir, "execution", "batch_tidy") ?? "").trim().toLowerCase() !== "false";
+}
+
+/**
+ * `execution.done_rules`: a file of done rules (relative to the project
+ * folder, or absolute), read beside `<data>/done.md`. null when unset.
+ */
+export function readDoneRules(dataDir) {
+  const raw = String(readBlockScalar(dataDir, "execution", "done_rules") ?? "").trim();
+  return raw && raw !== "null" && raw !== "~" ? raw : null;
+}
+
+/** `execution.milestone_journeys` (gapD D3, default true): a wave's milestone run includes the journey tier. Only `false` turns it off. */
+export function readMilestoneJourneys(dataDir) {
+  let v;
+  try { v = readBlockScalar(dataDir, "execution", "milestone_journeys"); } catch { v = undefined; }
+  return String(v ?? "").trim().toLowerCase() !== "false";
 }

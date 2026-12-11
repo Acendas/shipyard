@@ -30,7 +30,7 @@ const NAME_RE = /^shipyard\/(keep-|wt-)[A-Za-z0-9._-]+$/;
 const PATTERNS = ["refs/heads/shipyard/keep-*", "refs/heads/shipyard/wt-*"];
 
 function git(args, cwd, input) {
-  try { return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], timeout: 60000, input }).trim(); } catch { return null; }
+  try { return execFileSync("git", args, { maxBuffer: 256 * 1024 * 1024, cwd, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], timeout: 60000, input }).trim(); } catch { return null; }
 }
 
 /**

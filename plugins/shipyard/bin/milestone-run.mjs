@@ -13,6 +13,14 @@
  *   milestone run (--wave <n> | --sprint-end) [--only build|tests] [--failed-only]
  *                 [--base <ref>] [--head <ref>] [--json]
  *
+ * Journeys (gapD D3): a `--wave` run also runs `test_commands.e2e`, after the
+ * unit tier, when it is set and `execution.milestone_journeys` is not false.
+ * In a real sprint the only defect a test run would have caught early sat in
+ * a journey suite that first ran at the sprint's end. The whole tier runs (its
+ * proof skips it on unchanged code); a journey command that cannot run here
+ * (a placeholder, shell syntax on Windows) is skipped with a note, never a
+ * config stop. The event says `journeys: ran|same|off|none|skipped` (`same`: the e2e command is another tier's).
+ *
  * Every command runs through `shipyard-logcap run` (spawned: the capture, the
  * build gate, `command_run` and the proof ledger stay in one place). A command
  * with shell syntax (a chain, `cd sub && …`, a quoted filter) runs through the
@@ -33,7 +41,7 @@ import { dirname, join, relative, isAbsolute } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { logEvent } from "./_hook_lib.mjs";
-import { readBlockScalar } from "./config-read.mjs";
+import { readBlockScalar, readMilestoneJourneys } from "./config-read.mjs";
 import { readEvents } from "./event-report.mjs";
 import { captureSegments, readBounded, readRunMeta } from "./run-summary.mjs";
 import { getDataDir } from "./shipyard-resolver.mjs";
@@ -58,7 +66,7 @@ export { argvOf };
 const USAGE =
   "  Usage: milestone run (--wave <n> | --sprint-end) [--only build|tests] [--failed-only] [--base <ref>] [--head <ref>] [--json]\n";
 
-class Stop extends Error {
+export class Stop extends Error {
   constructor(code, msg) { super(msg); this.code = code; }
 }
 
@@ -104,11 +112,27 @@ export function plan(dataDir, o, platform = process.platform) {
     if (build) steps.push({ kind: "build", tier: "full", command: build, reuse: false });
     else if (o.only === "build") throw new Stop(3, "no build command is configured: set build_commands.full (shipyard-data config set build-commands-full \"<command>\")");
   }
+  // gapD D3: a wave's milestone also runs the journey tier (test_commands.e2e), unless the owner turned it off.
+  let journeys = "none";
+  let journeyWhy = "";
+  const e2e = cfg(dataDir, "test_commands", "e2e");
+  if (wantTests && e2e) {
+    // the sprint's end runs every tier, the journeys included, whatever the setting (as before)
+    if (!o.sprintEnd && !readMilestoneJourneys(dataDir)) journeys = "off";
+    else if (/[{}]/.test(e2e)) { journeys = "skipped"; journeyWhy = "test_commands.e2e has a {placeholder}; a milestone runs the whole command"; }
+    else if (platform === "win32" && SHELL_SYNTAX.test(e2e)) { journeys = "skipped"; journeyWhy = "test_commands.e2e has shell syntax, which cmd.exe on Windows reads differently; put it in a script the project owns"; }
+    else journeys = "ran";
+    // The journeys are the same command as another tier: that tier's run is their run, nothing to require apart.
+    if (journeys === "ran" && ["unit", "integration"].some((t) => cfg(dataDir, "test_commands", t) === e2e)) journeys = "same";
+  }
+  const journeyStep = { kind: "tests", tier: "e2e", command: e2e, reuse: true, journey: true };
   if (wantTests) {
     if (o.failedOnly) {
       const rerun = cfg(dataDir, "test_commands", "rerun_failed");
       if (!rerun) throw new Stop(3, "--failed-only needs test_commands.rerun_failed (shipyard-data config set test-commands-rerun-failed \"<command>\"); without it, run the failed tests by name or the whole suite");
       steps.push({ kind: "tests", tier: "rerun_failed", command: rerun, reuse: true });
+      // a red journey is cleared only by a green journey run: run it again (its proof skips it when unchanged and green)
+      if (journeys === "ran" && e2e !== rerun) steps.push(journeyStep);
     } else {
       // A wave's milestone runs the unit tier; the sprint end runs every tier once, identical commands once.
       const tiers = o.sprintEnd ? TIERS : ["unit"];
@@ -120,9 +144,11 @@ export function plan(dataDir, o, platform = process.platform) {
         steps.push({ kind: "tests", tier: t, command: c, reuse: true });
       }
       if (!steps.some((s) => s.kind === "tests")) throw new Stop(3, "no test command is configured: set test_commands.unit (shipyard-data config set test-commands-unit \"<command>\")");
+      if (journeys === "ran" && !o.sprintEnd && !seen.has(e2e)) steps.push(journeyStep);
     }
   }
   for (const s of steps) {
+    if (s.journey) continue; // judged above: a journey command that cannot run is skipped, never a config stop
     const key = s.kind === "build" ? "build_commands.full" : `test_commands.${s.tier}`;
     if (/[{}]/.test(s.command)) throw new Stop(3, `${key} has a {placeholder}; a milestone runs the whole command, so give it one without`);
     // On Windows cmd.exe reads the quotes of a filter differently (review 412 #2): a tier with shell syntax
@@ -131,7 +157,7 @@ export function plan(dataDir, o, platform = process.platform) {
       throw new Stop(3, `${key} has shell syntax (quotes, &&, a pipe or a variable), which cmd.exe on Windows reads differently, so its tests could pass without running. Put the command in a script the project owns (for example scripts/test-unit.cmd) and set that as the command, or set a plain command: shipyard-data config set ${key.replace(/_/g, "-").replace(".", "-")} "<command>"`);
     }
   }
-  return { steps, noBuild: wantBuild && !build };
+  return { steps, noBuild: wantBuild && !build, journeys: wantTests ? journeys : "none", journeyWhy };
 }
 
 /** Finished runs of this label so far: a queued call keeps its number, so a runner job is picked up by its name. */
@@ -150,7 +176,7 @@ const inside = (child, parent) => { const r = relative(parent, child); return r 
  * logcap finds its data folder from where it runs, never from --data-dir. A
  * run whose events and proofs would land in another folder is refused.
  */
-function where(dataDir) {
+export function where(dataDir) {
   let root = "";
   try { root = readFileSync(join(dataDir, ".project-root"), "utf8").trim(); } catch { /* checked below */ }
   const realRoot = root ? realOr(root) : null;
@@ -213,6 +239,7 @@ export async function main(dataDir, args) {
   // First line, also under --json (to stderr then, so stdout stays one JSON object).
   (o.json ? process.stderr : process.stdout).write(`milestone run ${label} · exit file: ${exitFile ?? "(none: logcap could not name its capture folder)"}\n`);
   if (p.noBuild) say("milestone run: no build_commands.full is configured, so the build is skipped\n");
+  if (p.journeys === "skipped") say(`milestone run: journeys skipped: ${p.journeyWhy}. They run at the sprint's end\n`);
 
   const sprint = sprintId(dataDir);
   const results = { build: null, tests: [] };
@@ -256,7 +283,7 @@ export async function main(dataDir, args) {
     build_exit: results.build?.exit, build_seconds: results.build?.seconds, build_capture: results.build?.name, build_capture_path: results.build?.capture,
     tests_exit: testsExit ?? undefined, tests_seconds: results.tests.length ? results.tests.reduce((a, t) => a + t.seconds, 0) : undefined,
     tests_capture: results.tests.map((t) => t.name).join(",") || undefined, tests_capture_path: results.tests[0]?.capture,
-    reused, exit_file: exitFile,
+    reused, exit_file: exitFile, journeys: p.journeys,
   });
 
   // Run again: the same verb; after a green build only the tests are left.

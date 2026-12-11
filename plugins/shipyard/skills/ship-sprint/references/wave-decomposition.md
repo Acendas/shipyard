@@ -47,6 +47,9 @@ Never plan away checking input at a trust boundary, error handling that prevents
 - **Foundation.** The shared base several units use (types, interfaces, a schema, a route table) goes in `foundation: true` steps in the first wave. That wave is a milestone: it is built and tested before anything is coded against it, so a wrong base is found before twenty units copy it. A foundation step exists only when stories or units really share a base; a sprint with none has no foundation wave.
 - **Wiring.** A `uses:` entry that a step of this sprint gives comes from an **earlier** wave, and this step lists the giver in `dependencies:`. A symbol the code already has needs no giver: it is a `uses:` line alone. The symbol key is the text before `(` (`src/cart/tax.ts#taxFor`); the rest is the signature the builder sees.
 - **Rules.** `rules: ["project-api"]` names `.claude/rules/project-api.md`; `rules: ["ux:touch-target-size"]` names a bundled UX page (`shipyard-data ux find <words>` finds one, `shipyard-data ux brief <page>` shows it). Name only the rules the unit can break.
+- **Endings.** Every unit and test step carries `endings:`, copied from the story's `## Paths` map: the trigger or the ending as the map writes it, plus `: AC-<n>` when two rows read alike (`endings: ["Pick an item, then Cancel: AC-2"]`, no double quotes). A unit lists the endings it builds, the test step the endings it proves. Think of the states a builder would miss: loading, empty, error, cancel, timeout, and which caller passes what. Once one step of a story names endings, the plan score refuses a map ending that no code step and no test step claims (`endings:`). If a unit needs a state the map does not list, the map is wrong: add the row to the story through `/ship-discuss` (refine), never only in the unit.
+- **Real entries (`wiring:`).** A step that must go through a real entry or caller names it in `wiring:` (one free-text entry each: the entry that builds the screen or service, which caller passes which value, the config that must ship). **Every test step says how each scenario's Given is staged for real**: the real entry or wiring the test drives, never a rig that stands in for it (`wiring: ["MainActivity builds the pay screen through NavHost", "the cart passes the total in cents"]`). The builder ticks each entry in its return. A test step that proves a journey-level (`@e2e`) scenario with no `wiring:` gets a plan note (`wiring:`). **Why:** 16 test fixes of one real sprint were "the test ran a staged or wrong subject".
+- **Review points.** The sprint end is not the only milestone. A story is reviewed after the first green milestone at or after its last code, so a sprint whose stories all end in the last wave reviews them all at once and the fixes pile up there. Let stories finish in different waves, and mark the wave where one is complete `### Wave <n> (milestone)` when that does not lengthen the longest chain. A milestone costs one build and one suite run, so place few: one that frees a story or two is enough. With two or more stories, the plan score refuses a plan where no story can be reviewed before the last code wave (`review:`) and names the wave to mark.
 
 **Keep a self-proving step (acceptance probe, Red step, its own tests) even in milestone mode when** a wrong guess would poison the units after it:
 
@@ -56,7 +59,7 @@ Never plan away checking input at a trust boundary, error handling that prevents
 
 Such a step has no `unit: true` and keeps its `acceptance_probe`; `shipyard-data milestone status` counts it as `self-proving`, and its wave is built and tested at its own boundary.
 
-**Worked example.** S012 "The cart shows its total with tax". Criteria: AC-1 the total is the sum of the lines, AC-2 tax is added by the buyer's region, AC-3 an empty cart shows 0.00.
+**Worked example.** S012 "The cart shows its total with tax". Criteria: AC-1 the total is the sum of the lines, AC-2 tax is added by the buyer's region, AC-3 an empty cart shows 0.00. Its `## Paths` map has three rows: "Lines in the cart" ends as the sum (AC-1), "A region with a tax rule" ends as the sum plus tax (AC-2), "An empty cart" ends as 0.00 (AC-3).
 
 ```yaml
 # P101  foundation step (wave 1)
@@ -78,6 +81,7 @@ uses: ["src/cart/types.ts#CartLine(type { sku: string; qty: number; price: Money
        "src/cart/types.ts#Money(type { cents: number; currency: string })"]
 gives: ["src/cart/subtotal.ts#subtotal(lines: CartLine[], currency: string): Money"]
 proved_by: [AC-1, AC-3]
+endings: ["Lines in the cart", "An empty cart"]
 rules: ["project-money"]
 
 # P103  unit (wave 2)
@@ -90,6 +94,7 @@ uses: ["src/cart/types.ts#Money(type { cents: number; currency: string })",
        "src/cart/types.ts#TaxRule(type { region: string; rate: number })"]
 gives: ["src/cart/tax.ts#taxFor(amount: Money, region: string, rules: TaxRule[]): Money"]
 proved_by: [AC-2]
+endings: ["A region with a tax rule"]
 
 # P104  unit (wave 3)
 kind: feature
@@ -101,6 +106,7 @@ uses: ["src/cart/subtotal.ts#subtotal(lines: CartLine[], currency: string): Mone
        "src/cart/tax.ts#taxFor(amount: Money, region: string, rules: TaxRule[]): Money"]
 gives: ["src/cart/total.ts#cartTotal(lines: CartLine[], region: string, rules: TaxRule[]): Money"]
 proved_by: [AC-1, AC-2, AC-3]
+endings: ["Lines in the cart", "A region with a tax rule", "An empty cart"]
 
 # P105  test step (wave 2)
 kind: feature
@@ -108,6 +114,7 @@ effort: M
 touches: [tests/cart/total.test.ts]
 dependencies: [P101]
 proves: [AC-1, AC-2, AC-3]
+endings: ["Lines in the cart", "A region with a tax rule", "An empty cart"]
 ```
 
 ```
@@ -276,6 +283,7 @@ A wave is a group of steps that run at the same time. The aim is the **fewest wa
    | `rule:` | fix the name (`shipyard-data ux find <words>`) or drop the entry; never invent a page |
    | `foundation:` | nothing uses it, so drop `foundation: true` (and the step, if it was only a guess at a base) |
    | `impact:` | record the story's map (`shipyard-data impact record`, plan-shared-steps.md Step 3.1), or add the shared file to the map the problem names |
+   | `contract:` | the contract review (plan-mode Step 9.8) found a gap with no plan change and no reason: change the plan and `sprint contract-review resolve --gap <G#> --plan "<steps>"`, or `--reason "<why>"`. Owner's waiver: `--accept contract --story <id> --answer "<the owner's words>"` |
    | `probe:` | run `shipyard-data sprint probes-at-base --draft` (item 5 below), and fix every probe it says already passes |
 
    Two more outputs are not counted. `note` lines: a check that could not tell (a language the map cannot read, no project folder) or a rule that only notes on a started sprint. `for the owner` lines (`behaviour:`): units no scenario of their story names. Show those lines to the owner with the plan; a change no scenario names is added to the story or removed.

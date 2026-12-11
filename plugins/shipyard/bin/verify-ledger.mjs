@@ -218,6 +218,7 @@ function gitPorcelainClean(cwd, scope = "") {
     const base = ["status", "--porcelain", "--untracked-files=no"];
     const out = execFileSync("git", scope ? [...base, "--", scope] : base, {
       cwd,
+      maxBuffer: 256 * 1024 * 1024,
       encoding: "utf8",
       stdio: ["pipe", "pipe", "pipe"],
       timeout: 10000,

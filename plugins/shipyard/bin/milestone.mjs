@@ -30,6 +30,7 @@ import { planFile, planTouches } from "./plan-score.mjs";
 import { covers, spellings } from "./step-touched.mjs";
 import { stepOwners } from "./story-review.mjs";
 import { stepHasProbe } from "./step-probe.mjs";
+import { readProbeCommand } from "./probe-command.mjs";
 import { commandKey } from "./verify-ledger.mjs";
 import { parseFlags } from "./cli-flags.mjs";
 
@@ -264,6 +265,18 @@ const CONFIRMING = new Set(["rerun_failed", "scoped"]);
 function greenRunBetween(events, from, to, tiers) {
   if (!tiers.length || from < 0) return false;
   const last = new Map(); // tier name -> "green" | "red"
+  // gapD D3: a milestone run that ran the journeys (its event says `journeys: "ran"`) is green only
+  // with a green journey run, and a confirming rerun of failed units does not clear a red journey.
+  // A stage recorded before this (no such field) is read as before.
+  // rev-F G5: a stage is judged by what its run recorded. `execution.milestone_journeys` decides only
+  // whether a future run includes the journeys; setting it to false later never turns a recorded red
+  // journey green. The owner's way through is `milestone accept --answer`.
+  let journeys = false;
+  for (let i = from + 1; i < to; i++) if (events[i]?.type === "milestone_run" && events[i].journeys === "ran") { journeys = true; break; }
+  // Required apart only when the journeys are a command of their own (an e2e tier sharing the
+  // unit tier's command gets its proof under that tier and would never read green).
+  const e2eTier = tiers.find((t) => t.name === "e2e");
+  const journeyTier = journeys && !!e2eTier && !tiers.some((t) => t !== e2eTier && t.key && t.key === e2eTier.key);
   for (let i = from + 1; i < to; i++) {
     const e = events[i];
     if (e.type === "verification_recorded" || e.type === "verification_reused") {
@@ -276,23 +289,24 @@ function greenRunBetween(events, from, to, tiers) {
       // key names the tier. logcap writes command_run before its proof and
       // command_run_reused after a reuse, so look both ways inside the stage.
       if (!t) {
-        const named = (r) => r && (r.type === "command_run" || r.type === "command_run_reused") && String(r.command ?? "").length < 160 && commandKey(String(r.command)) === key;
+        const named = (r) => r && !isMutationRun(r) && (r.type === "command_run" || r.type === "command_run_reused") && String(r.command ?? "").length < 160 && commandKey(String(r.command)) === key;
         let r = null;
         for (let j = i - 1; j > from && !r; j--) if (named(events[j])) r = events[j];
         for (let j = i + 1; j < to && !r; j++) if (named(events[j])) r = events[j];
         if (r) t = tierOfCommand(tiers, r.command);
       }
       if (!t) continue;
-      if (CONFIRMING.has(t.name)) for (const [name, v] of last) if (v === "red") last.set(name, "green");
+      if (CONFIRMING.has(t.name)) for (const [name, v] of last) if (v === "red" && !(journeyTier && name === "e2e")) last.set(name, "green");
       last.set(t.name, "green");
       continue;
     }
-    if (e.type === "command_run") {
+    if (e.type === "command_run" && !isMutationRun(e)) {
       const t = tierOfCommand(tiers, e.command);
       if (t && Number(e.exit) !== 0) last.set(t.name, "red");
     }
   }
   const ends = [...last.values()];
+  if (journeyTier && last.get("e2e") !== "green") return false;
   return ends.includes("green") && !ends.includes("red");
 }
 
@@ -375,10 +389,10 @@ export function milestoneGreenFor(dataDir, storyId, opts = {}) {
 
     const want = new Set(holding);
     const returned = new Set();
-    let lastReturn = -1;
+    let lastReturn = -1, firstComplete = -1;
     events.forEach((e, i) => {
       const t = String(e.task ?? e.step ?? "");
-      if (e.type === "task_return_recorded" && want.has(t)) { returned.add(t); lastReturn = i; }
+      if (e.type === "task_return_recorded" && want.has(t)) { returned.add(t); lastReturn = i; if (firstComplete === -1 && returned.size === want.size) firstComplete = i; }
     });
     if (returned.size < want.size) return false;
 
@@ -389,16 +403,51 @@ export function milestoneGreenFor(dataDir, storyId, opts = {}) {
       if (!milestoneMemo.has(k)) milestoneMemo.set(k, isMilestoneWave(dataDir, k, o));
       return milestoneMemo.get(k);
     };
-    for (let i = lastReturn + 1; i < events.length; i++) {
-      const span = milestoneTick(events[i], minWave, isMilestone);
-      if (!span) continue;
-      if (accepted) return true;
-      const entered = stageStart(events, i, span);
-      if (entered === -1) continue; // no tick entered the stage: nothing to read a run from
-      if (greenRunBetween(events, Math.max(entered, lastReturn), i, tiers)) return true;
-    }
+    const greenAfter = (from, upTo) => {
+      for (let i = from + 1; i < upTo; i++) {
+        const span = milestoneTick(events[i], minWave, isMilestone);
+        if (!span) continue;
+        if (accepted && from === lastReturn) return true;
+        const entered = stageStart(events, i, span);
+        if (entered === -1) continue; // no tick entered the stage: nothing to read a run from
+        if (greenRunBetween(events, Math.max(entered, from), i, tiers)) return true;
+      }
+      return false;
+    };
+    if (greenAfter(lastReturn, events.length)) return true;
+    // plan61 P3: a step sent back after the story went green at a milestone (a warm fix after its review)
+    // needs a green run of the story's own probe on the changed code, not the next milestone or the sprint end.
+    if (firstComplete !== -1 && firstComplete < lastReturn && greenAfter(firstComplete, lastReturn)) return ownProbeGreenAfter(dataDir, story, events, lastReturn, o);
     return false;
   } catch { return false; }
+}
+
+/**
+ * Did the story's own probe (`user_flow_probe` command, the one reader in
+ * probe-command.mjs) pass on record after events[from], and not fail after?
+ * The proof is the ledger's (`verification_recorded` exit 0 or a reuse), under
+ * the command's key or `demo_probe.<story>`; a red command_run of it takes it back.
+ */
+function ownProbeGreenAfter(dataDir, story, events, from, opts) {
+  let text = null;
+  for (const sub of ["stories", "features", "bugs"]) {
+    let names = [];
+    try { names = readdirSync(join(dataDir, "spec", sub)); } catch { continue; }
+    const n = names.find((x) => x.endsWith(".md") && (x === `${story}.md` || x.startsWith(`${story}-`)));
+    if (n) { text = readIf(join(dataDir, "spec", sub, n)); break; }
+  }
+  const probe = text ? readProbeCommand(text) : null;
+  if (!probe?.command) return false;
+  const keys = new Set([commandKey(probe.command), `demo_probe.${story}`]);
+  const cmd = probe.command.trim();
+  let state = null;
+  for (let i = from + 1; i < events.length; i++) {
+    const e = events[i];
+    if ((e.type === "verification_recorded" && Number(e.exit) === 0) || e.type === "verification_reused") { if (keys.has(String(e.key ?? ""))) state = "green"; }
+    else if (e.type === "verification_recorded" && keys.has(String(e.key ?? ""))) state = "red";
+    else if (e.type === "command_run" && !isMutationRun(e) && String(e.command ?? "").trim() === cmd.slice(0, 160) && Number(e.exit) !== 0) state = "red";
+  }
+  return state === "green";
 }
 
 // ---------------------------------------------------------------- map
@@ -573,7 +622,8 @@ function usage(msg) {
     `shipyard-data milestone: ${msg}\n` +
       "  Usage: milestone status [--json]\n" +
       "         milestone map (--capture <file> | --files a,b) [--base <ref>] [--head <ref>] [--json]\n" +
-      "         milestone run (--wave <n> | --sprint-end) [--only build|tests] [--failed-only] [--base <ref>] [--head <ref>] [--json]\n",
+      "         milestone run (--wave <n> | --sprint-end) [--only build|tests] [--failed-only] [--base <ref>] [--head <ref>] [--json]\n" +
+      "         milestone accept --answer \"<the owner's words>\"   the owner lets the sprint's returned stories count as green\n",
   );
   process.exit(2);
 }
@@ -592,6 +642,14 @@ function modeWhy(dataDir) {
 
 /** The event `milestone run` writes, once per call that finished or queued. */
 export const RUN_EVENT = "milestone_run";
+
+/**
+ * planB C2: a mutant's run (`shipyard-data mutation run`) is named `mut-…`. It
+ * runs the story's probe on mutated code, so its exit says nothing about the
+ * story: a killed mutant is red by design. Every reader of runs skips it.
+ */
+export const MUTATION_RUN_PREFIX = "mut-";
+export const isMutationRun = (e) => String(e?.name ?? "").startsWith(MUTATION_RUN_PREFIX);
 
 /** The running sprint's id from SPRINT.md, or null. */
 export function currentSprintId(dataDir) {
@@ -677,6 +735,21 @@ export function main(dataDir, args = []) {
     return;
   }
   if (sub === "run") return import("./milestone-run.mjs").then((mod) => mod.main(dataDir, rest));
+  if (sub === "accept") {
+    // rev-E F7: the owner's way through a story held by an unrecorded milestone, in their own words.
+    // It was an `events emit`, which any session could write; now only this verb writes it.
+    const o = parseFlags(rest, usage);
+    if (o._.length) usage(`unknown argument "${o._[0]}"`);
+    const unknown = Object.keys(o).find((k) => !["_", "answer"].includes(k));
+    if (unknown) usage(`unknown flag --${unknown}`);
+    const answer = String(o.answer ?? "").trim();
+    if (!answer || answer === "true") usage("accept needs --answer \"<the owner's words>\": only the owner lets a story through without a recorded green run");
+    const sprint = currentSprintId(dataDir);
+    if (!sprint) usage("accept needs a running sprint (sprints/current/SPRINT.md with an id)");
+    logEvent(dataDir, GREEN_ACCEPTED_EVENT, { sprint, answer: answer.slice(0, 500), reason: answer.slice(0, 500) });
+    process.stdout.write(`milestone: the owner's acceptance is recorded for ${sprint}: stories whose steps all came back count as green ("${answer.slice(0, 120)}")\n`);
+    return;
+  }
   if (sub === "map") {
     const o = parseFlags(rest, usage);
     if (o._.length) usage(`unknown argument "${o._[0]}"`);

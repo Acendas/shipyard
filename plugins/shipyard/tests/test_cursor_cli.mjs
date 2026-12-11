@@ -12,6 +12,7 @@
  * Run: node --test tests/test_cursor_cli.mjs
  */
 
+import { logEvent as logGateEvent } from "../bin/_hook_lib.mjs"; // rev-E F7: gate events are not emitted by hand; fixtures write them as the verbs do
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -1204,15 +1205,52 @@ test("a wave made only of fix steps may skip its build and test run; an ordinary
     let r = p.run(skip);
     assert.notEqual(r.code, 0, "planned steps: the suite is not skipped");
     assert.match(r.stderr, /--via wave_1_tests is not collapsible/);
+    // rev-F G3: a fix step is its own record (`fix_from:`, as `sprint fix-step add` writes it) plus its event
+    mkdirSync(join(p.dataDir, "spec", "steps"), { recursive: true });
+    for (const id of ["T001", "T002"]) writeFileSync(join(p.dataDir, "spec", "steps", `${id}-fix.md`), `---\nid: ${id}\ntype: step\nkind: feature\nstory: S001\nstatus: done\nfix_from: review\n---\n`);
     // one of the two is a fix step: still an ordinary wave
-    p.run(["events", "emit", "patch_step_created", "step=T001", "source=story-review"], { expectFail: false });
+    logGateEvent(p.dataDir, "patch_step_created", { step: "T001", source: "story-review" });
     assert.notEqual(p.run(skip).code, 0);
-    p.run(["events", "emit", "patch_step_created", "step=T002", "source=wave-verify"], { expectFail: false });
+    logGateEvent(p.dataDir, "patch_step_created", { step: "T002", source: "wave-verify" });
     r = p.run(skip, { expectFail: false });
     assert.equal(r.code, 0, r.stderr);
     assert.match(r.stdout, /collapsed 4 stages into one tick/);
     const events = readFileSync(join(p.dataDir, ".shipyard-events.jsonl"), "utf8");
     assert.match(events, /"next_stage":"wave_1_tests"/, "the skipped stage still leaves its tick, marked collapsed");
+  } finally {
+    p.cleanup();
+  }
+});
+
+test("join61: a fix-only wave whose heading says (milestone) runs its build and tests (a red milestone's fix)", () => {
+  const p = makeProject();
+  try {
+    seedSprint(p, { waves: "### Wave 1 (milestone)\nTasks: [T001]\n" });
+    for (const s of ["preflight", "salvage", "load", "readiness", "wave_1_dispatch", "wave_1_waiting", "wave_1_recovery", "wave_1_boundary"]) {
+      p.run(["cursor", "advance", "execute", s, "sprint=sprint-001"], { expectFail: false });
+    }
+    logGateEvent(p.dataDir, "patch_step_created", { step: "T001", source: "milestone" });
+    const r = p.run(["cursor", "advance", "execute", "wave_1_verify", "--via", "wave_1_build", "--via", "wave_1_refactor", "--via", "wave_1_tests", "sprint=sprint-001"]);
+    assert.notEqual(r.code, 0, "the fix is what holds a story's review: its wave's tests run");
+    assert.match(r.stderr, /not collapsible/);
+    assert.match(r.stderr, /milestone run --wave/, "the refusal says the way");
+  } finally {
+    p.cleanup();
+  }
+});
+
+test("join61: leaving a wave boundary prints the review rounds line, never a refusal", () => {
+  const p = makeProject();
+  try {
+    seedSprint(p);
+    for (const s of ["preflight", "salvage", "load", "readiness", "wave_1_dispatch", "wave_1_waiting", "wave_1_recovery", "wave_1_boundary"]) {
+      p.run(["cursor", "advance", "execute", s, "sprint=sprint-001"], { expectFail: false });
+    }
+    const ledger = { version: 1, stories: { S001: { verdict: "approve", rounds: [{ round: 1, verdict: "changes", findings: 4, coverage: "full" }, { round: 2, verdict: "approve", findings: 1, coverage: "full" }] } } };
+    writeFileSync(join(p.dataDir, "sprints", "current", ".story-reviews.json"), JSON.stringify(ledger));
+    const r = p.run(["cursor", "advance", "execute", "wave_1_build", "sprint=sprint-001"]);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout + r.stderr, /review rounds: S001 2 review rounds, findings 4 → 1/);
   } finally {
     p.cleanup();
   }
@@ -1226,7 +1264,7 @@ test("execution.patch_wave_tests: wave keeps a build and test run after every fi
     for (const s of ["preflight", "salvage", "load", "readiness", "wave_1_dispatch", "wave_1_waiting", "wave_1_recovery", "wave_1_boundary"]) {
       p.run(["cursor", "advance", "execute", s, "sprint=sprint-001"], { expectFail: false });
     }
-    p.run(["events", "emit", "patch_step_created", "step=T001", "source=story-review"], { expectFail: false });
+    logGateEvent(p.dataDir, "patch_step_created", { step: "T001", source: "story-review" });
     const r = p.run(["cursor", "advance", "execute", "wave_1_verify", "--via", "wave_1_build", "--via", "wave_1_refactor", "--via", "wave_1_tests", "sprint=sprint-001"]);
     assert.notEqual(r.code, 0);
   } finally {

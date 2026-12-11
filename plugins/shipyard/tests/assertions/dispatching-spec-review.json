@@ -85,7 +85,7 @@
     "name": "render_provenance_negation",
     "type": "contains",
     "pattern": "does not count as rendered",
-    "why": "v3.11.0 context-conflation fix: the render-before-ask rule must state the negative \u2014 Read results, subagent returns, dossier files, and SendMessage payloads are not 'shown to the user'. Anchors the same phrase check_render_before_ask requires. S016/P063: canonical text now lives in CANONICAL_STARTUP_RULES (bin/shipyard-context.mjs).",
+    "why": "v3.11.0 context-conflation fix: the render-before-ask rule must state the negative — Read results, subagent returns, dossier files, and SendMessage payloads are not 'shown to the user'. Anchors the same phrase check_render_before_ask requires. S016/P063: canonical text now lives in CANONICAL_STARTUP_RULES (bin/shipyard-context.mjs).",
     "target": "plugin:bin/shipyard-context.mjs"
   },
   {
@@ -124,5 +124,165 @@
     "type": "contains",
     "pattern": "Render before asking",
     "why": "S016/P063: capability skill keeps only the short reminder; full doctrine printed at startup (CANONICAL_STARTUP_RULES)."
+  },
+  {
+    "name": "r1_sweep_list_from_cli",
+    "type": "contains",
+    "pattern": "shipyard-data story-review files <story>",
+    "why": "After 4.1.1, from a real five-story sprint with 140 review fixes: the spec reviewer sweeps the story's own files too."
+  },
+  {
+    "name": "stale_post_task_gate_row_gone",
+    "type": "not_contains",
+    "pattern": "post-task gate",
+    "why": "No execute stage runs a per-step spec review after a task; the row and the effort-S skip named a gate that does not exist."
+  },
+  {
+    "name": "r5_step_scope",
+    "type": "contains",
+    "pattern": "`step` is the test check of one test step",
+    "why": "After 4.1.1, from a real five-story sprint with 140 review fixes: 67 of 140 fixes were test quality; a test step's tests are checked when written."
+  },
+  {
+    "name": "r5_test_economy_line",
+    "type": "contains",
+    "pattern": "`Test economy:` \\(the literal path of `skills/tdd-cycle/references/test-economy.md`",
+    "why": "The checklist travels as a resolved brief line, not a reference chain."
+  },
+  {
+    "name": "r5_spec_reviewer_step_scope",
+    "type": "contains",
+    "target": "agent:shipyard-spec-reviewer",
+    "pattern": "With `Scope: step`[\\s\\S]*Run nothing",
+    "why": "A reviewer is not a builder: no hook stops it running a build, so the body says run nothing."
+  },
+  {
+    "name": "r1_spec_reviewer_returns_read_lines",
+    "type": "contains",
+    "target": "agent:shipyard-spec-reviewer",
+    "pattern": "NOT_READ: <path> \\(<reason>\\)",
+    "why": "After 4.1.1, from a real five-story sprint with 140 review fixes: each reviewer says what it opened."
+  },
+  {
+    "name": "r5_pipeline_one_reviewer_per_test_step",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "One reviewer per test step, never per unit",
+    "why": "A light check: one reviewer per test step, findings to the still-warm builder."
+  },
+  {
+    "name": "r5_pipeline_event",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "events emit test_check_reviewed step=<step>",
+    "why": "The review pack counts the test checks from this event."
+  },
+  {
+    "name": "r5_no_build",
+    "type": "contains",
+    "target": "plugin:skills/ship-execute/references/pipeline-wave.md",
+    "pattern": "No build runs for this check",
+    "why": "Code-first: the tests are not run here."
+  },
+  {
+    "name": "join61_endings_in_sweep_brief",
+    "type": "contains",
+    "pattern": "\\|\\ `Endings\\ to\\ check:`\\ \\|",
+    "target": "SKILL.md",
+    "why": "After 4.1.1: a step's endings reach the reviewers through story-review files; without the line no reviewer checks them"
+  },
+  {
+    "name": "join61_endings_in_reviewer_body",
+    "type": "contains",
+    "pattern": "Each\\ line\\ under\\ `Endings\\ to\\ check:`\\ is\\ a",
+    "target": "agent:shipyard-spec-reviewer",
+    "why": "After 4.1.1: a step's endings reach the reviewers through story-review files; without the line no reviewer checks them"
+  },
+  {
+    "name": "reviewB_tester_checklist_can_fail",
+    "type": "contains",
+    "target": "agent:shipyard-spec-reviewer",
+    "pattern": "The\\ assertion\\ can\\ fail",
+    "why": "After 4.1.1 (reviewB): one tester reading only the test files caught 4 of 10 late finds that three code-reviewer shapes missed; a second run of the same reviewer caught 0"
+  },
+  {
+    "name": "reviewB_tester_checklist_blind_fixture",
+    "type": "contains",
+    "target": "agent:shipyard-spec-reviewer",
+    "pattern": "blind\\ by\\ its\\ own\\ fixture",
+    "why": "After 4.1.1 (reviewB): one tester reading only the test files caught 4 of 10 late finds that three code-reviewer shapes missed; a second run of the same reviewer caught 0"
+  },
+  {
+    "name": "reviewB_tester_checklist_staged_given",
+    "type": "contains",
+    "target": "agent:shipyard-spec-reviewer",
+    "pattern": "not\\ a\\ hand\\-built\\ stand\\-in",
+    "why": "After 4.1.1 (reviewB): one tester reading only the test files caught 4 of 10 late finds that three code-reviewer shapes missed; a second run of the same reviewer caught 0"
+  },
+  {
+    "name": "reviewB_tester_perspective_return",
+    "type": "contains",
+    "target": "agent:shipyard-spec-reviewer",
+    "pattern": "PERSPECTIVE:\\ tester",
+    "why": "After 4.1.1 (reviewB): one tester reading only the test files caught 4 of 10 late finds that three code-reviewer shapes missed; a second run of the same reviewer caught 0"
+  },
+  {
+    "name": "reviewB_tester_think_tier",
+    "type": "contains",
+    "pattern": "Both\\ run\\ at\\ the\\ think\\ tier",
+    "why": "After 4.1.1 (reviewB): one tester reading only the test files caught 4 of 10 late finds that three code-reviewer shapes missed; a second run of the same reviewer caught 0"
+  },
+  {
+    "name": "reviewB_one_tester_not_a_second_run",
+    "type": "contains",
+    "pattern": "never\\ a\\ second\\ run\\ of\\ the\\ same\\ reviewer",
+    "why": "After 4.1.1 (reviewB): one tester reading only the test files caught 4 of 10 late finds that three code-reviewer shapes missed; a second run of the same reviewer caught 0"
+  },
+  {
+    "name": "reviewB_tester_files_only",
+    "type": "contains",
+    "pattern": "story\\-review\\ files\\ <story>\\ \\-\\-tests",
+    "why": "After 4.1.1 (reviewB): one tester reading only the test files caught 4 of 10 late finds that three code-reviewer shapes missed; a second run of the same reviewer caught 0"
+  },
+  {
+    "name": "reviewB_kind_class_in_spec_body",
+    "type": "contains",
+    "target": "agent:shipyard-spec-reviewer",
+    "pattern": "kind:\\ <defect\\|tidy>",
+    "why": "After 4.1.1 (reviewB): 49 of 140 real review fixes were tidying; tidy findings are batched into one step per story after the defect steps"
+  },
+  {
+    "name": "reviewB_fix_beyond_finding_spec",
+    "type": "contains",
+    "target": "agent:shipyard-spec-reviewer",
+    "pattern": "what\\ it\\ changed\\ beyond\\ its\\ finding",
+    "why": "After 4.1.1 (reviewB): 19 regressions were caused by fixes in code no test reached; only reading the fix diff beyond each finding finds them"
+  },
+  {
+    "name": "reviewB_done_by_eye_row_spec",
+    "type": "contains",
+    "pattern": "\\|\\ `Done\\ by\\ eye:`\\ \\|",
+    "why": "After 4.1.1 (reviewB): six late finds were done-list items no reader caught; the CLI checks what a machine can, the rest reaches the reviewer as by-eye lines"
+  },
+  {
+    "name": "fixG_not_reproduced_return",
+    "type": "contains",
+    "target": "plugin:agents/shipyard-spec-reviewer.md",
+    "pattern": "NOT_REPRODUCED: <id>",
+    "why": "review of round B: a prior finding a later round cannot reproduce is said in the return, so the CLI can close it with --via no_change"
+  },
+  {
+    "name": "fixG_not_reproduced_skill",
+    "type": "contains",
+    "target": "plugin:skills/dispatching-spec-review/SKILL.md",
+    "pattern": "`NOT_REPRODUCED: <id>`",
+    "why": "review of round B: the playbook names the line the CLI reads"
+  },
+  {
+    "name": "fixG_tester_items_tidy",
+    "type": "contains",
+    "target": "plugin:agents/shipyard-spec-reviewer.md",
+    "pattern": "`kind: tidy` for items 4 and 5",
+    "why": "review of round B: the tester's shape items are the only tidy spec findings; the CLI reads item: n"
   }
 ]

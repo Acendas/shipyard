@@ -20,6 +20,11 @@
  * and, at 150%, one `execute_decision` the review lists under "Decisions made
  * for you". A step made for a red milestone (`source: milestone`) is a fix
  * iteration of planned work and is not counted, as before.
+ *
+ * Tidy steps (after the review of round B) are counted apart and shown, not
+ * against the budget: the owner's rule is one tidy step per story per review
+ * round, so they grow with the rounds, not with what the plan missed, and a
+ * budget that tidying spends would push real defects into the over-run.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -39,18 +44,20 @@ export function patchBudget(dataDir, { events = null } = {}) {
   const all = events ?? readEventsWithArchive(dataDir).events;
   const first = all.findIndex((e) => inSprintWindow(e, sprintId));
   const win = first === -1 ? [] : all.slice(first);
-  const ids = new Set(), milestone = new Set();
+  const ids = new Set(), milestone = new Set(), tidy = new Set();
   for (const e of win) {
     if (!eventMatches(e, "patch_step_created")) continue;
-    const id = String(e.step ?? e.task_id ?? e.task ?? `#${ids.size + milestone.size}`);
-    if (String(e.source ?? "") === "milestone") milestone.add(id); else ids.add(id);
+    const id = String(e.step ?? e.task_id ?? e.task ?? `#${ids.size + milestone.size + tidy.size}`);
+    if (String(e.source ?? "") === "milestone") milestone.add(id);
+    else if (e.tidy === true || e.tidy === "true") tidy.add(id);
+    else ids.add(id);
   }
-  for (const id of ids) milestone.delete(id);
+  for (const id of ids) { milestone.delete(id); tidy.delete(id); }
   const used = ids.size;
   let level = 0;
   for (const e of win) if (e.type === "patch_budget_exceeded") level = Math.max(level, Number(e.level) || 0);
   const decided = win.some((e) => e.type === "execute_decision" && String(e.subject ?? "") === "patch_budget");
-  return { sprint: sprintId, stories, cap, used, milestone_fixes: milestone.size, left: cap === Infinity ? Infinity : Math.max(0, cap - used), max_patch_tasks: flat, patch_steps_per_story: perStory, level_noted: level, over_decided: decided };
+  return { sprint: sprintId, stories, cap, used, milestone_fixes: milestone.size, tidy_steps: tidy.size, left: cap === Infinity ? Infinity : Math.max(0, cap - used), max_patch_tasks: flat, patch_steps_per_story: perStory, level_noted: level, over_decided: decided };
 }
 
 /** How far over: 0 within the budget, 1 over it, 2 at 125% or more, 3 at 150% or more, ... */
@@ -62,9 +69,10 @@ export function overLevel(used, cap) {
 /** One line for the progress line and the review: "fix steps: 19 of 10 planned (190%)". */
 export function budgetLine(b) {
   if (!b) return "";
-  if (b.cap === Infinity) return `fix steps: ${b.used} (no limit set)`;
+  const tidy = b.tidy_steps ? `; ${b.tidy_steps} tidy step${b.tidy_steps === 1 ? "" : "s"}, counted apart` : "";
+  if (b.cap === Infinity) return `fix steps: ${b.used} (no limit set)${tidy}`;
   const pct = b.cap > 0 ? Math.round((b.used * 100) / b.cap) : 0;
-  return `fix steps: ${b.used} of ${b.cap} planned${b.used > b.cap ? ` (${pct}%)` : ""}`;
+  return `fix steps: ${b.used} of ${b.cap} planned${b.used > b.cap ? ` (${pct}%)` : ""}${tidy}`;
 }
 
 /**

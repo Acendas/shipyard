@@ -19,6 +19,10 @@ dependencies: []       # only the steps this one truly waits for: each entry len
 # uses: ["src/money.ts#add(a: Money, b: Money): Money"]            # what it relies on; the step that gives it is in dependencies
 # proved_by: [AC-1]        # on a unit: the criteria whose test proves it (the story's test step writes that test)
 # proves: [AC-1, AC-2]     # on the story's test step: the criteria whose tests it writes, from the spec, before the code is read
+# endings: []              # the endings of the story's `## Paths` map this step reaches, as the map writes them:
+#                          #   ["Pick an item, then Cancel", "the total is shown: AC-2"] (`: AC-n` when two rows read alike)
+# wiring: []              # the real entries and callers this step goes through, numbered in the brief, ticked by number in the return:
+#                          #   ["the app entry builds the cart screen", "the pay screen passes total in cents"]
 # rules: ["project-api", "ux:touch-target-size"]   # rules this step must honour: .claude/rules/<name>.md, or ux:<page> (shipyard-data ux brief <page>)
 touches: []            # the files this step changes; "path#part" when another step of the same wave changes the same file
 external_refs: []           # links to external systems: "JIRA-123", "GH-456", "https://..."

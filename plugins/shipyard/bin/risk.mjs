@@ -28,6 +28,7 @@ import { getProjectRoot } from "./shipyard-resolver.mjs";
 import { readEvents, currentSprintId } from "./terminal-gate.mjs";
 import { stepOwners } from "./story-review.mjs";
 import { readRiskMaxCriticalPerSprint } from "./config-read.mjs";
+import { readMarkerConfig, refsIn } from "./ac-markers.mjs";
 
 export const PROFILE_BASENAME = "risk-profile.json";
 export const LEVELS = Object.freeze(["low", "medium", "high", "critical"]);
@@ -113,7 +114,7 @@ export function matchFloors(files) {
 
 function git(args, cwd) {
   try {
-    return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], timeout: 15000 }).trim();
+    return execFileSync("git", args, { maxBuffer: 256 * 1024 * 1024, cwd, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], timeout: 15000 }).trim();
   } catch {
     return null;
   }
@@ -187,7 +188,7 @@ export function storyOwnFiles(dataDir, story, { base, head, cwd }) {
 }
 
 /** Technical signals read from git. Pure over the diff; never from the builder's claim. `only` limits it to those files. */
-export function technicalSignals({ base, head, cwd, only = null }) {
+export function technicalSignals({ base, head, cwd, only = null, markerCfg = null }) {
   // `:(top)` because git prints paths from the repository root but reads a
   // pathspec from the current folder.
   const top = (f) => `:(top)${f}`;
@@ -223,7 +224,9 @@ export function technicalSignals({ base, head, cwd, only = null }) {
   // reported `no_ac_markers` on a diff whose tests carried all eight.
   const marked = [...source, ...tests].slice(0, 200);
   const diffText = marked.length ? git(["diff", "-U0", `${base}..${head}`, "--", ...marked.map(top)], cwd) || "" : "";
-  const acMarkers = (diffText.match(/^\+.*\bAC-\d+\b/gm) || []).length;
+  // One marker reader (ac-markers.mjs): the default `AC-<n>` and the project's own scenario tags.
+  const addedText = diffText.split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++")).join("\n");
+  const acMarkers = refsIn(addedText, markerCfg ?? { patterns: [] }).refs.length;
   return { files, source, tests, lines, added, deleted, churn, ac_markers: acMarkers, signals };
 }
 
@@ -238,7 +241,9 @@ export function scoreRisk(dataDir, { base = null, head = null, paths = null, sto
     const root = cwd ?? getProjectRoot();
     const own = storyOwnFiles(dataDir, story, { base, head, cwd: root });
     if (own) scope = "story";
-    tech = technicalSignals({ base, head, cwd: root, only: own });
+    let markerCfg = null;
+    try { markerCfg = readMarkerConfig(dataDir); } catch { markerCfg = null; }
+    tech = technicalSignals({ base, head, cwd: root, only: own, markerCfg });
     if (tech.error) return { error: tech.error };
     files = tech.files;
     reasons.push(...tech.signals);

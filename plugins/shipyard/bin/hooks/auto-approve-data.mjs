@@ -109,6 +109,9 @@ const CLI_OWNED_BASENAMES = new Set([
   ".ports.json",
 ]);
 
+// After 4.1.1: written only by `rubric accept|add|done-rule add --answer`; guarded at the data folder's root only.
+const OWNER_RULE_FILES = new Set(["rubric.md", "done.md"]);
+
 // v3.7.0: the two skill-mutex lock files are now CLI-owned too —
 // bin/skill-lock.mjs is the single writer (shipyard-data lock
 // acquire|release|check|status). Kept as a separate set (rather than
@@ -233,6 +236,37 @@ function findOwnedConfigNestedKey(filePath, toolName, toolInput, shipyardData) {
     }
   }
   return null;
+}
+
+/**
+ * fixI (rev-F2 N-B): `fix_from:` marks a fix step, and a wave of fix steps skips its build and tests,
+ * so only `sprint fix-step add` / `adopt` write it. An Edit, MultiEdit or Write to a step file that adds
+ * the key or changes its value is refused; one that keeps the line as it is (an anchor, a full rewrite of
+ * a fix step) or removes it passes. Returns true when refused.
+ */
+const FIX_FROM_HINT = 'shipyard-data sprint fix-step add --story <S###> --title "<t>" --from review|milestone|gap|journey|mutation  |  shipyard-data sprint fix-step adopt --story <S###> --commits <a..b>';
+function fixFromOf(text) {
+  const m = String(text ?? "").match(/^[ \t]{0,4}fix_from:[ \t]*(.*)$/m);
+  return m ? m[1].trim().replace(/^["']|["']$/g, "") : null;
+}
+function fixFromForged(toolName, toolInput, filePath, shipyardData) {
+  if (!/\.md$/i.test(filePath)) return false;
+  const specDir = join(shipyardData, "spec");
+  if (!dataDirContains(filePath, join(specDir, "steps")) && !dataDirContains(filePath, join(specDir, "tasks"))) return false;
+  if (toolName === "Write") {
+    const now = fixFromOf(toolInput.content);
+    if (now === null) return false;
+    let before = null;
+    try { before = fixFromOf(readFileSync(filePath, "utf8")); } catch { before = null; }
+    return now !== before;
+  }
+  if (toolName === "Edit" || toolName === "MultiEdit") {
+    for (const { oldString, newString } of editPairs(toolName, toolInput)) {
+      const now = fixFromOf(newString);
+      if (now !== null && now !== fixFromOf(oldString)) return true;
+    }
+  }
+  return false;
 }
 
 function isFrontmatterOwnedPath(filePath, shipyardData) {
@@ -442,6 +476,26 @@ export async function run(hookInput, _env) {
       }));
       return 0;
     }
+    // After 4.1.1: the project's rubric rows and done rules at the data folder's root are written only by
+    // `shipyard-data rubric accept|add|done-rule add --answer` (the owner's word). Guarded by exact path: a done.md deeper
+    // in the data folder (a spec note) is not this file. Two string compares, no I/O.
+    if (dirname(filePath) === shipyardData && OWNER_RULE_FILES.has(base)) {
+      logBreadcrumb(shipyardData, LOG_NAME, "deny", [toolName, filePath, "cli_owned_state"]);
+      process.stdout.write(JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason:
+            `${base} holds the rules this project's owner accepted; its single writer is the shipyard-data CLI, with the owner's words. ` +
+            "Do not Write/Edit it. Use instead:\n" +
+            "  - the proposals:  shipyard-data rubric propose\n" +
+            '  - accept one:     shipyard-data rubric accept <rp-id> --answer "<the owner\'s words>" [--done-rule] [--must]\n' +
+            '  - a rule of the owner\'s own: shipyard-data rubric add --kind <code|tests|ui> --rule "<rule>" --answer "<the owner\'s words>" [--must]\n' +
+            '  - a done rule:     shipyard-data rubric done-rule add "<line>" --answer "<the owner\'s words>"',
+        },
+      }));
+      return 0;
+    }
     if (CLI_OWNED_BASENAMES.has(base)) {
       logBreadcrumb(shipyardData, LOG_NAME, "deny", [
         toolName,
@@ -512,6 +566,21 @@ export async function run(hookInput, _env) {
         },
       };
       process.stdout.write(JSON.stringify(response));
+      return 0;
+    }
+
+    if (fixFromForged(toolName, toolInput, filePath, shipyardData)) {
+      logBreadcrumb(shipyardData, LOG_NAME, "deny", [toolName, filePath, "cli_owned_frontmatter_key:fix_from"]);
+      process.stdout.write(JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason:
+            'Shipyard: "fix_from:" marks a fix step and is written by a command, not by hand. ' +
+            `Use:\n  ${FIX_FROM_HINT}\n` +
+            "The rest of this file (the body, and the fields no command owns) can be edited as usual.",
+        },
+      }));
       return 0;
     }
 

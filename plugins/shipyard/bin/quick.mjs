@@ -64,7 +64,7 @@ const SEED_DIRS = [["spec", "designs"], ["spec", "design-system"], ["spec", "ref
 
 const readIf = (p) => { try { return readFileSync(p, "utf8"); } catch { return null; } };
 const clean = (v) => String(v ?? "").replace(/^["']|["']$/g, "").trim();
-const git = (args, cwd) => { try { return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60000 }).trim(); } catch { return null; } };
+const git = (args, cwd) => { try { return execFileSync("git", args, { maxBuffer: 256 * 1024 * 1024, cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60000 }).trim(); } catch { return null; } };
 const cli = (dataDir, ...argv) => spawnSync("node", [CLI, ...argv, "--data-dir", dataDir], { encoding: "utf8" });
 const fail = (msg, code = 3) => { process.stderr.write(`shipyard-data quick: ${msg}\n`); process.exit(code); };
 

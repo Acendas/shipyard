@@ -46,11 +46,11 @@ const WEIGHT = { S: 1, M: 2, L: 4, XL: 8 };
 /** Frontmatter keys in the order of project-files/templates/step.md (`tier` beside `effort`: it is not in the template). */
 const FM_ORDER = ["id", "title", "type", "kind", "story", "status", "effort", "tier", "dependencies",
   "needs_person", "person_task", "person_minutes", "person_where",
-  "unit", "foundation", "cross_story", "spec_text", "fix_from", "finding", "uses_resources", "gives", "uses", "proved_by", "proves", "rules", "touches", "external_refs", "created",
+  "unit", "foundation", "cross_story", "spec_text", "fix_from", "finding", "uses_resources", "gives", "uses", "proved_by", "proves", "endings", "wiring", "rules", "touches", "external_refs", "created",
   "acceptance_probe", "probe_passes_at_base", "verify_command", "verify_max_iterations", "research_scope"];
 /** The field types of the input. `key`, `wave`, `what` and `notes` are not frontmatter. */
 const SCALARS = ["title", "person_task", "person_where", "probe_passes_at_base", "verify_command", "research_scope", "fix_from", "finding"];
-const LISTS = ["dependencies", "touches", "gives", "uses", "proves", "proved_by", "rules", "external_refs", "uses_resources"];
+const LISTS = ["dependencies", "touches", "gives", "uses", "proves", "proved_by", "endings", "wiring", "rules", "external_refs", "uses_resources"];
 const ALWAYS_LISTS = ["dependencies", "touches", "external_refs"]; // the template writes these even when empty
 const BOOLS = ["unit", "foundation", "cross_story", "spec_text"];
 const INTS = ["person_minutes", "verify_max_iterations"];
@@ -163,6 +163,8 @@ export function roundTrip(text, s, label) {
 /** Check and normalise one input step's fields. `partial` (revise): only the fields given are checked, null removes. */
 export function checkFields(raw, label, problems, { partial = false } = {}) {
   const fields = {};
+  // fixI (rev-F2 N-B): fix_from marks a fix step (its wave skips build and tests); only `sprint fix-step add` / `adopt` write it.
+  if (raw.fix_from !== undefined) problems.push(`${label}: fix_from: written only by \`shipyard-data sprint fix-step add\` (or \`fix-step adopt\`); a planned step cannot be marked a fix step`);
   for (const k of Object.keys(raw)) if (!STEP_FIELDS.has(k) && !(partial && k === "id")) problems.push(`${label}: ${k}: not a step field (known: ${[...STEP_FIELDS].sort().join(", ")})`);
   if (!partial) for (const k of REQUIRED) if (raw[k] === undefined || raw[k] === null || String(raw[k]).trim() === "") problems.push(`${label}: ${k}: missing (every step needs story, title, kind and effort)`);
   for (const [k, v] of Object.entries(raw)) {
@@ -333,7 +335,7 @@ function fail(code, lines) {
 
 const STEP_SCHEMA = `  a step: {"key": "<draft-local name>", "story": "S012", "title": "...", "kind": "feature|operational|research", "effort": "S|M|L|XL",
            "wave": <n, optional: else the earliest its dependencies allow>, "dependencies": ["<key or P###>"], "touches": ["src/cart.ts"],
-           optional: unit, foundation, gives, uses, proves, proved_by, rules, acceptance_probe, probe_passes_at_base, needs_person,
+           optional: unit, foundation, gives, uses, proves, proved_by, endings, wiring (each real entry or caller the step goes through), rules, acceptance_probe, probe_passes_at_base, needs_person,
            person_task, person_minutes, person_where, verify_command, verify_max_iterations, research_scope, tier, external_refs,
            "what": "<markdown for ## What>", "notes": "<markdown for ## Technical Notes>"}
 `;

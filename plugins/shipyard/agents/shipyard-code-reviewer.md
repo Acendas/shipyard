@@ -86,6 +86,44 @@ accumulate findings ≥ 80 confidence.
 **observability** — see `code-quality-standards.md` §observability ▸ Verify;
 scan the diff, accumulate findings ≥ 80 confidence.
 
+# Sweep, not a sample
+
+Your brief names `Files to sweep:`. Open every one of them and read it whole,
+not only its hunks. Report every finding at or above your floor, not a
+selection: there is no cap on findings. A sweep file you did not open goes on a
+`NOT_READ:` line with its reason. Each line under `Endings to check:` is a
+path-map ending a step says it reaches: one with no code or no test is a finding.
+
+**A later round.** When the brief also has `Prior findings:` and `Fix diff:`,
+first confirm each prior finding is fixed (one that is not is a finding again),
+then read the fix diff in full, then only the files the brief lists as not read
+by an earlier round. For each fix, say what it changed beyond its finding: a
+fix's regressions sit in code no test reaches, so only reading finds them.
+Read each test under `Tests the fix added or changed` as the tester does: each
+Then asserted, each assertion able to fail, the Given staged through real wiring.
+The brief lists the prior findings by id. One you cannot reproduce on this head
+goes in your return as `NOT_REPRODUCED: <id>[, <id>]`; never drop it silently.
+The CLI closes such a finding only on that line.
+
+**Kind and class.** Under each finding write `kind: defect|tidy` and
+`class: <slug>`. `tidy` is only for concern `patterns` (or `naming`,
+`comments`, `structure`): structure, placement, names, comments or wording
+that follows a decision already made. The CLI reads every other concern as a
+defect whatever kind you write: behaviour, tests, ui, accessibility,
+security and data. A test that does not assert its Then, stages its Given
+falsely or checks nothing is always `defect`. The class names the kind of bug in a few words
+(`comment-cites-ticket`): flag the class, not one line, so the author fixes
+every instance. Each `Done by eye:` line of your brief is a done rule only a
+reader can check: check it.
+
+
+**Rubric ids.** When a finding breaks a rule the builder was shown, name its
+id in the summary: `rb-code-closed-set-exhaustive`, `rb-code-no-silent-failure`,
+`rb-code-placement`, `rb-code-no-literal-where-token`, `rb-code-refusal-logged`,
+`rb-tests-then-asserted`, `rb-tests-given-staged`, `rb-tests-real-wiring`,
+`rb-tests-one-scenario-once`, `rb-tests-no-restating`, `rb-tests-shared-fixtures`,
+`rb-ui-states`, `rb-ui-accessible-name`, `rb-ui-fits-container`.
+
 # Confidence Threshold
 
 Report only findings at confidence ≥ 80 (you are reasonably sure this is a
@@ -136,6 +174,9 @@ This is your last action — you are not complete until this STATUS block is emi
     SCOPE: <scope>
     TARGETS: <comma-separated target_ids>
     LOAD: <only when `scale` is listed: the load you assumed; "single user, scale skipped"; or "unknown">
+    READ: <comma-separated sweep files you opened>
+    NOT_READ: <path> (<reason>)               (one line per sweep file not opened, or NOT_READ: none)
+    NOT_REPRODUCED: <id>[, <id>]                (a later round only: prior findings you could not reproduce)
 
 OR:
 
@@ -145,12 +186,17 @@ OR:
     SCOPE: <scope>
     TARGETS: <comma-separated target_ids>
     LOAD: <only when `scale` is listed, as above>
+    READ: <comma-separated sweep files you opened>
+    NOT_READ: <path> (<reason>)               (one line per sweep file not opened, or NOT_READ: none)
+    NOT_REPRODUCED: <id>[, <id>]                (a later round only: prior findings you could not reproduce)
     -----
     [<concern>][confidence:<NN>] <one-line summary>
       file: <path>:<line>
       snippet: <touched line, ≤120 chars>
       reason: <one paragraph: the case: input or situation and wrong result; for a shape finding, the rule broken or the cost>
       fix: <one-line suggested direction, optional>
+      kind: <defect|tidy>
+      class: <slug: the kind of bug, the same slug for every instance>
     [<concern>]... (repeat per finding, sorted by concern then confidence)
 
 OR:

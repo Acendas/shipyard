@@ -49,6 +49,7 @@ function git(projectRoot, args) {
     return execFileSync("git", args, {
       cwd: projectRoot,
       encoding: "utf8",
+      maxBuffer: 256 * 1024 * 1024,
       stdio: ["pipe", "pipe", "pipe"],
     }).trim();
   } catch {
