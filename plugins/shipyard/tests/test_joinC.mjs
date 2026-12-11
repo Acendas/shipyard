@@ -326,7 +326,8 @@ test("timing: a mutant's timeout never exceeds what one call can give it, and a 
 test("timing: a pass that stops at the box records how many mutants were not run, and the next call resumes without running any again", () => {
   const p = project();
   try {
-    const env = { SHIPYARD_MUTATION_BOX_MS: "4000", JOINC_SLOW_MS: "400" };
+    // each run sleeps long enough that the whole budget cannot fit one box on any machine (a fast one fitted it with 400 ms)
+    const env = { SHIPYARD_MUTATION_BOX_MS: "4000", JOINC_SLOW_MS: "1200" };
     const seen = new Map(); // mutant id -> its capture, once run
     let stops = 0, last = null;
     for (let i = 0; i < 15; i++) {
@@ -445,7 +446,7 @@ test("a recheck that stops at the box resumes on the same head: no second baseli
     assert.equal(r0.code, 0, r0.out + r0.err);
     const surv = record.unresolved(p.result()).length;
     assert.ok(surv >= 2, `survivors to recheck: ${surv}`);
-    const env = { SHIPYARD_MUTATION_BOX_MS: "4000", JOINC_SLOW_MS: "400" };
+    const env = { SHIPYARD_MUTATION_BOX_MS: "4000", JOINC_SLOW_MS: "1500" };
     const before = p.result().runs;
     let stops = 0, last = null, code = null;
     for (let i = 0; i < 15; i++) {
