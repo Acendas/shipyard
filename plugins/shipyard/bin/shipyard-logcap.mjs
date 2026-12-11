@@ -34,8 +34,8 @@
  *
  * Usage:
  *   shipyard-logcap run <name> [--max-size S] [--max-files N]
- *     [--filter <regex>] [--duration <duration>] [--exit-file <path>] [--reuse]
- *     [--gate] [--wait <duration>] [--keep N] -- <command...>
+ *     [--filter <regex>] [--duration <duration>] [--exit-file <path>] [--reuse] [--as <text>]
+ *     [--gate] [--uses <resource>] [--wait <duration>] [--keep N] -- <command...>
  *
  * A run of the project's build or test tool waits at the build gate first
  * (build-gate.mjs). Exit 75 = QUEUED, not run (or RUNNING on the project's
@@ -86,6 +86,7 @@ import {
   summarize,
   writeRunMeta,
 } from "./run-summary.mjs";
+import { argvOf, nameOfArgv, sameArgv, shellScriptOf } from "./command-argv.mjs";
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -494,7 +495,7 @@ function rotate(logPath, maxFiles) {
  * so the sprint review could not show it. Best effort: a capture never fails
  * because the event could not be written.
  */
-async function recordRun(name, exitCode, startedAt, cmdArgs) {
+async function recordRun(name, exitCode, startedAt, text) {
   try {
     const dataDir = getDataDir({ silent: true });
     if (!dataDir || !existsSync(dataDir)) return;
@@ -503,18 +504,18 @@ async function recordRun(name, exitCode, startedAt, cmdArgs) {
       name,
       exit: exitCode,
       seconds: Math.round((Date.now() - startedAt) / 1000),
-      command: cmdArgs.join(" ").slice(0, 160),
+      command: text.slice(0, 160),
     });
   } catch { /* best effort */ }
 }
 
 /** --reuse: the proof, when a fresh one exists and the run was skipped; else null. Never throws. */
-async function reuseEarlierProof(opts, cmdArgs, logPath) {
+async function reuseEarlierProof(opts, text, logPath) {
   try {
     const dataDir = getDataDir({ silent: true });
     if (!dataDir || !existsSync(dataDir)) return null;
     const { reuseByCommand } = await import("./verify-ledger.mjs");
-    const entry = reuseByCommand(dataDir, cmdArgs.join(" "));
+    const entry = reuseByCommand(dataDir, text);
     if (!entry) return null;
     const line = `logcap: PROVEN, not run again: this exact command passed on this exact code at ${entry.recordedAt} (capture: ${entry.capturePath})\n`;
     process.stdout.write(line);
@@ -529,20 +530,21 @@ async function reuseEarlierProof(opts, cmdArgs, logPath) {
     writeBreadcrumb("run_reused", { name: opts.name, proof: entry.capturePath });
     try {
       const { logEvent } = await import("./_hook_lib.mjs");
-      logEvent(dataDir, "command_run_reused", { name: opts.name, command: cmdArgs.join(" ").slice(0, 160), recorded_at: entry.recordedAt });
+      logEvent(dataDir, "command_run_reused", { name: opts.name, command: text.slice(0, 160), recorded_at: entry.recordedAt });
     } catch { /* best effort */ }
     return entry;
   } catch { return null; }
 }
 
 /** After a green run: record it as proof of this command on this code (the ledger decides whether it can be one). */
-async function recordProof(cmdArgs, logPath) {
-  // Returns true when the ledger took it.
+async function recordProof(text, logPath, cmdArgs) {
+  // Returns true when the ledger took it. Only a real `sh -c <script>` argv hands the ledger a script to split
+  // into `&&` parts (review 412 #1): a plain argv holding the word `&&` ran one program with it as an argument.
   try {
     const dataDir = getDataDir({ silent: true });
     if (!dataDir || !existsSync(dataDir)) return false;
     const { recordByCommand } = await import("./verify-ledger.mjs");
-    return recordByCommand(dataDir, { command: cmdArgs.join(" "), capturePath: logPath });
+    return recordByCommand(dataDir, { command: text, capturePath: logPath, script: shellScriptOf(cmdArgs) });
   } catch { return false; }
 }
 
@@ -561,21 +563,25 @@ async function enterBuildGate(opts, cmdArgs) {
     if (!dataDir || !existsSync(dataDir)) return null;
     g = await import("./build-gate.mjs");
   } catch { return null; }
-  let cfg, lane, first = false, entered;
+  let cfg, lane, first = false, entered, uses = [], light = false;
   try {
     cfg = g.readGateConfig(dataDir);
-    if (!cfg.enabled) return null;
     const sigs = g.heavySignatures(cfg.commands);
-    if (!opts.gate && !g.isHeavyArgv(cmdArgs, sigs)) return null;
-    lane = g.chooseLane(dataDir, cfg, cmdArgs, sigs);
+    // build_gate: false turns off waiting for room; a shared resource is still held one run at a time.
+    const heavy = cfg.enabled && (Boolean(opts.gate) || g.isHeavyArgv(cmdArgs, sigs));
+    // A shared resource (a port, an emulator): from --uses, the step file, or the configured tier (build-gate.mjs).
+    uses = g.resourcesFor(cfg, cmdArgs, [...(opts.uses ?? []), ...g.stepResources(dataDir, g.taskOf(opts.name))]);
+    if (!heavy && !uses.length) return null;
+    light = !heavy;
+    lane = light ? "local" : g.chooseLane(dataDir, cfg, cmdArgs, sigs);
     // A run from the project's own checkout is the wave boundary's: the whole wave waits on it.
     try { first = (await import("./verify-ledger.mjs")).inLedgerCheckout(dataDir); } catch { first = false; }
     const waitMs = opts.waitMs ?? (Number(process.env.SHIPYARD_GATE_WAIT_MS) > 0 ? Number(process.env.SHIPYARD_GATE_WAIT_MS) : undefined);
     const pollMs = Number(process.env.SHIPYARD_GATE_POLL_MS) > 0 ? Number(process.env.SHIPYARD_GATE_POLL_MS) : undefined;
     entered = await g.enter(dataDir, {
       key: `${process.cwd()}\u0000${cmdArgs.join(" ")}`,
-      name: opts.name, lane, first, cfg, waitMs, pollMs,
-      onWait: (v) => process.stderr.write(`logcap: waiting for room to build (place ${v.place} of ${v.of}): ${v.why}\n`),
+      name: opts.name, lane, first, cfg, waitMs, pollMs, uses, light,
+      onWait: (v) => process.stderr.write(v.resource ? `logcap: waiting for ${v.resource} (place ${v.place} of ${v.of}): ${v.why}\n` : `logcap: waiting for room to build (place ${v.place} of ${v.of}): ${v.why}\n`),
     });
   } catch (err) {
     writeBreadcrumb("gate_failed", { name: opts.name, error: String(err?.message ?? err) });
@@ -598,7 +604,7 @@ async function enterBuildGate(opts, cmdArgs) {
   // A job the runner already has stays with the runner, whatever lane a new run would take now.
   if (entered.lane === "runner" && cfg.runner) lane = "runner";
   let meter = null;
-  try { if (lane === "local" && entered.solo) meter = await g.startMeter(); } catch { meter = null; }
+  try { if (lane === "local" && entered.solo && !light) meter = await g.startMeter(); } catch { meter = null; }
   let left = false;
   return {
     lane,
@@ -705,6 +711,16 @@ async function cmdRun(args) {
   }
 
   const opts = parseRunOptions(logcapArgs);
+  // --as names the run's proof, so it must be the command that runs (review 412 #1): free text let
+  // `--as "<a test tier>" -- true` record a green proof of a tier that never ran. Checked before anything is
+  // written, so a refused call leaves no exit file, no run and no proof.
+  if (opts.as != null && !sameArgv(argvOf(opts.as), cmdArgs)) {
+    throw new LogcapError(
+      `shipyard-logcap run: --as "${opts.as}" is not the command after \`--\`, so its result cannot be recorded under that text. ` +
+        `Pass the same command in both places (for a command with shell syntax: --as "<text>" -- ${process.platform === "win32" ? "cmd.exe /d /s /c" : "sh -c"} "<text>"), or leave --as out.`,
+      2,
+    );
+  }
   // A sentinel left by an earlier run with the same path must not look like
   // THIS run's result: a waiter polling for the file (`until [ -f <exit-file> ]`)
   // would return at once and read the old exit code. Seen live at a sprint's
@@ -720,20 +736,21 @@ async function cmdRun(args) {
   mkdirSync(dirname(logPath), { recursive: true });
   writeLatestName(opts.name);
 
+  const proofText = opts.as ?? nameOfArgv(cmdArgs);
   // --reuse (4.0): this exact command already passed on this exact code, so it
   // is not run again. Only the caller knows the command has no side effect the
   // next stage needs (a test tier, never a deploy or a device run), so reuse is
   // asked for, never assumed. Any doubt (other checkout, changed file, old
   // proof) means "run it".
   if (opts.reuse) {
-    const proof = await reuseEarlierProof(opts, cmdArgs, logPath);
+    const proof = await reuseEarlierProof(opts, proofText, logPath);
     if (proof) {
       // A proof in this very capture was not rewritten, and every run of the
       // name is in it. Keep the note only when the last run is the proven one;
       // else start at the end, so `summary` counts nothing rather than all.
       const last = readRunMeta(logPath);
       const same = proof.capturePath === logPath;
-      const note = same && last?.proved === cmdArgs.join(" ")
+      const note = same && last?.proved === proofText
         ? last
         : { start: same ? statSync(logPath).size : 0, rotations: 0 };
       writeRunMeta(logPath, { ...note, exit: 0, reused: true, proof: proof.capturePath });
@@ -1065,9 +1082,9 @@ async function cmdRun(args) {
   // A run cut short by --duration proved nothing, whatever it exits with.
   const done = { ...meta, exit: exitCode, ...(durationElapsed ? { cut_by_duration: true } : {}) };
   writeRunMeta(logPath, done);
-  await recordRun(opts.name, exitCode, startedAt, cmdArgs);
-  if (exitCode === 0 && !durationElapsed && (await recordProof(cmdArgs, logPath))) {
-    writeRunMeta(logPath, { ...done, proved: cmdArgs.join(" ") });
+  await recordRun(opts.name, exitCode, startedAt, proofText);
+  if (exitCode === 0 && !durationElapsed && (await recordProof(proofText, logPath, cmdArgs))) {
+    writeRunMeta(logPath, { ...done, proved: proofText });
   }
 
   if (opts.keep !== null) {
@@ -1095,8 +1112,10 @@ function parseRunOptions(args) {
   let exitFile = null;
   let keep = null;
   let reuse = false;
+  let as = null;
   let gate = false;
   let waitMs = null;
+  const uses = [];
 
   // Env-var overrides come between defaults and CLI flags.
   if (process.env.SHIPYARD_LOGCAP_MAX_SIZE) {
@@ -1126,8 +1145,20 @@ function parseRunOptions(args) {
       filter = new RegExp(pattern);
     } else if (arg === "--reuse") {
       reuse = true;
+    } else if (arg === "--as") {
+      // The text the run is known by: its proof key, its `command_run`, its reuse. A caller that wraps a
+      // command in a shell (`milestone run` with a tier like `cd sub && make test`) names it by the config's
+      // own text, so the tier match and `--reuse` see the command the owner wrote, not `sh -c …`.
+      // It must name the argv after `--` exactly (command-argv.mjs `argvOf`), else exit 2 (review 412 #1).
+      as = args[++i];
+      if (!as || !as.trim()) throw new LogcapError("shipyard-logcap run: --as requires the command's text.");
     } else if (arg === "--gate") {
       gate = true;
+    } else if (arg === "--uses") {
+      // A shared fixed resource this run holds (a port, an emulator): one run at a time uses it (build-gate.mjs).
+      const v = args[++i];
+      if (!v || !v.trim()) throw new LogcapError("shipyard-logcap run: --uses requires a resource name (for example port:3000).");
+      uses.push(...v.split(",").map((x) => x.trim()).filter(Boolean));
     } else if (arg === "--wait") {
       waitMs = parseDuration(args[++i]);
     } else if (arg === "--duration") {
@@ -1152,7 +1183,7 @@ function parseRunOptions(args) {
     );
   }
 
-  return { name, maxSize, maxFiles, filter, durationMs, exitFile, keep, reuse, gate, waitMs };
+  return { name, maxSize, maxFiles, filter, durationMs, exitFile, keep, reuse, as, gate, waitMs, uses };
 }
 
 // ─── Subcommand: tail ───────────────────────────────────────────────────────
@@ -1771,7 +1802,7 @@ function printHelp() {
       `   log[ca]t = Android device log stream.)\n\n` +
       `Usage:\n` +
       `  shipyard-logcap run <name> [--max-size S] [--max-files N]\n` +
-      `       [--filter <regex>] [--duration <duration>] [--exit-file <path>] [--reuse]\n` +
+      `       [--filter <regex>] [--duration <duration>] [--exit-file <path>] [--reuse] [--as <text>]\n` +
       `       [--gate] [--wait <duration>]   (the project's build/test tool waits at the build gate by itself,\n` +
       `                   100 s unless --wait says longer: set it under your call's own time limit;\n` +
       `                   exit 75 = QUEUED, not run, or RUNNING elsewhere, not finished: run the same command again)\n` +

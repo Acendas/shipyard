@@ -105,5 +105,12 @@
     "pattern": "shipyard-data story-review check --json",
     "target": "ref:invariants.md",
     "why": "F028: the predicate's primitive is the CLI, not prose"
+  },
+  {
+    "name": "dirty_tree_unreadable_fails",
+    "type": "contains",
+    "pattern": "FAIL\\ =\\ one\\ or\\ more\\ dirty,\\ or\\ `check\\-dirty\\-tree`\\ exit\\ 3\\ \\(the\\ tree\\ could\\ not\\ be\\ read\\)\\.",
+    "target": "ref:invariants.md",
+    "why": "review 411: a git failure read as a clean tree, so the in-place gate and the invariant passed on a tree nobody looked at"
   }
 ]

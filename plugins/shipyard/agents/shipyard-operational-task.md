@@ -157,7 +157,7 @@ Otherwise, proceed.
    capture for the detail of each. For each finding:
    - In-scope → fix it; commit atomically as `fix(<task_id>): <one-line>`.
    - Out-of-scope → file as a bug or idea (cap at max-patch-tasks from your
-     brief); do NOT fix inline.
+     brief); do NOT fix inline. A fix that must land in this sprint goes in your return; main files it with `shipyard-data sprint fix-step add`.
 
 6. **Increment iteration.** Loop to step 1. Cap at max-iterations from your
    brief; beyond cap, return STATUS: BLOCKED with the latest capture's

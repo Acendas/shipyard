@@ -208,10 +208,20 @@ export function record(dataDir, hookInput) {
   const session = hookInput.session_id ? String(hookInput.session_id) : "";
   if (hookInput.tool_name === "Agent") {
     const name = typeof input.name === "string" ? input.name.trim() : "";
-    if (!name || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) return null;
     const skill = heldSkill(dataDir, session); // not spawnScope: see tooManyAgents
     if (!skill) return null;
-    logEvent(dataDir, "agent_spawned", { agent: name, purpose: String(input.description ?? "").slice(0, 80), via: "hook", session, skill });
+    const type = String(input.subagent_type ?? "").slice(0, 80);
+    if (!name) {
+      if (hookInput.agent_id || hookInput.agent_type) return null; // a helper's own helper: its parent is what the person sees
+      // An unnamed helper has no name to stop or to look up, so it is never a ledger row (the lock
+      // release and the gates would wait on a row nobody can close). It is noted, so the wake-up and
+      // the lock release can say "started, not seen ending" (after 4.1: one sat in the agent list after
+      // planning released its lock). Its end is visible only at SubagentStop, which this hook is not.
+      logEvent(dataDir, "helper_started", { purpose: String(input.description ?? "").slice(0, 80), agent_type: type, background: input.run_in_background === true, via: "hook", session, skill });
+      return null; // noted, but nothing was recorded in the ledger
+    }
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) return null;
+    logEvent(dataDir, "agent_spawned", { agent: name, purpose: String(input.description ?? "").slice(0, 80), agent_type: type, via: "hook", session, skill });
     return { type: "agent_spawned", agent: name };
   }
   if (hookInput.tool_name === "TaskStop") {

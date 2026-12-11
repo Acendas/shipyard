@@ -149,11 +149,11 @@ Before classifying a Stage 4 gap as a patch task, evaluate whether it fits the *
 
 ### Inline-fix dispatch
 
-For a gap matching the boundary, allocate a patch task ID via `shipyard-data next-id steps`, write the synthetic step file with `kind: patch`, `source: review-inline-fix`, `acceptance_probe:` populated with the regression test command, and `First failing test:` describing the gap. Then follow the `dispatching-task-loop` playbook with the synthetic task. The capability skill enforces the same structured-return contract as a Stage 0 fixer dispatch.
+For a gap matching the boundary, make the step with `shipyard-data sprint fix-step add --story <id> --title "<t>" --from review|gap --finding <id> --touches <files>` (`--probe "<the regression test command>"`, `--what` says the first failing test). Then follow the `dispatching-task-loop` playbook with the synthetic task. The capability skill enforces the same structured-return contract as a Stage 0 fixer dispatch.
 
 After the dispatched commit lands, re-enter `gap_analysis_iter_<N+1>` on the patched diff. If the same gap reappears, fall through to patch-task auto-dispatch — the normal builder path runs before any user interruption.
 
-Emit `patch_step_created task_id=<id> feature=<F> source=review-inline-fix verdict=<outcome>` for observability — **only after `spec/steps/<id>-*.md` exists** (written above). Never emit `patch_step_created` for an id with no step file: everything that frontmatter-checks tasks (ship-status, this review's evidence check, next sprint's carry-over scan) then sees a dangling reference. `shipyard-data doctor` flags any that slip through.
+The verb already emitted `patch_step_created` after writing the step file; never emit it by hand.
 
 ## Stage 4 — Out-of-Scope Observation Capture (IDEA mechanics)
 

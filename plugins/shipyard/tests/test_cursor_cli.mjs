@@ -21,6 +21,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { normalizeStage, validateTransition, isTerminalStage } from "../bin/pipeline-stages.mjs";
+import { anchorRef } from "../bin/branches.mjs";
 
 const PLUGIN_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const CLI = join(PLUGIN_ROOT, "bin", "shipyard-data.mjs");
@@ -192,6 +193,8 @@ test("cursor CLI: leaving wave_N_boundary is refused while the latest integratio
     const r = p.run(["cursor", "advance", "execute", "wave_1_build"]);
     assert.equal(r.code, 3, r.stdout + r.stderr);
     assert.match(r.stderr, /wave integration gate/);
+    // the way through names this run's own anchor command, which moves no other run's ref (GitHub issue 14)
+    assert.ok(r.stderr.includes(`anchor-commit <task> <sha> --data-dir "${p.dataDir}"`), r.stderr);
     const forced = p.run(["cursor", "advance", "execute", "wave_1_build", "--force"]);
     assert.equal(forced.code, 3, "--force never bypasses an evidence gate");
     p.run(["events", "emit", "wave_integration_verified", "working_branch=main"]);
@@ -575,7 +578,7 @@ test("task accept-return: anchors commit, emits return event, and marks task don
       { expectFail: false },
     );
     assert.equal(r.code, 0);
-    execFileSync("git", ["cat-file", "-e", `shipyard/keep-T001^{commit}`], { cwd: p.repo });
+    execFileSync("git", ["cat-file", "-e", `${anchorRef(p.dataDir, "T001")}^{commit}`], { cwd: p.repo });
 
     const task = readFileSync(join(p.dataDir, "spec", "tasks", "T001-build-thing.md"), "utf8");
     assert.match(task, /^status: done$/m);
@@ -1642,7 +1645,7 @@ test("session_budget AC-6: task-return, events emit, anchor-commit and cursor pa
     assert.match(readFileSync(join(p.dataDir, ".shipyard-events.jsonl"), "utf8"), /budget_probe_event/);
     const an = p.run(["anchor-commit", "T001", sha, "--data-dir", p.dataDir]);
     assert.equal(an.code, 0, `anchor-commit refused over budget: ${an.stderr}`);
-    execFileSync("git", ["cat-file", "-e", "shipyard/keep-T001^{commit}"], { cwd: p.repo });
+    execFileSync("git", ["cat-file", "-e", `${anchorRef(p.dataDir, "T001")}^{commit}`], { cwd: p.repo });
     const pz = p.run(["cursor", "pause", "execute", "--note", "still allowed"]);
     assert.equal(pz.code, 0, pz.stderr);
   } finally {
@@ -1748,7 +1751,7 @@ test("accept-return takes a hotfix story id: commit anchored, event written, the
     const r = p.run(["step", "accept-return", "S069", "sprint=none", "wave=0", `commit=${sha}`, "--data-dir", p.dataDir], { expectFail: false });
     assert.equal(r.code, 0, r.stderr);
     assert.match(r.stdout, /story S069 accepted complete return/);
-    execFileSync("git", ["cat-file", "-e", `shipyard/keep-S069^{commit}`], { cwd: p.repo });
+    execFileSync("git", ["cat-file", "-e", `${anchorRef(p.dataDir, "S069")}^{commit}`], { cwd: p.repo });
     assert.match(readFileSync(story, "utf8"), /^status: approved$/m);
     assert.match(readFileSync(join(p.dataDir, ".shipyard-events.jsonl"), "utf8"), /"type":"task_dispatch_returned"[^\n]*"task":"S069"/);
   } finally { p.cleanup(); }

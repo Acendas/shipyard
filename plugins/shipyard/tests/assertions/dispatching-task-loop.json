@@ -897,5 +897,19 @@
     "type": "contains",
     "pattern": "Continuation:\\s+\\{\\{continuation_note",
     "why": "continuation_note is passed by many callers; the brief shows where it goes."
+  },
+  {
+    "name": "accept_return_pins_scoped_anchor",
+    "type": "contains",
+    "pattern": "shipyard/keep-<scope>.<task_id>",
+    "why": "GitHub issue 14: accept-return writes this run's own anchor; the scope comes from --data-dir."
+  },
+  {
+    "name": "merged_findings_use_fix_step_verb",
+    "type": "contains",
+    "pattern": "a fix step filed with `shipyard-data sprint fix-step add`.{0,200}`cross_story` gets no `Ticket:` line",
+    "dotall": true,
+    "target": "",
+    "why": "after 4.1 (fix-M5): fix-M1 H11: fix work goes through the verb; a cross-story fix names no story's ticket."
   }
 ]

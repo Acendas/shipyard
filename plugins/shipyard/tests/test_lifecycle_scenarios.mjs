@@ -394,3 +394,17 @@ test("a plugin problem found in a review is written down locally, and the line i
     assert.equal((file.match(/^## /gm) || []).length, 2);
   } finally { p.cleanup(); }
 });
+
+test("after 4.1 (fix-M3): archive-sprint prints the command that removes the runner's scratch refs, and runs nothing", () => {
+  const p = project();
+  try {
+    p.story("S001", "in-progress"); p.step("P001", "S001", "done");
+    sprint(p, "sprint-001", ["S001"], [["P001"]]);
+    assert.equal(p.run(["sprint", "set", "status", "completed"]).code, 0);
+    writeFileSync(join(p.dataDir, "runner-push.json"), JSON.stringify({ remote: "origin", ref_prefix: "refs/heads/build/", answer: "yes, push to build/", at: "2026-12-10T09:00:00Z" }));
+    writeFileSync(join(p.dataDir, ".shipyard-events.jsonl"), readFileSync(join(p.dataDir, ".shipyard-events.jsonl"), "utf8") + JSON.stringify({ ts: new Date().toISOString(), type: "runner_push_let_through", remote: "origin", refs: "refs/heads/build/abc123" }) + "\n");
+    const a = p.run(["archive-sprint", "sprint-001", "--unreviewed"]);
+    assert.equal(a.code, 0, a.err);
+    assert.match(a.err, /does not contact a remote; run this to remove the scratch refs:\n  git push --no-follow-tags --no-recurse-submodules origin --delete refs\/heads\/build\/abc123/);
+  } finally { p.cleanup(); }
+});

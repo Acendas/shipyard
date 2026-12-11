@@ -564,7 +564,7 @@ class TestRedispatchHandlerSingleHome(unittest.TestCase):
             self.assertIn("skills/ship-execute/references/task-dispatch.md", read(ref), ref.name)
         for needle in ("## Step 3: Per-Task Execution", "## Blocked Task Handling",
                        "## Loop Detection & Debug Escalation", "## Deviation Rules",
-                       "Patch-task budget"):
+                       "Fix-step budget"):
             self.assertIn(needle, read(SHIP_EXECUTE_TASK_DISPATCH_REF), needle)
 
 

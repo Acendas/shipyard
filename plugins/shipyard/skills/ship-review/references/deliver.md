@@ -44,7 +44,9 @@ Record the answer in the owner's words: `shipyard-data deliver allow --mode <pr|
 
 ## 2. Plan
 
-`shipyard-data deliver plan --json`, and once without `--json` for the table. Each unit in the JSON has its `target` branch and `"pr": {"title", "body"}`. Show the table: one row per unit, its branch name, the stories it holds, and why stories were put together when they were (their commits collide, so they are one unit and the plan says so). Show the table in the chat, whole.
+`shipyard-data deliver plan --json`, and once without `--json` for the table. Each unit in the JSON has its `target` branch and `"pr": {"title", "body"}`. Show the table: one row per unit, its branch name, the stories it holds, and why stories were put together when they were (one commit names steps of both, or the owner asked with `--together`). Show the table in the chat, whole.
+
+When the plan prints a "Needs a later branch" section, show it to the owner too, before the cut and before `deliver allow` when that is still to come. Each line is a story whose pull request cannot build alone, because a step of it needs a step on a branch above it. It is a warning: the owner may accept a stack that builds only from the top.
 
 If `deliver plan` refuses (for example, the sprint was built on the main line and no base is recorded), print its reason as it is and stop this step: the owner decides. Never guess a base: a wrong one hands a reviewer someone else's commits.
 
@@ -53,6 +55,8 @@ If `deliver plan` refuses (for example, the sprint was built on the main line an
 `shipyard-data deliver cut` (add `--dry-run` first when the plan shows a stack or a joined unit and the owner wants to see it). It makes the branches in a temporary worktree, all or nothing. It keeps them only when the top of the stack is tree-identical to the reviewed HEAD.
 
 If it refuses, print its reason as it is and stop this step: the owner decides. The usual reason: the stack does not match what was reviewed.
+
+When stories took turns on the same files, the plan says `cut by replay` and names the shared files. Each branch is then one commit that holds its story's change, on top of the branch below, so the owner sees one pull request per story. The plan proves every branch from clean picks before it prints. A commit that needs a later story's lines moves up to that story's branch; one that needs the top story's lines goes to the last branch, "Changes that cross stories". Show the plan's move lines to the owner (`S014 also carries ...`, `... cross stories: they are in ...`). If the cut still meets a conflict, the plan is stale: plan again. The owner's other way is `shipyard-data deliver plan --together` (one unit for those stories), and `--split` undoes it.
 
 Mode `branches` skips steps 4 and 6. Show the branch names, say they are not pushed (the owner pushes them), then go to step 5 for the ticket moves and step 7 for the report.
 

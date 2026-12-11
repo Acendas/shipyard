@@ -2944,5 +2944,47 @@
   "pattern": "read the page for it \\(`shipyard-data ux brief <page\\.\\.\\.>`",
   "target": "ref:design-system.md",
   "why": "an update to the system names the page behind it"
+ },
+ {
+  "name": "critic_checks_then_against_level",
+  "type": "contains",
+  "target": "ref:phase-quality-and-critique.md",
+  "pattern": "Check each Then against its level",
+  "why": "4.1.1: journey scenarios with pixel Thens were approved and split at planning."
+ },
+ {
+  "name": "blocker_checked_in_the_repository",
+  "type": "contains",
+  "target": "ref:tracker-sync.md",
+  "pattern": "look for its work in the repository",
+  "why": "4.1.1: the owner was asked to wait for a pull request already merged."
+ },
+ {
+  "name": "ticket_coverage_drafted_by_cli",
+  "type": "contains",
+  "pattern": "shipyard-data coverage draft --story",
+  "target": "ref:phase-finalize.md",
+  "why": "4.1.1 (live run finding 28)"
+ },
+ {
+  "name": "ticket_coverage_recorded_by_cli",
+  "type": "contains",
+  "pattern": "shipyard-data coverage record --story SNNN --input",
+  "target": "ref:phase-finalize.md",
+  "why": "4.1.1 (live run finding 28)"
+ },
+ {
+  "name": "ticket_coverage_waive_is_owner_word",
+  "type": "contains",
+  "pattern": "coverage waive --story SNNN --answer",
+  "target": "ref:phase-finalize.md",
+  "why": "4.1.1 (live run finding 28)"
+ },
+ {
+  "name": "coverage_one_sentence_per_requirement",
+  "type": "contains",
+  "pattern": "one sentence per requirement",
+  "target": "ref:phase-finalize.md",
+  "why": "review 413 #7"
  }
 ]

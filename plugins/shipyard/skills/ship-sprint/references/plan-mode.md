@@ -154,6 +154,8 @@ The CLI refuses `solo` over a wide wave when the story enters the sprint.
 
 **Track mode is OPT-IN and is never auto-selected.** Choose it only when the user explicitly asks, via `--mode track` or a hand-set `execution_mode: track`. Track mode delivers **no additional build throughput** over Task mode — both shapes build a whole wave at once, under the same `execution.max_agents` limit — while costing one extra agent per track (a coordinator plus its active builder, ≈ `2 × tracks` live agents). What it buys is informed briefs (the TRACK NOTES block carried into each successive builder) and centralised per-track triage: real, but unproven until a soak demonstrates it. When a wave has a track (that wave's tasks sharing a parent feature — group by each task's `feature:` frontmatter) of 2+ tasks, you may mention in one line that track mode is available and what it would buy — then default to Task.
 
+**One pull request per story is not a planning question (4.1.1).** Shipyard cuts one stacked branch per story at the review (`shipyard-data deliver plan | cut`, see `ship-review/references/deliver.md`), from the commits that name each story, and the person allows the push there. So: do not ask how the pull requests will be cut, do not plan by story to get clean branches, and add no branch-cutting or "open the pull request" step. Waves stay as wide as the dependencies allow. **Why:** a planner asked the owner to choose between stacked branches and building story by story at twice the time, and offered to add its own cut steps.
+
 ### Step 9: Prepare Sprint Plan
 
 Generate next sprint ID (sprint-NNN). Compute the full plan in memory:
@@ -246,6 +248,12 @@ Then use `AskUserQuestion` for approval:
 
 Capacity is never persisted from planning (velocity comes from `archive-sprint`), so this call carries the approval question only — one question, one round.
 
+**Show the plan's numbers (4.1.1).** The plan summary prints `shipyard-data sprint numbers --draft` (`--next` for a sprint planned ahead) as it is: waves, steps, points and capacity are never counted by hand.
+
+**One consent per card (4.1.1).** The approval card asks one thing: approve the plan. Each further consent (a larger idea backlog, a money-path step, the start items) is its own card, written in the chat first, before the approval card.
+
+**Show the cost line (4.1.1).** Run `shipyard-data cost estimate --draft` (`--next` for a sprint planned ahead) and print its first line as it is, under the plan.
+
 **Say what the sprint needs from the person, and settle the start items in this same approval (4.0).** Above the approval ask, show the `you:` line from `shipyard-data sprint plan-score --draft`. When it lists things at the start, add one question on its own card before the approval: **"Can you do these right when the sprint starts?"** — Yes (Recommended) / Not this sprint. On "Not this sprint", take the stories that depend on those steps out of the plan (they stay approved in the backlog) and score the plan again; never leave a start item in a sprint whose owner said they cannot do it, because it would park halfway and take its dependants with it. The owner may also move an item between start and end; write their choice into the step (`needs_person:`) and re-run the score.
 
 **Pre-clear owner-gated changes in this same approval (4.5).** `/ship-execute` runs unattended, so anything the project's own rules reserve for the owner must be answered here, not mid-run. While decomposing, list every planned step that will have to change a rule, check, band, threshold or approved design that the project's instructions gate on the owner ("never loosen a check without asking", "ask before changing X"). Render them as a short table above the approval ask — step, what changes, the recommended resolution — and record each approved one as a row in SPRINT.md's Risks/decisions table in the form `<situation> → <resolution>`. Execute's decision ladder applies those rows without asking (step 0). A step whose owner-gated change was not pre-cleared here is a planning defect.
@@ -270,7 +278,6 @@ Then show:
 ```
 ▶ NEXT UP: Start building
   /ship-execute
-  Long sprint, walk away: /goal run /ship-execute until its last line says CYCLE COMPLETE
   (tip: /clear first for a fresh context window)
 ```
 

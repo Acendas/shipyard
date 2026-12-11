@@ -53,7 +53,9 @@ import { evaluateExecuteTerminal, evaluateReviewTerminal, parseFrontmatter } fro
 import { acquireLock, checkLock, resolveSessionIdentity } from "./skill-lock.mjs";
 import { readEvents, activeTime } from "./event-report.mjs";
 import { readCursor } from "./cursor-cli.mjs";
+import { dirtyTreeLines } from "./readiness-check.mjs";
 import { ensureInitializedDataDir, renderOnboardingLines } from "./init-data.mjs";
+import { mainBranchMessage, mainBranchProblem } from "./main-branch.mjs";
 import { readQueue as readDiscussQueue, summarize as summarizeDiscussQueue } from "./discuss-queue.mjs";
 import { waitingTopics as waitingDiscussTopics } from "./discuss-questions.mjs";
 import { contextLine as sourcesContextLine } from "./sources.mjs";
@@ -693,6 +695,8 @@ function main() {
       // The dashboard is where the tutorial is offered, once: this render stamps the offer.
       if (renderSkillStartup(sd, out, { stampTutorialOffer: true })) break;
       renderViewSection(sd, out, "config");
+      // 4.1.0: a main branch the repository does not have is said here, not found later by hand.
+      try { const mb = mainBranchProblem(sd); if (mb) out(`SHIPYARD_MAIN_BRANCH_MISSING: ${mainBranchMessage(mb)}`); } catch { /* unreadable: nothing to say */ }
       renderCursorState(sd, out, "execute", "SHIPYARD_EXECUTE_CURSOR");
       renderCursorState(sd, out, "review", "SHIPYARD_REVIEW_CURSOR");
       renderViewSection(sd, out, "sprint");
@@ -1165,21 +1169,25 @@ function main() {
       // (scoped to wt-*) never sees it. Used by the per-task in-place gate and
       // the wave/sprint completeness invariants when isolation is off.
       //
-      // Output: the `git status --porcelain` lines (empty if clean). Exit 0
-      // always — the output IS the result; the caller decides PASS/RECOVER.
+      // Output: the `git status --porcelain -uall` lines (empty if clean), exit 0;
+      // the caller decides PASS/RECOVER. A tree that cannot be read is never
+      // clean: one line saying so (non-empty, so every caller stops) and exit 3.
+      const unreadable = (why) => {
+        process.stdout.write(`check-dirty-tree: the working tree could not be read (${why}); it is not known to be clean. Stop here: do not commit or start the next step. Run \`git status\` to see why, fix it, and run this again.\n`);
+        process.exit(3);
+      };
       let projectRoot;
       try {
         projectRoot = getProjectRoot();
       } catch (err) {
-        if (err instanceof ShipyardResolverError) process.exit(0);
+        if (err instanceof ShipyardResolverError) unreadable("no project folder");
         throw err;
       }
-      const status = spawnSync("git", ["-C", projectRoot, "status", "--porcelain"], {
-        encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
-      });
-      if (status.status === 0 && status.stdout.trim().length > 0) {
-        process.stdout.write(status.stdout.trim() + "\n");
-      }
+      // Untracked files are listed one by one (-uall), minus those readiness
+      // left as they are: they are the owner's, not a builder's residue.
+      const lines = dirtyTreeLines(projectRoot, sd);
+      if (lines === null) unreadable("git status failed");
+      if (lines.length) process.stdout.write(lines.join("\n") + "\n");
       process.exit(0);
     }
     case "terminal-gate": {

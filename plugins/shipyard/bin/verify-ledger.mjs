@@ -522,7 +522,7 @@ export function checkVerification(dataDir, { key, command, ttlHours } = {}) {
  * another checkout (a builder's worktree), tracked files changed, no sprint
  * folder. Returns true when recorded.
  */
-export function recordByCommand(dataDir, { command, capturePath } = {}) {
+export function recordByCommand(dataDir, { command, capturePath, script = null } = {}) {
   try {
     if (!dataDir || !command || !capturePath || !inLedgerCheckout(dataDir)) return false;
     if (!existsSync(join(dataDir, "sprints", "current"))) return false;
@@ -530,22 +530,52 @@ export function recordByCommand(dataDir, { command, capturePath } = {}) {
     // Each part of a plain `a && b && c` chain passed too (4.0): a step that
     // ran `make && make -k -j8 test && make ui-check` green has proven the
     // test tier on this code, and the next stage asks for exactly that part.
-    if (ok) for (const part of chainParts(command)) recordVerification(dataDir, { key: commandKey(part), command: part, exitCode: 0, capturePath });
+    // Only a script a real shell ran (`script`, from an argv `sh -c <script>`)
+    // is split: the joined text of a plain argv that holds the word `&&` ran
+    // one program with `&&` as an argument and proves no part (review 412 #1).
+    if (ok && script) for (const part of chainParts(script)) recordVerification(dataDir, { key: commandKey(part), command: part, exitCode: 0, capturePath });
     return ok;
   } catch { return false; }
 }
 
 /**
+ * First words that can end the shell, rewire what a later part runs, or
+ * exit 0 without doing the work (review 413 #1). A chain with any of these
+ * credits no part: `exit 0 && npm test` exits 0 and never runs the tests.
+ */
+const CHAIN_STOP_WORDS = new Set([
+  "exit", "exec", "return", "kill", "trap", "alias", "unalias", "set", "source", ".", "eval", "export",
+  "unset", "cd", "pushd", "popd", ":", "true", "false", "function", "command", "builtin", "hash", "shopt",
+  "enable", "ulimit", "umask", "wait", "bg", "fg", "test", "[", "[[", "!", "if", "then", "else", "elif",
+  "fi", "while", "until", "do", "done", "for", "case", "esac", "select", "time", "coproc", "declare",
+  "typeset", "local", "readonly", "let", "shift", "break", "continue", "disown", "jobs", "times",
+]);
+
+/**
  * The parts of a plain `&&` chain, or [] when the command is anything else.
  * Plain means: optionally `sh -c` / `bash -c` / `zsh -c` in front, then
- * commands joined only by `&&`. A pipe, `;`, `||`, a redirect, a subshell or
- * a `cd` makes a part depend on more than itself, so nothing is split.
+ * commands joined only by `&&`, where every part is a plain command: no
+ * assignment, no `(`, `{`, single `&`, `;`, `|`, redirect, backtick, `$(`,
+ * comment, backslash or line break, quotes closed inside the part, and a
+ * plain first word (no quote or `$`) that is not a builtin or control word
+ * (`CHAIN_STOP_WORDS`).
+ * Anything else makes a later part depend on more than itself, so nothing is
+ * credited (review 413 #1). The whole script's own text is still recorded
+ * as itself by the caller.
  */
 export function chainParts(command) {
   const script = String(command).replace(/^\s*(?:ba|z)?sh\s+-c\s+/, "").trim().replace(/^(['"])([\s\S]*)\1$/, "$2");
-  if (!script.includes("&&") || /[;|<>`]|\$\(|(^|&&\s*)cd\s/.test(script.replace(/&&/g, " "))) return [];
-  const parts = script.split("&&").map((s) => s.trim()).filter(Boolean);
-  return parts.length > 1 ? [...new Set(parts)] : [];
+  if (!script.includes("&&")) return [];
+  if (/[;|<>`(){}#\\\n\r]|\$\(/.test(script) || /&/.test(script.replace(/&&/g, " "))) return [];
+  const parts = script.split("&&").map((s) => s.trim());
+  if (parts.length < 2 || parts.some((p) => !p)) return [];
+  for (const part of parts) {
+    if ((part.split("'").length - 1) % 2 || (part.split('"').length - 1) % 2) return [];
+    const first = part.split(/\s+/)[0];
+    // The first word as the shell reads it must be the word as written: `e"x"it` and `$X` can be `exit`.
+    if (!/^[A-Za-z0-9_.\/+@%,-]+$/.test(first) || /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(first) || CHAIN_STOP_WORDS.has(first)) return [];
+  }
+  return [...new Set(parts)];
 }
 
 /**

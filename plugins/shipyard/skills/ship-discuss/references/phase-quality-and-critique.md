@@ -72,6 +72,14 @@ UNMEETABLE_CRITERIA with the file and line and the value you measured. A
 planner found four of these in one sprint after the stories were approved;
 they belong here, before approval.
 
+Check each Then against its level (4.1.1). A scenario's test is written at one
+level, so every Then must be something that level can see. A journey (`@e2e`)
+scenario whose Then also states a size, a position or another rendered-layout
+fact cannot be proven by one test: report it under UNMEETABLE_CRITERIA with
+the split that fixes it (the journey part, and a `@component` scenario for
+the measured part). A planner found four of these after approval and had to
+ask the owner.
+
 Mode: feature-critique
 Stakes: [standard | high]   (high if part of an epic, ≥8 story points,
                              touches auth/payments/data, or 6+ acceptance

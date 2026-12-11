@@ -66,7 +66,7 @@ verify_history:                 # appended by ship-execute on each attempt
 1. ship-execute reads `kind:` and routes operational tasks through the `dispatching-operational-task` capability skill, NOT through the builder loop.
 2. The dispatcher resolves `verify_command` against `config.md` if it's a config reference, then runs it via `shipyard-logcap run <task-id>-run-<N> --filter ... --exit-file ... -- <cmd>`.
 3. On pass (exit 0, capture non-empty) → write `verify_output:` as the absolute path from `shipyard-logcap path <task-id>-run-<N>`, append to `verify_history`, mark done.
-4. On fail → parse findings from the capture, create `kind: feature` patch tasks inline (recursion forbidden — patch tasks cannot themselves be operational), dispatch the builder for each, then re-run verify. Up to `operational_tasks.max_iterations` *verify runs total* (default 3 — meaning the initial failed verify plus at most 2 re-verifies, then escalate). See `dispatching-operational-task` for the exact counter semantics.
+4. On fail → parse findings from the capture, file each fix with `shipyard-data sprint fix-step add --story <id> --title "<t>" --from milestone` (a `kind: feature` step; recursion forbidden — fix steps cannot themselves be operational), dispatch the builder for each, then re-run verify. Up to `operational_tasks.max_iterations` *verify runs total* (default 3 — meaning the initial failed verify plus at most 2 re-verifies, then escalate). See `dispatching-operational-task` for the exact counter semantics.
 5. On the 4th failure (or cumulative patch tasks > 5 across iterations), escalate: render the iteration history as chat text — each verify attempt's exit code, the findings parsed from its capture, and which patch tasks were tried — then `AskUserQuestion` to promote the findings into a proper patch-task set for a future wave. Findings sitting in a logcap capture file do not count as shown.
 6. **The feature builder loop (`dispatching-task-loop`) HARD STOPs if dispatched an operational task.** Routing bug detection. Emits `task_kind_mismatch` event.
 
@@ -102,7 +102,7 @@ effort: M
 ### Anti-patterns
 
 - **Don't hide an operational task inside a feature task body.** If the acceptance criterion is "E2E passes," and you route it through the builder, the builder will not run E2E (the "never run the full suite during TDD" rule forbids it) and will mark the task done on a clean tree. That is the exact silent-pass bug this kind exists to prevent.
-- **Don't nest operational tasks.** A patch task spawned inside the fix-findings loop must be `kind: feature`. If the patch work itself is operational ("run migration N and verify"), promote it to its own top-level operational task in a follow-up sprint — don't recurse.
+- **Don't nest operational tasks.** A fix step filed inside the fix-findings loop (`shipyard-data sprint fix-step add`) is `kind: feature`. If the patch work itself is operational ("run migration N and verify"), promote it to its own top-level operational task in a follow-up sprint — don't recurse.
 - **Don't skip `verify_command`.** It's required for a reason: without it, the executor has no command to run and will either crash or (worse) fall back to marking the task done. The Definition-of-Ready gate in ship-sprint Step 9.5 rejects operational tasks without `verify_command`.
 
 ## `kind: research`

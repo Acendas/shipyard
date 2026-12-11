@@ -13,6 +13,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { atomicWrite, EVENTS_LOG_NAME, logEvent, withLockfile } from "./_hook_lib.mjs";
 import { readExecutionIsolation, normalizeIsolationToken, readDispatchOrder } from "./config-read.mjs";
 import { stepVerify } from "./milestone.mjs";
+import { noteIsolation } from "./readiness-check.mjs";
 
 const QUEUE_BASENAME = ".worker-queue.json";
 const DEFAULT_TTL_SECONDS = 30 * 60;
@@ -261,6 +262,8 @@ function enqueue(dataDir, args) {
   } else if (pipeline === "ship-execute") {
     effectiveIsolation = readExecutionIsolation(dataDir);
   }
+  // The run's isolation is recorded where it is decided (after 4.1): check-dirty-tree reads it.
+  if (pipeline === "ship-execute" && requireRaw != null) noteIsolation(dataDir, effectiveIsolation, { flag: requireRaw, by: "queue" });
   if (pipeline === "ship-execute" && effectiveIsolation === "none") {
     throw Object.assign(
       new Error(

@@ -126,7 +126,8 @@ export function parseWaves(sprintContent) {
         tasks.push(bulletMatch[1]);
       }
     }
-    waves.push({ wave: waveNum, tasks });
+    // `### Wave 3 (milestone)`: the planner makes a wave a milestone where a journey becomes runnable (after 4.1).
+    waves.push({ wave: waveNum, tasks, ...(/\(milestone\)/i.test(lines[i]) ? { milestone: true } : {}) });
   }
   return waves;
 }

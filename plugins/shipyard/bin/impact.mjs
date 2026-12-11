@@ -22,11 +22,11 @@
  * `execution.impact_map: false` turns the whole check off.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, basename } from "node:path";
+import { dirname, join } from "node:path";
 import { atomicWrite, logEvent } from "./_hook_lib.mjs";
-import { parseFrontmatter, parseWaves, sprintStoryIds, sprintStoryList } from "./terminal-gate.mjs";
+import { parseWaves, sprintStoryIds, sprintStoryList } from "./terminal-gate.mjs";
 import { isStoryId } from "./vocab.mjs";
-import { planFile, stepRecords, touchesOverlap, registerPlanProblems } from "./plan-score.mjs";
+import { planFile, stepRecords, touchesOverlap, registerPlanProblems, sprintStarted } from "./plan-score.mjs";
 import { readImpactMap } from "./config-read.mjs";
 
 export const RECORD_BASENAME = ".impact.json";
@@ -42,18 +42,6 @@ export function readImpact(dataDir, opts = {}) {
     const r = JSON.parse(readFileSync(recordPath(dataDir, opts), "utf8"));
     return r && typeof r.stories === "object" && r.stories ? r : { stories: {} };
   } catch { return { stories: {} }; }
-}
-
-/** Has the running sprint started? SPRINT.md says so (`started_at`) or an execute cursor exists. A draft never has. */
-function sprintStarted(dataDir, opts = {}) {
-  const file = planFile(dataDir, opts);
-  if (basename(file) !== "SPRINT.md") return false;
-  const text = readIf(file);
-  if (text) {
-    const started = String(parseFrontmatter(text).started_at ?? "").replace(/#.*$/, "").trim();
-    if (started && started !== "null") return true;
-  }
-  return existsSync(join(dirname(file), "EXECUTE-CURSOR.md"));
 }
 
 /** The steps of the plan that name a story: [{ id, story, touches }]. */

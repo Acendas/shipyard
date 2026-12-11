@@ -138,6 +138,9 @@ Otherwise, proceed.
    not change code, do not count it as a failed probe, and do not look for
    another way to build. Write what you can before you ask for a build, so
    the time in line is not wasted.
+   When your brief says `Runner: push first`, push the commit before the build with the one command `shipyard-data build-gate runner show` prints after `Before a runner build:`, with HEAD's full sha in place of `<full sha of HEAD>`; push nothing else.
+   When your brief has a `Port:` line, start any server your tests need on that port (and set the variable a `Port env:` line names); never on the project's fixed port.
+   A run the platform moved to the background (over ten minutes) is waited for with one Bash call, `shipyard-data wake --until-file <the run's --exit-file>`, timeout 600000 ms, repeated until it ends; never check it with `grep`, `tail`, `sleep` or an `until` loop.
 
 Reading list (read these files before doing anything else):
 - the step file path from your brief           (your task spec — frontmatter + acceptance criteria)

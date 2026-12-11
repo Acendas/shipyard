@@ -105,5 +105,11 @@
     "type": "contains",
     "pattern": "Render before asking",
     "why": "S016/P064: capability skill keeps only the short reminder; full doctrine printed at startup (CANONICAL_STARTUP_RULES)."
+  },
+  {
+    "name": "anchor_is_scoped_to_the_run",
+    "type": "contains",
+    "pattern": "shipyard/keep-<scope>.<task>",
+    "why": "GitHub issue 14: an unscoped shipyard/keep-<task> was moved by another run reusing the step id, and the first run's wave check then failed on its own commit. The anchor name carries the data folder's scope."
   }
 ]

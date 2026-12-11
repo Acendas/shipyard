@@ -265,9 +265,32 @@ export function scoreRisk(dataDir, { base = null, head = null, paths = null, sto
     story,
     step,
     reasons: reasons.sort((a, b) => RANK[b.level] - RANK[a.level]),
+    breakdown: groupReasons(reasons),
+    // finding 46: critical, and the diff's size is the only signal that set it. The level stays (a large
+    // change did carry later defects); the review says so in one line so the owner reads it in context.
+    size_alone: level === "critical" && reasons.filter((r) => r.level === "critical").every((r) => r.signal === "diff_size"),
     harms: harms.map((h) => h.id),
     required_checks: required,
   };
+}
+
+/**
+ * The reasons grouped by signal, highest level first (4.1.1): a payments
+ * project listed `floor:payments` once per file, so the event's 200 characters
+ * and the 12 printed lines held one signal and hid the rest. `sets_level` marks
+ * the signals that decide the level (combined by MAX).
+ */
+export function groupReasons(reasons) {
+  const by = new Map();
+  for (const r of reasons) {
+    const g = by.get(r.signal) ?? { signal: r.signal, level: r.level, count: 0, details: [] };
+    if (RANK[r.level] > RANK[g.level]) g.level = r.level;
+    g.count++;
+    if (g.details.length < 3 && r.detail) g.details.push(r.detail);
+    by.set(r.signal, g);
+  }
+  const top = maxLevel("low", ...reasons.map((r) => r.level));
+  return [...by.values()].sort((a, b) => RANK[b.level] - RANK[a.level] || b.count - a.count).map((g) => ({ ...g, sets_level: g.level === top }));
 }
 
 export function drift(dataDir, { base, head, cwd = null }) {
@@ -382,11 +405,13 @@ export function main(dataDir, args = []) {
       capExceeded = Number.isFinite(cap) && cap > 0 && n >= cap;
       r.cap = { max_critical_per_sprint: cap, critical_so_far: n, exceeded: capExceeded };
     }
-    try { logEvent(dataDir, "risk_scored", { sprint: sprint ?? "", story: r.story ?? "", step: r.step ?? "", level: r.level, review_level: r.review_level, human_gate: r.human_gate, files: r.files, scope: r.scope, base: o.base ?? "", head: o.head ?? "", reasons: r.reasons.map((x) => `${x.signal}=${x.level}`).join(",").slice(0, 200) }); } catch { /* best-effort */ }
+    try { logEvent(dataDir, "risk_scored", { sprint: sprint ?? "", story: r.story ?? "", step: r.step ?? "", level: r.level, review_level: r.review_level, human_gate: r.human_gate, files: r.files, scope: r.scope, ...(r.size_alone ? { size_alone: true } : {}), base: o.base ?? "", head: o.head ?? "", reasons: r.breakdown.map((g) => `${g.signal}=${g.level}${g.count > 1 ? `x${g.count}` : ""}`).join(",").slice(0, 200) }); } catch { /* best-effort */ }
     if (o.json) process.stdout.write(JSON.stringify(r) + "\n");
     else {
-      process.stdout.write(`risk: ${r.level} → review ${r.review_level}${r.human_gate ? ", HUMAN GATE" : ""} (${r.files} files${r.scope === "story" ? ` changed by ${r.story}'s own steps` : ""}; profile ${r.profile})\n`);
-      for (const x of r.reasons.slice(0, 12)) process.stdout.write(`  ${x.level.padEnd(8)} ${x.signal}: ${x.detail}\n`);
+      process.stdout.write(`risk: ${r.level}${r.size_alone ? " (from size alone)" : ""} → review ${r.review_level}${r.human_gate ? ", HUMAN GATE" : ""} (${r.files} files${r.scope === "story" ? ` changed by ${r.story}'s own steps` : ""}; profile ${r.profile})\n`);
+      // One line per signal, the ones that set the level marked: what made it this level, at a glance.
+      for (const g of r.breakdown.slice(0, 12)) process.stdout.write(`  ${g.sets_level ? "▶" : " "} ${g.level.padEnd(8)} ${g.signal}${g.count > 1 ? ` ×${g.count}` : ""}: ${g.details.join("; ")}${g.count > g.details.length ? "; ..." : ""}\n`);
+      if (r.breakdown.length > 12) process.stdout.write(`    ... ${r.breakdown.length - 12} more signal(s): --json lists them all\n`);
       if (r.required_checks.length) process.stdout.write(`required checks: ${r.required_checks.join("; ")}\n`);
     }
     if (capExceeded) {

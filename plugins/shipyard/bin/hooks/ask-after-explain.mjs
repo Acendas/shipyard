@@ -37,6 +37,8 @@ import { noteAvailable } from "./source-ledger.mjs";
 import { stageOf } from "../quick.mjs";
 import { parseFrontmatter } from "../terminal-gate.mjs";
 import { WAKE_COMMAND } from "../wake.mjs";
+import { oldAgents, oldAgentsLines } from "../agents.mjs";
+import { noteAgentTokens } from "../agent-tokens.mjs";
 
 export const HANDED_BACK = "Shipyard: the explanation is shown. Ask the question card now, with nothing written first.";
 const handBack = (e) => (e?.type === "attachment" && e.attachment?.type === "hook_additional_context" && /Stop$/.test(String(e.attachment?.hookEvent ?? "")) && (e.attachment.content ?? []).some((c) => /^Shipyard:/.test(String(c))))
@@ -117,7 +119,7 @@ export function decideUnfinished(dataDir, hookInput) {
   if (entries.slice(since + 1).some((e) => handBack(e) && JSON.stringify(e).includes(UNFINISHED))) return null;
   const asked = topic?.questions?.find((q) => q.status === "asked");
   let owed = null;
-  try { owed = sourcesOwed(dataDir, lock.owed_since ?? lock.started ?? null, readEvents(dataDir, 5000)); } catch { owed = null; }
+  try { owed = sourcesOwed(dataDir, lock.owed_since ?? lock.started ?? null, readEvents(dataDir, 5000), { began: lock.started ?? lock.owed_since ?? null }); } catch { owed = null; }
   return {
     kind: "unfinished",
     reason:
@@ -221,8 +223,13 @@ export function decideExecute(dataDir, hookInput) {
       "When all that is left is waiting (builders, a review, a job on another machine), start your own wake-up before you end the turn: " +
       "one Bash call, `shipyard-data wake`, with run_in_background: true; then end the turn with no message. " +
       "When it ends you are woken: look at what you waited for yourself, a helper that has handed back will not tell you. " +
-      "To stop on purpose: shipyard-data cursor pause execute --note \"<why>\".",
+      "To stop on purpose: shipyard-data cursor pause execute --note \"<why>\"." + oldAgentsNote(dataDir),
   };
+}
+
+/** Agents running past the limit, as a note for the hand-back ("" when none or unreadable). */
+function oldAgentsNote(dataDir) {
+  try { const lines = oldAgentsLines(oldAgents(dataDir)).trim(); return lines ? ` ${lines}` : ""; } catch { return ""; }
 }
 
 /**
@@ -270,6 +277,7 @@ export function decideHelper(hookInput) {
 export function run(hookInput, env) {
   const dataDir = (env && env.SHIPYARD_DATA) || process.env.SHIPYARD_DATA;
   try { noteAvailable(dataDir, hookInput); } catch { /* best-effort: which sources this session can search */ }
+  if (hookInput?.agent_type) { try { noteAgentTokens(dataDir, hookInput); } catch { /* best-effort: the cost estimate's history */ } }
   let v = null;
   try { v = decideHelper(hookInput); } catch { v = null; }
   if (!v && (hookInput?.agent_type || hookInput?.agent_id)) return 0; // a helper's stop: the rules below are the main session's

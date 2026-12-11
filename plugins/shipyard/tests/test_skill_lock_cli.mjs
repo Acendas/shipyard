@@ -15,6 +15,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { recordUnlisted } from "../bin/discuss-questions.mjs";
 
 const PLUGIN_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const CLI = join(PLUGIN_ROOT, "bin", "shipyard-data.mjs");
@@ -765,5 +766,129 @@ test("the .shipyard link is hidden from git by whoever makes it, in the reposito
     assert.equal((readFileSync(join(repo, ".git", "info", "exclude"), "utf8").match(/^\.shipyard$/gm) || []).length, 1, "once");
   } finally {
     p.cleanup();
+  }
+});
+
+// Seen live on 4.1.0: a discussion of one epic was refused its release because an OLD topic, from an earlier
+// discussion of another epic that was paused with a question still waiting, owed its sources record. To get out,
+// the session marked that old topic "skipped", a false record. A discussion answers for what it did itself:
+// the topics it started or worked on since its lock was taken. The old topic keeps its debt for whoever resumes it.
+test("a discussion is held only by the topics it worked on, never by one a paused discussion left behind", () => {
+  const p = makeProject();
+  try {
+    const sleep = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2100); // events carry whole seconds
+    const acquire = (s) => p.run(["lock", "acquire", "discuss", "--skill", "ship-discuss", "--session", s]);
+    const release = (s, ...extra) => p.run(["lock", "release", "discuss", "--skill", "ship-discuss", "--session", s, ...extra]);
+    assert.equal(p.run(["sources", "add", "Design notes", "--holds", "what was decided and why", "--path", "doc/", "--answer", "the design notes folder"]).code, 0);
+
+    // discussion A: epic E001, a question left waiting, paused
+    assert.equal(acquire("sA").code, 0);
+    p.run(["discuss-questions", "start", "--topic", "epic-e001"]);
+    p.run(["discuss-questions", "add", "--question", "Which shops come first?"]); // kept as a draft: it waits
+    let r = release("sA", "--pause");
+    assert.equal(r.code, 0, r.stderr);
+    sleep();
+
+    // discussion B: another epic, its own record written, nothing done to epic-e001
+    assert.equal(acquire("sB").code, 0);
+    assert.ok(JSON.parse(readFileSync(join(p.dataDir, ".active-discuss.json"), "utf8")).owed_since, "the pause rule is unchanged: B carries A's start");
+    p.run(["discuss-questions", "start", "--topic", "epic-e002"]);
+    p.run(["discuss-questions", "sources", "--looked", "Design notes: doc/returns.md, the refund rules"]);
+    r = release("sB");
+    assert.equal(r.code, 0, `B is not held by A's topic: ${r.stderr}`);
+
+    // A's debt was not forgiven: its topic still has no record, and a discussion that resumes it owes it
+    assert.match(p.run(["discuss-questions", "status", "--topic", "epic-e001"]).stdout, /LOOKED AT: not recorded yet/);
+    sleep();
+    assert.equal(acquire("sC").code, 0);
+    p.run(["discuss-questions", "start", "--topic", "epic-e001"]);
+    r = release("sC");
+    assert.equal(r.code, 3, "resuming the old topic makes its record this discussion's");
+    assert.match(r.stderr, /topic epic-e001/);
+  } finally {
+    p.cleanup();
+  }
+});
+
+// Review 411 finding 3: `lock release --pause` kept the question list's `current`, so the next discussion's free
+// card was recorded on the paused topic, `discuss_card_unlisted topic=<old>` made it "touched", and the release was
+// held by the old topic's sources again (the deadlock 4.1.0 removed). The pause clears `current` through the one
+// writer `discuss-questions pause` uses, and an unlisted card alone does not make a topic this discussion's.
+test("a paused discussion's topic is not current afterwards, and a stray card on it does not hold the next discussion", () => {
+  const p = makeProject();
+  try {
+    const acquire = (s) => p.run(["lock", "acquire", "discuss", "--skill", "ship-discuss", "--session", s]);
+    const release = (s, ...extra) => p.run(["lock", "release", "discuss", "--skill", "ship-discuss", "--session", s, ...extra]);
+    assert.equal(p.run(["sources", "add", "Design notes", "--holds", "what was decided and why", "--path", "doc/", "--answer", "the design notes folder"]).code, 0);
+    // 1. discussion A: topic T with a question waiting, released with --pause and no `discuss-questions pause`
+    assert.equal(acquire("sA").code, 0);
+    p.run(["discuss-questions", "start", "--topic", "epic-e001"]);
+    p.run(["discuss-questions", "add", "--question", "Which shops come first?"]);
+    assert.equal(release("sA", "--pause").code, 0);
+    const state = () => JSON.parse(readFileSync(join(p.dataDir, ".discuss-questions.json"), "utf8"));
+    assert.equal(state().current, null, "the pause leaves no topic current");
+    assert.ok(state().topics["epic-e001"].questions.length, "the waiting question is kept");
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2100);
+    // 2. discussion B on another epic: a free card has no current topic to land on
+    assert.equal(acquire("sB").code, 0);
+    assert.equal(recordUnlisted(p.dataDir, { question: "Is the returns page in scope?", options: [{ label: "Yes" }] }), null);
+    //    and even a `discuss_card_unlisted` naming T (a card recorded before the fix) does not make T B's
+    assert.equal(p.run(["events", "emit", "discuss_card_unlisted", "topic=epic-e001", "question=Q2"]).code, 0);
+    // 3. B's release is not held by T's sources
+    const r = release("sB");
+    assert.equal(r.code, 0, `B is not held by the paused topic: ${r.stderr}`);
+  } finally {
+    p.cleanup();
+  }
+});
+
+// Review 411 finding 11: the sources record a paused discussion made for its own topic was read as this
+// discussion's record, so a discussion that wrote specs and recorded nothing owed nothing.
+test("a paused discussion's sources record does not answer for the next discussion's own writing", () => {
+  const p = makeProject();
+  try {
+    const acquire = (s) => p.run(["lock", "acquire", "discuss", "--skill", "ship-discuss", "--session", s]);
+    const release = (s, ...extra) => p.run(["lock", "release", "discuss", "--skill", "ship-discuss", "--session", s, ...extra]);
+    assert.equal(p.run(["sources", "add", "Design notes", "--holds", "what was decided and why", "--path", "doc/", "--answer", "the design notes folder"]).code, 0);
+    assert.equal(acquire("sA").code, 0);
+    p.run(["discuss-questions", "start", "--topic", "epic-e001"]);
+    p.run(["discuss-questions", "sources", "--looked", "Design notes: doc/returns.md, the refund rules"]);
+    p.run(["discuss-questions", "add", "--question", "Which shops come first?"]);
+    assert.equal(release("sA", "--pause").code, 0);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2100);
+    assert.equal(acquire("sB").code, 0);
+    assert.equal(p.run(["story", "add", "--title", "Gift cards at the till"]).code, 0); // B writes a spec, no list, no record
+    const r = release("sB");
+    assert.equal(r.code, 3, "B's own writing owes its own record");
+    assert.match(r.stderr, /has not said where its research looked/);
+  } finally {
+    p.cleanup();
+  }
+});
+
+test("what a paused discussion wrote under its topic stays that topic's debt; a write with no topic is still carried to the next discussion", () => {
+  for (const withTopic of [true, false]) {
+    const p = makeProject();
+    try {
+      const acquire = (s) => p.run(["lock", "acquire", "discuss", "--skill", "ship-discuss", "--session", s]);
+      const release = (s, ...extra) => p.run(["lock", "release", "discuss", "--skill", "ship-discuss", "--session", s, ...extra]);
+      assert.equal(p.run(["sources", "add", "Design notes", "--holds", "what was decided and why", "--path", "doc/", "--answer", "the design notes folder"]).code, 0);
+      assert.equal(acquire("sA").code, 0);
+      const story = /S\d+/.exec(p.run(["story", "add", "--title", "Returns page ready for the first pilot shop"]).stdout)[0];
+      if (withTopic) {
+        p.run(["discuss-questions", "start", "--topic", "epic-e001", "--story", story]);
+        p.run(["discuss-questions", "add", "--question", "Which shops come first?"]);
+      } else {
+        assert.equal(p.run(["discuss-queue", "start", "--items", story]).code, 0); // something open, no question list
+      }
+      assert.equal(release("sA", "--pause").code, 0);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2100);
+      assert.equal(acquire("sB").code, 0);
+      const r = release("sB");
+      if (withTopic) assert.equal(r.code, 0, `the story is epic-e001's debt, not this discussion's: ${r.stderr}`);
+      else { assert.equal(r.code, 3, "with no topic to hold it, the paused discussion's write is carried (no bypass by not opening a topic)"); assert.match(r.stderr, /has not said where its research looked/); }
+    } finally {
+      p.cleanup();
+    }
   }
 });

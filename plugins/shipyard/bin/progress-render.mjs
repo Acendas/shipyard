@@ -43,6 +43,12 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { getDataDir, ShipyardResolverError } from "./shipyard-resolver.mjs";
 import { displayIds, showId } from "./display-id.mjs";
+import { patchBudget, budgetLine } from "./patch-budget.mjs";
+
+/** One line under the fix steps once they pass the plan's budget ([] otherwise or unreadable). */
+function overBudget(dataDir) {
+  try { const b = patchBudget(dataDir); return b && b.cap !== Infinity && b.used > b.cap ? [``, budgetLine(b)] : []; } catch { return []; }
+}
 
 function readSprintFrontmatter(dataDir) {
   const path = join(dataDir, "sprints", "current", "SPRINT.md");
@@ -256,6 +262,7 @@ export function renderProgress(dataDir) {
     ``,
     `## Patch Tasks (added during sprint)`,
     renderTable(patchRows, ["Task", "Patches", "Reason"]).trimEnd(),
+    ...overBudget(dataDir),
     ``,
     `## Session Log`,
     sessionLog.length === 0 ? "_No events yet._" : sessionLog.join("\n"),

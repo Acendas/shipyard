@@ -116,7 +116,7 @@ Invariants 2 and 6 share the `verify-wave-integrated` primitive — run it once 
 
 **Verdicts.**
 
-- **PASS** — `verify-wave-integrated` exits 0 (or vacuously passes because the worktrees were already torn down past a recorded `wave_integration_verified` event) AND `check-dirty-worktrees` is empty AND (isolation off) `check-dirty-tree` is empty.
+- **PASS** — `verify-wave-integrated` exits 0 (or vacuously passes because the worktrees were already torn down past a recorded `wave_integration_verified` event) AND `check-dirty-worktrees` is empty AND (isolation off) `check-dirty-tree` is empty. `check-dirty-tree` exit 3 (the tree could not be read) is a FAIL, never a pass.
 - **RECOVERABLE** — uncommitted state matching a recognized salvage pattern (next session's Step 0 worktree-salvage handles it). Recovery: emit `wave_check_worktree_leftover` and proceed; the next session recovers.
 - **ESCALATE** — an un-integrated worktree branch (Check A fail), or uncommitted state that looks like in-flight work rather than stale salvage. Halt and surface.
 

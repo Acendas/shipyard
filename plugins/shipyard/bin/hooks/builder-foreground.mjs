@@ -30,6 +30,7 @@ import { normalizeStage } from "../pipeline-stages.mjs";
 import { parseFrontmatter } from "../terminal-gate.mjs";
 import { LOCK_FILES } from "../skill-lock.mjs";
 import { heldSkill } from "./agent-ledger.mjs";
+import { PUSH_FLAGS, pushesOnlyRunner, readRunnerAllow, whereOk } from "../runner-push.mjs";
 
 export const BUILDER_FOREGROUND = "Shipyard: a builder runs its commands in the foreground. Run this again without run_in_background (set a timeout of up to 600000 ms if it is slow). A command left in the background keeps this agent listed after it returns, and a builder has no tool to wait for it or stop it. If it cannot finish in ten minutes it is not this step's command: run the narrower one (the step's own tests), and say so in your return.";
 
@@ -61,6 +62,16 @@ export const PUSH_HELD = "Shipyard does not push unless you said it may. To allo
 export const PUSH_HELD_HOW = "This command was not run. Do not try it another way. Tell the person in one line that the work stays local, and that they can allow it with shipyard-data deliver allow --mode pr --answer \"<their words>\". Then carry on with the rest of the work.";
 /** Delivery is on, but this push is not of a branch deliver cut: the owner allowed the story branches, nothing else. */
 export const PUSH_ONLY_CUT_HOW = "This command was not run. The owner allowed the branches deliver cut (shipyard-data deliver status lists them), nothing else: no other branch, no tag, no deletion, no --all, --mirror or --force. Push them by name from the project's folder: git push -u <remote> <branch> the first time, git push --force-with-lease <remote> <branch> [<branch> ...] after a re-cut (shipyard-data deliver next prints the exact command). Do not try another way; if another push is needed, say so to the person in one line and carry on.";
+
+/** The runner's go is on record, but the remote now points elsewhere, or the push runs from another repository (review 413 #3). */
+export const RUNNER_PLACE_HOW = "This command was not run. The owner's go for runner pushes names a remote as it pointed then, from this project's repository. Now the remote's push URL differs, or this checkout is another repository, or it cannot be read. Do not try another way. Tell the person in one line; if they still want builds to fetch code there, they record it again with shipyard-data build-gate runner allow --remote <name> --answer \"<their words>\".";
+
+/** A runner push that the go covers except for the two flags that keep git config from adding refs (review 413 #2). */
+export const RUNNER_FLAGS_HOW = `This command was not run. A runner push must carry ${PUSH_FLAGS}, so git config cannot add tags or submodule pushes the owner never allowed. Run the exact command shipyard-data build-gate runner show prints after "Before a runner build:", with HEAD's full sha in place of <full sha of HEAD>.`;
+
+/** Variables that swap in another git config or repository for the command on the same line (review 413 #3). */
+const GIT_ENV_RE = /^(GIT_[A-Za-z0-9_]*|HOME|XDG_CONFIG_HOME)=/;
+const GIT_ENV_NAME = /^(GIT_[A-Za-z0-9_]*|HOME|XDG_CONFIG_HOME)$/;
 
 // Both builder agents (4.1): the unit writer runs even less than the full builder, so every rule here holds for it too.
 const isBuilder = (hookInput) => /(^|:)shipyard-(disciplined-builder|unit-writer)$/.test(String(hookInput?.agent_type ?? ""));
@@ -124,6 +135,15 @@ function commandWords(seg) {
     i++;
     while (i < w.length && (w[i].startsWith("-") || isAssign(w[i]))) {
       const opt = w[i].split("=")[0];
+      // `env -S "<words>"` runs the words as a command line (review 413 #8): opened like `sh -c`.
+      if (p === "env" && (opt === "-S" || opt === "--split-string" || /^-S./.test(w[i]))) {
+        const val = w[i].includes("=") ? w[i].slice(w[i].indexOf("=") + 1) : /^-S./.test(w[i]) ? w[i].slice(2) : (w[i + 1] ?? "");
+        const rest = w.slice(w[i].includes("=") || /^-S./.test(w[i]) ? i + 1 : i + 2);
+        const out = [];
+        out.splitString = [val, ...rest].join(" ");
+        out.fromStdin = fromStdin;
+        return out;
+      }
       i += PREFIX_VALUE[p]?.has(opt) && !w[i].includes("=") ? 2 : 1;
     }
     if (PREFIX_POSITIONAL.has(p) && i < w.length) i++;
@@ -171,32 +191,63 @@ const isDryRun = (args) => args.some((t) => t === "--dry-run" || (/^-[a-zA-Z]+$/
  * or a commit message that names a push is not one. `sh -c`, `fish -c` and
  * `eval` are opened, a few levels deep.
  */
-export function outboundCommands(command, depth = 0) {
+export function outboundCommands(command, depth = 0, opts = {}) {
   const out = [];
   for (const seg of segments(command)) {
     const w = commandWords(seg);
+    if (w.splitString != null) {
+      if (depth < MAX_DEPTH) out.push(...outboundCommands(w.splitString, depth + 1, opts));
+      else out.push({ kind: "push", args: null });
+      continue;
+    }
     if (!w.length) continue;
     const tool = baseName(w[0]);
     if (SHELLS.has(tool)) {
       const c = w.findIndex((t, k) => k > 0 && /^-[a-z]*c$/.test(t));
       if (c !== -1 && w[c + 1] != null) {
-        if (depth < MAX_DEPTH) out.push(...outboundCommands(w[c + 1], depth + 1));
+        if (depth < MAX_DEPTH) out.push(...outboundCommands(w[c + 1], depth + 1, opts));
         else out.push({ kind: "push", args: null }); // too deep to read: counted, and refused, as a push
       }
       continue;
     }
     if (tool === "eval") {
-      if (depth < MAX_DEPTH) out.push(...outboundCommands(w.slice(1).join(" "), depth + 1));
+      if (depth < MAX_DEPTH) out.push(...outboundCommands(w.slice(1).join(" "), depth + 1, opts));
       else out.push({ kind: "push", args: null });
       continue;
     }
     const p = plain(w, 1);
     if (tool === "git") {
       const sub = gitSub(w);
+      const at = w.findIndex((t, k) => k > 0 && t === sub);
+      const own = w.slice(1, at === -1 ? w.length : at);
+      // git's own options before `push` (`-c remote.x.pushurl=...`) and GIT_* / HOME / XDG_CONFIG_HOME
+      // variables can send it elsewhere: noted, so the runner's go (which names one remote) never covers them.
+      const gitOpts = own.some((t) => t.startsWith("-"));
+      const gitEnv = seg.some((t) => GIT_ENV_RE.test(t));
       if (sub === "push") {
         const args = w.fromStdin ? null : pushArgs(w);
-        if (!(args && isDryRun(args))) out.push({ kind: "push", args });
-      } else if (sub === "subtree" && p.includes("push")) out.push({ kind: "push", args: null });
+        if (!(args && isDryRun(args))) out.push({ kind: "push", args, gitOpts, gitEnv });
+      } else if (sub === "send-pack") out.push({ kind: "push", args: null }); // the plumbing under push (review 413 #8)
+      else if (sub === "subtree" && p.includes("push")) out.push({ kind: "push", args: null });
+      else if (sub && !GIT_BUILTINS.has(sub)) {
+        // Not a git command: an alias (review 413 #8). One defined on this line (`-c alias.x=push`,
+        // `GIT_CONFIG_*`, another HOME) cannot be read here, so it counts as a push; one in the
+        // repository's config is read once per call (local, read-only) and judged by what it runs.
+        const lineAlias = own.some((t, k) => (t === "-c" && /^alias\./i.test(own[k + 1] ?? "")) || /^-calias\./i.test(t) || /^--config-env=alias\./i.test(t));
+        if (lineAlias || gitEnv) out.push({ kind: "push", args: null });
+        else {
+          const val = aliasOf(sub, opts.cwd);
+          if (val === undefined) out.push({ kind: "push", args: null }); // config unreadable: the safe side
+          else if (val !== null) {
+            const v = val.trim();
+            if (v.startsWith("!")) {
+              if (depth < MAX_DEPTH) out.push(...outboundCommands(`${v.slice(1)} ${w.slice(at + 1).join(" ")}`, depth + 1, opts));
+              else out.push({ kind: "push", args: null });
+            } else if (depth < MAX_DEPTH) out.push(...outboundCommands(`git ${v} ${w.slice(at + 1).join(" ")}`, depth + 1, opts));
+            else out.push({ kind: "push", args: null });
+          }
+        }
+      }
     } else if (tool === "gh" && p[0] === "pr" && (p[1] === "create" || p[1] === "new")) out.push({ kind: "pr", args: null });
     else if (tool === "glab" && p[0] === "mr" && (p[1] === "create" || p[1] === "new")) out.push({ kind: "pr", args: null });
     else if (tool === "az" && p[0] === "repos" && p[1] === "pr" && p[2] === "create") out.push({ kind: "pr", args: null });
@@ -205,9 +256,44 @@ export function outboundCommands(command, depth = 0) {
   return out;
 }
 
+/**
+ * git's own commands: an alias never shadows one, so they need no config
+ * read. Anything else after `git` may be an alias (review 413 #8).
+ */
+const GIT_BUILTINS = new Set(("add am annotate apply archive bisect blame branch bundle cat-file check-attr check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick citool clean clone column commit commit-graph commit-tree config count-objects credential describe diagnose diff diff-files diff-index diff-tree difftool fast-export fast-import fetch fetch-pack filter-branch fmt-merge-msg for-each-ref for-each-repo format-patch fsck gc get-tar-commit-id grep gui hash-object help hook index-pack init instaweb interpret-trailers log ls-files ls-remote ls-tree mailinfo mailsplit maintenance merge merge-base merge-file merge-index merge-tree mergetool mktag mktree multi-pack-index mv name-rev notes pack-objects pack-redundant pack-refs patch-id prune prune-packed pull push range-diff read-tree rebase reflog remote repack replace replay request-pull rerere reset restore rev-list rev-parse revert rm send-email send-pack shortlog show show-branch show-index show-ref sparse-checkout stage stash status stripspace submodule subtree switch symbolic-ref tag unpack-file unpack-objects update-index update-ref update-server-info var verify-commit verify-pack verify-tag version whatchanged worktree write-tree lfs").split(" "));
+
+/** Aliases of one checkout, read once per process: `git config --get-regexp ^alias\.` (local, read-only, bounded). */
+const ALIAS_CACHE = new Map();
+const MAX_ALIAS_BYTES = 64 * 1024;
+/** The alias's value, null when there is no such alias, undefined when the config cannot be read. */
+export function aliasOf(name, cwd = process.cwd()) {
+  const key = String(cwd || process.cwd());
+  let map = ALIAS_CACHE.get(key);
+  if (map === undefined) {
+    try {
+      const outText = execFileSync("git", ["config", "--get-regexp", "^alias\\."], { cwd: key, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3000, maxBuffer: MAX_ALIAS_BYTES });
+      map = parseAliases(outText);
+    } catch (e) {
+      // exit 1 with no output: no alias is set. Anything else: unreadable.
+      map = e?.status === 1 && !String(e?.stdout ?? "").trim() ? new Map() : null;
+    }
+    ALIAS_CACHE.set(key, map);
+  }
+  if (map === null) return undefined;
+  return map.has(String(name).toLowerCase()) ? map.get(String(name).toLowerCase()) : null;
+}
+function parseAliases(text) {
+  const m = new Map();
+  for (const line of String(text).split("\n")) {
+    const k = line.match(/^alias\.(\S+)\s?(.*)$/i);
+    if (k) m.set(k[1].toLowerCase(), k[2]);
+  }
+  return m;
+}
+
 /** What a command line sends out: "pr" when any part opens a pull request, else "push", else null. */
-export function outboundKind(command) {
-  const all = outboundCommands(command);
+export function outboundKind(command, cwd) {
+  const all = outboundCommands(command, 0, { cwd });
   if (!all.length) return null;
   return all.some((c) => c.kind === "pr") ? "pr" : "push";
 }
@@ -300,15 +386,17 @@ export function deliverMode(dataDir) {
 }
 
 /**
- * Rule B, for any session: a deny verdict, or null. While delivery is on, only
- * the branches deliver cut may go out, each push in the line checked (`a && b`,
- * `sh -c`); `branches` opens no pull request. The reason line is the same calm
- * one; what to do differs and goes unseen.
+ * Rule B, for any session: a deny verdict, null, or `{ allow: true }` (logged,
+ * not denied). Each push in the line (`a && b`, `sh -c`) is judged on its own:
+ * a scratch ref the owner allowed for the runner (`build-gate runner allow`),
+ * else, while delivery is on, a branch deliver cut; anything else is refused.
+ * `branches` opens no pull request. The reason line is the same calm one; what
+ * to do differs and goes unseen.
  */
 export function decidePush(hookInput, dataDir) {
   if (hookInput?.tool_name !== "Bash" || !dataDir) return null;
   const command = String(hookInput?.tool_input?.command ?? "");
-  const sends = outboundCommands(command);
+  const sends = outboundCommands(command, 0, { cwd: String(hookInput?.cwd ?? "") || process.cwd() });
   if (!sends.length) return null;
   const kind = sends.some((c) => c.kind === "pr") ? "pr" : "push";
   let skill = null;
@@ -316,13 +404,39 @@ export function decidePush(hookInput, dataDir) {
   if (!skill && lockUnreadable(dataDir)) skill = "unknown (unreadable lock)";
   if (!skill) return null; // outside a Shipyard command this is none of its business
   const mode = deliverMode(dataDir);
-  if (mode === "off" || (mode === "branches" && kind === "pr")) return { reason: PUSH_HELD, context: PUSH_HELD_HOW, event: "push_refused", extra: { kind, mode, skill } };
-  const cut = cutBranches(dataDir);
+  if (kind === "pr" && mode !== "pr") return { reason: PUSH_HELD, context: PUSH_HELD_HOW, event: "push_refused", extra: { kind, mode, skill } };
   const changesDir = segments(command).some((seg) => ["cd", "pushd", "popd"].includes(baseName(seg.filter((t) => !isAssign(t))[0] ?? "")));
   const cwd = String(hookInput?.cwd ?? "") || process.cwd();
-  const pushes = sends.filter((c) => c.kind === "push");
-  if (pushes.every((c) => pushesOnlyCut(c.args, cut, { cwd, changesDir }))) return null;
-  return { reason: PUSH_HELD, context: PUSH_ONLY_CUT_HOW, event: "push_refused", extra: { kind: "push", mode, skill, why: "not_a_cut_branch" } };
+  // The runner's go (runner-push.mjs): scratch refs under one prefix on one remote, so the project's
+  // build host can fetch the code. Each push in the line is judged on its own: covered by that go,
+  // or by a branch deliver cut, or refused. It never opens a pull request and never covers a branch.
+  const runner = readRunnerAllow(dataDir);
+  // Another command in the same line can point the remote elsewhere (`git remote set-url`, `git config`,
+  // `export GIT_DIR=...`, a bare `GIT_X=...`): then the go is not judged and the push falls to the rules below.
+  const rewires = runner ? segments(command).some((seg) => {
+    const w = commandWords(seg);
+    if (!w.length) return seg.some((t) => GIT_ENV_RE.test(t));
+    const tool = baseName(w[0]);
+    if (tool === "git") return ["remote", "config"].includes(gitSub(w));
+    return ["export", "set", "setenv", "declare", "typeset", "local", "set-variable"].includes(tool) && seg.some((t) => GIT_ENV_RE.test(t) || GIT_ENV_NAME.test(t));
+  }) : false;
+  const viaRunner = [];
+  let cut = null;
+  let placeOk;
+  for (const c of sends.filter((x) => x.kind === "push")) {
+    const refs = runner && !rewires ? pushesOnlyRunner(c, runner, { dataDir, changesDir }) : null;
+    // Covered by the words; the remote must still point where it did at the go, from this repository (review 413 #3).
+    if (refs && !(placeOk ??= whereOk(runner, cwd))) return { reason: PUSH_HELD, context: RUNNER_PLACE_HOW, event: "push_refused", extra: { kind: "push", mode, skill, why: "runner_place_changed" } };
+    if (!refs && runner && !rewires && pushesOnlyRunner({ ...c, args: [...PUSH_FLAGS.split(" "), ...(c.args ?? [])] }, runner, { dataDir, changesDir })) {
+      return { reason: PUSH_HELD, context: RUNNER_FLAGS_HOW, event: "push_refused", extra: { kind: "push", mode, skill, why: "runner_flags_missing" } };
+    }
+    if (refs) { viaRunner.push({ refs, deleted: c.args.some((t) => t === "--delete" || /^-[fqvd]*d[fqvd]*$/.test(t) || /^\+?:/.test(t)) }); continue; }
+    if (mode === "off") return { reason: PUSH_HELD, context: PUSH_HELD_HOW, event: "push_refused", extra: { kind, mode, skill, ...(runner ? { why: "outside_runner_prefix" } : {}) } };
+    cut ??= cutBranches(dataDir);
+    if (!pushesOnlyCut(c.args, cut, { cwd, changesDir })) return { reason: PUSH_HELD, context: PUSH_ONLY_CUT_HOW, event: "push_refused", extra: { kind: "push", mode, skill, why: "not_a_cut_branch" } };
+  }
+  if (viaRunner.length) return { allow: true, event: "runner_push_let_through", extra: { remote: runner.remote, refs: viaRunner.flatMap((v) => v.refs).slice(0, 20).join(" "), deleted: viaRunner.every((v) => v.deleted), skill } };
+  return null;
 }
 
 /**
@@ -342,10 +456,18 @@ export function decideDeferred(hookInput, dataDir, sigs, { fullyDeferred = sprin
 /** A deny verdict, or null. */
 export function decide(hookInput, dataDir = null, opts = {}) {
   if (hookInput?.tool_name !== "Bash") return null;
+  let let_through = null;
   if (dataDir) {
     const push = decidePush(hookInput, dataDir);
-    if (push) return push;
+    if (push && !push.allow) return push;
+    let_through = push;
   }
+  const v = decideBuilder(hookInput, dataDir, opts);
+  return v ?? let_through;
+}
+
+/** The builder's own rules: a deny verdict, or null. */
+function decideBuilder(hookInput, dataDir, opts) {
   if (!isBuilder(hookInput)) return null;
   const cfg = dataDir ? readGateConfig(dataDir) : null;
   const sigs = cfg ? heavySignatures(cfg.commands) : new Set();
@@ -370,6 +492,10 @@ export function run(hookInput, env) {
   const dataDir = (env && env.SHIPYARD_DATA) || process.env.SHIPYARD_DATA;
   try { v = decide(hookInput, dataDir); } catch { v = null; }
   if (!v) return 0;
+  if (v.allow) {
+    try { if (dataDir) logEvent(dataDir, v.event, v.extra ?? {}); } catch { /* best-effort */ }
+    return 0;
+  }
   try { if (dataDir) logEvent(dataDir, v.event, { agent: String(hookInput.agent_id ?? "").slice(0, 40), command: String(hookInput.tool_input?.command ?? "").replace(/\s+/g, " ").slice(0, 120), ...(v.extra ?? {}) }); } catch { /* best-effort */ }
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: v.reason, ...(v.context ? { additionalContext: v.context } : {}) } }));
   return 0;

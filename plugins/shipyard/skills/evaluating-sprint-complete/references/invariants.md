@@ -83,7 +83,7 @@ shipyard-context check-dirty-tree
 # isolation-off only: porcelain of the main working tree, empty if clean
 ```
 
-**Verdict.** PASS = no leftover worktrees, all leftover worktrees clean, AND (isolation off) the main working tree is clean. FAIL = one or more dirty.
+**Verdict.** PASS = no leftover worktrees, all leftover worktrees clean, AND (isolation off) the main working tree is clean. FAIL = one or more dirty, or `check-dirty-tree` exit 3 (the tree could not be read).
 
 ## Invariant 7 — Code-review scanners report no must-fix findings
 
@@ -122,7 +122,7 @@ Filter the first by `feature`, `probe_type=demo`, `exit_code=0`; the second by `
 
 ## Invariant 9 — Every story carries a settled per-story review (F028)
 
-**What it checks.** With `execution.story_review: true` (default), each story SPRINT.md names has a `story_reviewed` event in this sprint with `verdict=approve`, or `verdict=changes` followed by a `story_review_dispositioned` event (the findings went to patch steps, a bug story, needs-attention, or an explicitly accepted gap). The review ran at the wave boundary where the story's last step merged (`/ship-execute` Step 4 item 3b), so the sprint-level review does not repeat it. SKIPPED when `execution.story_review` is `false`.
+**What it checks.** With `execution.story_review: true` (default), each story SPRINT.md names has a `story_reviewed` event in this sprint with `verdict=approve`, or `verdict=changes` followed by a `story_review_dispositioned` event (the findings went to fix steps filed with `sprint fix-step add`, a bug story, needs-attention, or an explicitly accepted gap). The review ran at the wave boundary where the story's last step merged (`/ship-execute` Step 4 item 3b), so the sprint-level review does not repeat it. SKIPPED when `execution.story_review` is `false`.
 
 **Primitive.**
 

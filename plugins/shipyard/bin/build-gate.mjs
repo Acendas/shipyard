@@ -32,15 +32,29 @@
  * Why the runner lane is gated too: a tool call ends after ten minutes. A run
  * parked in the remote host's own queue would be killed while waiting.
  *
+ * Shared fixed resources (after 4.1): a port, an emulator, a database that two
+ * runs cannot use at once. Memory can fit two test runs that both bind one
+ * port, and a test can then reach another builder's server (a false green).
+ * A run that uses a resource waits while another run holds it, whatever room
+ * there is. Where the names come from:
+ *   - `execution.exclusive_resources: [port:3000, emulator]` declares them; a
+ *     configured test or build command holds all of them, unless
+ *   - `command_resources:` (a block beside `test_commands:`, one tier per line,
+ *     `e2e: [emulator]`) names what that tier holds;
+ *   - a step's own command holds its step file's `uses_resources:`, and
+ *     `shipyard-logcap run --uses <name>` adds names for one run.
+ * No configuration: nothing holds a resource and nothing changes.
+ *
  * State: <data>/.build-gate.json, CLI-owned, written under a lockfile.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus, freemem, loadavg, platform, totalmem } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { logEvent, withLockfile } from "./_hook_lib.mjs";
 import { homeOf } from "./shipyard-resolver.mjs";
+import { parseFrontmatterList, splitItems } from "./frontmatter-list.mjs";
 
 export const QUEUED_EXIT = 75;
 export const RUNNER_UNAVAILABLE_EXIT = 69;
@@ -91,16 +105,51 @@ function blockEntries(fm, block) {
   return out;
 }
 
+/** `[a, b]` or `a, b` as a list of names. */
+export const nameList = (raw) => splitItems(String(raw ?? "").trim().replace(/^\[|\]$/g, "")).map((x) => x.trim()).filter(Boolean);
+
 export function readGateConfig(dataDir) {
   const fm = frontmatter(dataDir);
   const ex = blockEntries(fm, "execution");
   const n = Number(ex.build_slots);
+  const tiers = { ...blockEntries(fm, "build_commands"), ...blockEntries(fm, "test_commands") };
   return {
     enabled: String(ex.build_gate ?? "").toLowerCase() !== "false",
     slots: ex.build_slots && Number.isInteger(n) && n >= 1 ? n : null,
     runner: (ex.runner_command ?? "").trim() ? ex.runner_command.trim().split(/\s+/) : null,
     commands: [...Object.values(blockEntries(fm, "test_commands")), ...Object.values(blockEntries(fm, "build_commands"))].filter(Boolean),
+    tiers: Object.fromEntries(Object.entries(tiers).filter(([, v]) => v)),
+    exclusive: nameList(ex.exclusive_resources),
+    tierUses: Object.fromEntries(Object.entries(blockEntries(fm, "command_resources")).map(([k, v]) => [k, nameList(v)])),
   };
+}
+
+const words = (x) => String(x).trim().split(/\s+/).filter(Boolean);
+
+/**
+ * The resources a run holds: a configured tier's (its `command_resources:` line, else every
+ * `exclusive_resources` name), plus the names given for this run. A command that is not a
+ * configured tier holds only what it is given. Sorted, without repeats.
+ */
+export function resourcesFor(cfg, argv, extra = []) {
+  const out = new Set(extra.map((x) => String(x).trim()).filter(Boolean));
+  const run = words(argv.join(" "));
+  for (const [tier, command] of Object.entries(cfg.tiers ?? {})) {
+    const c = words(command);
+    if (!c.length || c.length > run.length || c.some((w, i) => run[i] !== w)) continue;
+    for (const r of cfg.tierUses?.[tier] ?? cfg.exclusive ?? []) out.add(r);
+  }
+  return [...out].sort();
+}
+
+/** A step file's `uses_resources:` (the step named by a capture name such as `P026-probe-1`). [] when none or unreadable. */
+export function stepResources(dataDir, step) {
+  if (!dataDir || !step) return [];
+  try {
+    const dir = join(dataDir, "spec", "steps");
+    const file = readdirSync(dir).find((n) => n === `${step}.md` || n.startsWith(`${step}-`));
+    return file ? parseFrontmatterList(readFileSync(join(dir, file), "utf8"), "uses_resources").items : [];
+  } catch { return []; }
 }
 
 // ─── Which commands are builds ─────────────────────────────────────────────
@@ -189,7 +238,7 @@ export function isHeavyArgv(argv, sigs, cwd = process.cwd()) {
  * another machine, because the text inside named the build tool. Text is not a
  * command.
  */
-export function segments(command) {
+export function segments(command, depth = 0) {
   const s = String(command);
   const out = [];
   let words = [], word = "", has = false, quote = null, from = 0;
@@ -202,6 +251,17 @@ export function segments(command) {
     if (quote) {
       if (c === quote) quote = null;
       else if (c === "\\" && quote === '"' && i + 1 < s.length) { word += s[i + 1]; i++; }
+      else if (quote === '"' && ((c === "$" && s[i + 1] === "(") || c === "`")) {
+        // Inside double quotes the shell still runs `$(...)` and backticks (review 413 #8): what they
+        // run is a command of its own. Single quotes and here-documents stay text (the 4.0.6 rule).
+        const end = c === "`" ? closeBacktick(s, i + 1) : closeParen(s, i + 2);
+        const inner = s.slice(c === "`" ? i + 1 : i + 2, end);
+        // The word keeps the text as written (a refspec built with `$(...)` is still not a plain sha).
+        word += s.slice(i, Math.min(end + 1, s.length));
+        if (depth < 4) for (const seg of segments(inner, depth + 1)) out.push(seg);
+        else out.push(Object.assign(["sh", "-c", inner], { raw: inner })); // too deep to cut here: opened, and judged, as a shell
+        i = end + 1; continue;
+      }
       else word += c;
       i++; continue;
     }
@@ -235,6 +295,28 @@ export function segments(command) {
   }
   endSeg();
   return out;
+}
+
+/** Index of the `)` that closes a `$(` whose body starts at `from` (quotes inside skipped), or the end. */
+function closeParen(s, from) {
+  let d = 1, q = null;
+  for (let j = from; j < s.length; j++) {
+    const c = s[j];
+    if (q) { if (c === q) q = null; else if (c === "\\" && q === '"') j++; continue; }
+    if (c === "\\") { j++; continue; }
+    if (c === "'" || c === '"') { q = c; continue; }
+    if (c === "(") d++;
+    else if (c === ")" && --d === 0) return j;
+  }
+  return s.length;
+}
+/** Index of the backtick that closes one opened before `from`, or the end. */
+function closeBacktick(s, from) {
+  for (let j = from; j < s.length; j++) {
+    if (s[j] === "\\") { j++; continue; }
+    if (s[j] === "`") return j;
+  }
+  return s.length;
 }
 
 /**
@@ -359,10 +441,24 @@ export function localLimit(state, cfg, m) {
  */
 export function decide(state, ticket, cfg, m) {
   const lane = ticket.lane;
-  const line = state.queue.filter((q) => q.lane === lane).sort((a, b) => (Number(b.first) - Number(a.first)) || (a.at - b.at));
+  // A resource is held across both lanes: one run at a time uses it, wherever it runs.
+  const heldBy = (t) => { for (const r of t.uses ?? []) { const h = state.holders.find((x) => (x.uses ?? []).includes(r)); if (h) return { r, h }; } return null; };
+  const before = (a, b) => (Number(b.first) - Number(a.first)) || (a.at - b.at);
+  // The line for build room: a ticket that waits for a resource keeps no one else waiting, and a run held
+  // only for a resource needs no room, so neither stands in it.
+  const line = state.queue.filter((q) => q.lane === lane && (q.key === ticket.key || (!q.light && !heldBy(q)))).sort(before);
   const place = line.findIndex((q) => q.key === ticket.key);
-  const running = state.holders.filter((h) => h.lane === lane).length;
+  // A run that is not the build tool (held only for a resource) takes no build slot.
+  const running = state.holders.filter((h) => h.lane === lane && !h.light).length;
   const wait = (why) => ({ go: false, place: place + 1, of: line.length, running, why });
+  const busy = heldBy(ticket);
+  if (busy) return { ...wait(`waiting for ${busy.r}: ${busy.h.name || "another run"} uses it`), resource: busy.r };
+  // A free resource goes to the run that asked for it first.
+  for (const r of ticket.uses ?? []) {
+    const ahead = state.queue.filter((q) => q.key !== ticket.key && (q.uses ?? []).includes(r) && before(q, ticket) < 0);
+    if (ahead.length) return { ...wait(`waiting for ${r}: ${ahead[0].name || "another run"} asked for it first`), resource: r };
+  }
+  if (ticket.light) return { go: true, solo: false, why: `holds ${(ticket.uses ?? []).join(", ")}` };
   if (place > 0) return wait("others are ahead in line");
   if (lane === "runner") {
     const cap = state.runner?.capacity ?? 0;
@@ -459,7 +555,7 @@ export const taskOf = (name) => (String(name).match(/^([A-Z]{1,3}\d{2,})(?:-|$)/
  * ten-minute call is killed at minute ten. Held for 90 seconds, the place
  * waits for a new call with its whole time ahead of it.
  */
-export async function enter(dataDir, { key, name, lane, first = false, cfg, waitMs = DEFAULT_WAIT_MS, pollMs = POLL_MS, onWait = () => {} }) {
+export async function enter(dataDir, { key, name, lane, first = false, cfg, waitMs = DEFAULT_WAIT_MS, pollMs = POLL_MS, onWait = () => {}, uses = [], light = false }) {
   const started = Date.now();
   let told = false;
   for (;;) {
@@ -474,14 +570,16 @@ export async function enter(dataDir, { key, name, lane, first = false, cfg, wait
       if (!t) { t = { key, name, lane, first, at: now, seen: now }; state.queue.push(t); }
       t.seen = now;
       t.lane = lane;
+      if (uses.length) t.uses = uses; else delete t.uses;
+      if (light) t.light = true; else delete t.light;
       const v = decide(state, t, cfg, lane === "local" ? machine() : null);
       if (v.go) {
         state.queue = state.queue.filter((q) => q.key !== key);
         // A run that gets company was not measured alone.
-        for (const h of state.holders) if (h.lane === lane) h.solo = false;
+        if (!light) for (const h of state.holders) if (h.lane === lane && !h.light) h.solo = false;
         const late = now - started > START_LATE_MS;
         const job = lane === "runner" ? jobId(key, now) : undefined;
-        state.holders.push({ id: `${process.pid}-${now}`, pid: process.pid, key, name, lane, at: now, solo: v.solo, ...(job ? { job, started: now } : {}), ...(late ? { reserved: true, until: now + RESERVE_MS } : {}) });
+        state.holders.push({ id: `${process.pid}-${now}`, pid: process.pid, key, name, lane, at: now, solo: v.solo, ...(uses.length ? { uses } : {}), ...(light ? { light: true } : {}), ...(job ? { job, started: now } : {}), ...(late ? { reserved: true, until: now + RESERVE_MS } : {}) });
         v.job = job ?? null;
         v.started = now;
         v.id = `${process.pid}-${now}`;
@@ -497,7 +595,7 @@ export async function enter(dataDir, { key, name, lane, first = false, cfg, wait
     if (!told) {
       told = true;
       onWait(verdict);
-      try { logEvent(dataDir, "build_gate_waiting", { name, lane, task: taskOf(name), place: verdict.place, why: verdict.why }); } catch { /* best effort */ }
+      try { logEvent(dataDir, "build_gate_waiting", { name, lane, task: taskOf(name), place: verdict.place, why: verdict.why, ...(verdict.resource ? { resource: verdict.resource } : {}) }); } catch { /* best effort */ }
     }
     if (Date.now() - started + pollMs > waitMs) {
       try { logEvent(dataDir, "build_gate_waiting", { name, lane, task: taskOf(name), place: verdict.place, queued: true }); } catch { /* best effort */ }
@@ -555,7 +653,7 @@ export function leave(dataDir, id, { seconds = 0, sample = null, killed = false,
   mutate(dataDir, (state) => {
     const h = state.holders.find((x) => x.id === id);
     state.holders = state.holders.filter((x) => x.id !== id);
-    if (!h || h.lane !== "local") return;
+    if (!h || h.lane !== "local" || h.light) return; // a run held only for a resource says nothing about the build's size
     if (killed && state.holders.some((x) => x.lane === "local")) {
       state.shrink = { n: (state.shrink?.n ?? 0) + 1, at: Date.now() };
       shrunk = true;
@@ -585,19 +683,28 @@ export function status(dataDir) {
     tools: sigs,
     local: { limit, why, running: state.holders.filter((h) => h.lane === "local").map((h) => h.name), waiting: state.queue.filter((q) => q.lane === "local").map((q) => q.name) },
     runner: cfg.runner ? { command: cfg.runner.join(" "), capacity: state.runner?.capacity ?? null, running: state.holders.filter((h) => h.lane === "runner").map((h) => h.name), waiting: state.queue.filter((q) => q.lane === "runner").map((q) => q.name) } : null,
+    resources: { declared: cfg.exclusive, held: state.holders.filter((h) => h.uses?.length).map((h) => ({ name: h.name, uses: h.uses })), waiting: state.queue.filter((q) => q.uses?.length).map((q) => ({ name: q.name, uses: q.uses })) },
     machine: { cores: m.cores, total_gb: Number((m.total / 2 ** 30).toFixed(1)), free_gb: m.available == null ? null : Number((m.available / 2 ** 30).toFixed(1)), load: m.load1 == null ? null : Number(m.load1.toFixed(1)) },
   };
 }
 
+function sharedLine(s) {
+  if (!s.resources?.declared?.length && !s.resources?.held?.length) return null;
+  return `  shared   ${[...new Set([...(s.resources.declared ?? []), ...s.resources.held.flatMap((h) => h.uses)])].join(", ")}: one run at a time${s.resources.held.length ? `; held by ${s.resources.held.map((h) => `${h.name} (${h.uses.join(", ")})`).join(", ")}` : ""}`;
+}
+
 export function renderStatus(s) {
-  if (!s.tools.length) return "BUILD GATE · off: no test or build command is configured, so nothing is held.";
-  if (!s.enabled) return "BUILD GATE · off (execution.build_gate: false)";
+  // A shared resource is held one run at a time even when the build itself is not gated.
+  const off = (why) => [why, sharedLine(s)].filter(Boolean).join("\n");
+  if (!s.tools.length) return off("BUILD GATE · off: no test or build command is configured, so no build is held.");
+  if (!s.enabled) return off("BUILD GATE · off (execution.build_gate: false)");
   const lines = [
     `BUILD GATE · ${s.local.running.length} running here, ${s.local.waiting.length} waiting, room for ${s.local.limit}`,
     `  why      ${s.local.why}`,
     `  machine  ${s.machine.cores} cores, ${s.machine.total_gb} GB${s.machine.free_gb == null ? ", free memory unreadable" : `, ${s.machine.free_gb} GB free`}${s.machine.load == null ? "" : `, load ${s.machine.load}`}`,
     `  held     ${s.tools.join(", ")}`,
   ];
+  if (sharedLine(s)) lines.push(sharedLine(s));
   if (s.runner) lines.push(`  runner   ${s.runner.command}: ${s.runner.capacity == null ? "no answer yet" : `${s.runner.running.length} of ${s.runner.capacity} running, ${s.runner.waiting.length} waiting`}`);
   return lines.join("\n");
 }
@@ -655,6 +762,12 @@ async function check(dataDir, args) {
     say("READY CHECK · accepted by the owner: the sprint starts although the build did not.");
     return;
   }
+  // The runner needs code it can fetch (runner-push.mjs). One line, never a refusal: the result and the exit stay as they are.
+  try {
+    const { readinessLine } = await import("./runner-push.mjs");
+    const line = readinessLine(dataDir, Boolean(readGateConfig(dataDir).runner));
+    if (line) say(line.trim());
+  } catch { /* the line is a hint; the check goes on */ }
   if (!readyOwed(dataDir)) {
     logEvent(dataDir, "build_ready_checked", { result: "skipped", reason: "no test or build command configured" });
     say("READY CHECK · skipped: no test or build command is configured.");
@@ -705,6 +818,7 @@ export async function main(dataDir, args = []) {
     return;
   }
   if (args[0] === "check") return check(dataDir, args.slice(1));
-  process.stderr.write("shipyard-data build-gate: usage: build-gate status [--json] | build-gate check [--accept \"<answer>\"]\n");
+  if (args[0] === "runner") return (await import("./runner-push.mjs")).main(dataDir, args.slice(1));
+  process.stderr.write("shipyard-data build-gate: usage: build-gate status [--json] | build-gate check [--accept \"<answer>\"] | build-gate runner <allow --remote <name> --ref-prefix <prefix> --answer \"<words>\"|show [--json]|revoke --answer \"<words>\"|cleanup>\n");
   process.exit(2);
 }

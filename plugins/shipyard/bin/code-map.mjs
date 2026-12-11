@@ -35,6 +35,9 @@ for (const [lang, exts] of Object.entries({
   swift: "swift", csharp: "cs", c: "c cc cpp cxx", header: "h hpp hh hxx", ruby: "rb", php: "php",
 })) for (const e of exts.split(" ")) LANGUAGE[e] = lang;
 
+/** Does the map read this file type? (`ts` or `.ts`) — the one answer plan-score asks for. */
+export const readsLanguage = (ext) => Boolean(LANGUAGE[String(ext ?? "").replace(/^\./, "").toLowerCase()]);
+
 // Source types with no patterns here. They are named in the last line, so
 // "language not covered" never reads as "nothing is defined".
 const UNCOVERED = new Set(("vue svelte astro scala clj cljs ex exs erl hs ml mli fs dart lua pl pm r jl zig nim m mm " +

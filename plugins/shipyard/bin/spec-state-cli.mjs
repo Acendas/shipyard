@@ -48,6 +48,7 @@ import "./probes-at-base.mjs"; // registers the probe check with the plan gate
 import "./impact.mjs"; // 4.1: registers the impact-map check with the plan gate
 import { readProfile as readAuthoringProfile, checkRecord as checkAuthoring } from "./authoring.mjs";
 import { approvalProblems as openQuestionProblems } from "./discuss-questions.mjs";
+import { coverageGate } from "./coverage.mjs";
 import { ideaPromote } from "./idea-promote.mjs";
 import { storyAdd, storyRefine, taskAdd } from "./record-add.mjs";
 import { setFixVersion } from "./version.mjs";
@@ -625,6 +626,12 @@ function featureSetStatus(dataDir, args) {
     if (toStatus === "approved" && fromStatus === "proposed") {
       const waiting = openQuestionProblems(dataDir, fid);
       if (waiting.length) fail(3, `spec-state: ${fid} cannot be approved yet — its discussion is not finished:\n${waiting.map((p) => `  - ${p}`).join("\n")}`);
+      // Ticket coverage (after 4.1): a story with its own ticket maps every sentence of the ticket to a
+      // scenario or a reason. The gate spares a story in a started sprint (warn) and a story the owner waived.
+      let cov = { refuse: [], warn: [] };
+      try { cov = coverageGate(dataDir, fid, { fromStatus, toStatus }); } catch { cov = { refuse: [], warn: [] }; }
+      for (const w of cov.warn ?? []) process.stderr.write(`note: ${w}\n`);
+      if (cov.refuse?.length) fail(3, `spec-state: ${fid} cannot be approved yet — its ticket is not covered by its scenarios:\n${cov.refuse.map((p) => `  - ${p}`).join("\n")}`);
     }
     // The plan gate (4.19): a story enters a sprint only when that sprint's
     // plan has no step later than it has to be, no two steps of one wave on
@@ -2322,6 +2329,8 @@ const CONFIG_SET_ALLOWLIST = {
   "testing-framework": { fmKey: "testing_framework", type: "scalar" },
   "e2e-framework": { fmKey: "e2e_framework", type: "scalar" },
   "max-undispositioned-ideas": { parent: "execution", fmKey: "max_undispositioned_ideas", type: "scalar" },
+  // 4.1.0: the template's `main` was left in a repository without it; `doctor` names this verb as the fix.
+  "main-branch": { parent: "git", fmKey: "main_branch", type: "scalar", pattern: /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]+$/ },
 };
 
 /**
@@ -2436,6 +2445,9 @@ function configSet(dataDir, args) {
     writtenValue = value;
   } else if (type === "array") {
     arrayValue = value.split(",").map((s) => s.trim()).filter(Boolean);
+  }
+  if (descriptor.pattern && !descriptor.pattern.test(value)) {
+    fail(2, `spec-state: config set: "${value}" is not a valid ${cliKey}`);
   }
 
   const configPath = join(dataDir, "config.md");

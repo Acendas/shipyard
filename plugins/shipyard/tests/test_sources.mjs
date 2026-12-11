@@ -62,6 +62,22 @@ test("a project's sources are whatever its owner names: any place, reached any w
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
 
+// Seen live on 4.1.0: one tracker was offered twice, as "Tracker" (records whose ticket link has no upstream
+// source) and as "Jira" (records pulled from it). One tracker is one suggestion, under its own name when known.
+test("one tracker is suggested once, under its own name, even when some records only carry a ticket link", () => {
+  const { base, d } = fixture();
+  try {
+    const input = join(base, "in.json");
+    writeFileSync(input, JSON.stringify({ source: "jira", items: [{ key: "ABC-1", title: "Offline mode", type: "Epic" }, { key: "ABC-2", title: "Pay by card", type: "Story" }] }));
+    assert.equal(run(d, "tracker", "pull", "--input", input).status, 0);
+    writeFileSync(join(d, "spec", "stories", "S009-linked.md"), '---\nid: S009\ntitle: "Linked by hand"\ntype: feature\nstatus: proposed\nexternal_refs: ["ABC-7"]\n---\n\n# Linked by hand\n');
+    const out = run(d, "sources", "suggest").stdout;
+    assert.match(out, /\| Jira \| the tickets this project's work comes from \(ABC\) \| 3 records here are linked to its tickets \|/);
+    assert.doesNotMatch(out, /\| Tracker \|/, "the same tracker is not offered a second time without its name");
+    assert.equal((out.match(/as suggested:/g) || []).length, 1);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
 test("the one-time question suggests what the project's ticket links point to, and nothing else", () => {
   const { base, d } = fixture();
   try {

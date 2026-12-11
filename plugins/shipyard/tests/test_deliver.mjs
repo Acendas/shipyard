@@ -108,13 +108,15 @@ test("plan: commits are attributed by the step id in the subject; unnamed commit
   } finally { p.cleanup(); }
 });
 
-test("plan: stories that change one file in turn become one unit, and the plan says why", () => {
+// Changed with the replay cut: a plain plan of stories that take turns on a file is now a replay plan
+// (one unit per story). Joining them into one unit is the owner's choice, `plan --together`.
+test("plan --together: stories that change one file in turn become one unit, and the plan says why", () => {
   const p = project({ steps: { P001: "S012", P002: "S014", P003: "S012" }, stories: [["S012", "Cart", ""], ["S014", "Coupons", ""]] });
   try {
     p.commit("src/cart.ts", "a\n", "P001: cart");
     p.commit("src/cart.ts", "a\nb\n", "P002: coupon on the cart");
     p.commit("src/cart.ts", "a\nb\nc\n", "P003: cart again");
-    const r = p.run(["plan"]);
+    const r = p.run(["plan", "--together"]);
     assert.equal(r.code, 0, r.err);
     assert.match(r.out, /S012 \+ S014 delivered together: both change src\/cart\.ts in turn/);
     const s = p.state();
@@ -686,4 +688,383 @@ test("cut with commit signing on: a re-cut leaves an unchanged branch at its sha
     assert.equal(r.code, 0, r.err);
     assert.equal(p.g("rev-parse", "story/proj-123"), below, "the story under the fixed one did not move");
   } finally { p.cleanup(); }
+});
+
+/** twoStories with step P001 (S012, lower in the stack) depending on P002 (S014, higher). */
+function upwardStories(dep = "P002") {
+  const p = twoStories();
+  writeFileSync(join(p.data, "spec", "steps", "P001-x.md"), `---\nid: P001\nstory: S012\nkind: feature\nstatus: done\ndependencies: [${dep}]\n---\n`);
+  return p;
+}
+
+test("plan: a step of a lower branch that needs a step of a higher one is named, with an order that has none", () => {
+  const p = upwardStories();
+  try {
+    const r = p.run(["plan"]);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /Needs a later branch/);
+    assert.match(r.out, /S012 step P001 needs P002 of S014/);
+    assert.match(r.out, /base, S014, S012/, "a stack order with no such case is named");
+    const s = JSON.parse(p.run(["plan", "--json"]).out);
+    assert.deepEqual(s.upward, [{ unit: "S012", story: "S012", step: "P001", needs: "P002", of_unit: "S014", of_story: "S014" }]);
+    assert.deepEqual(s.units.map((u) => u.id), ["base", "S012", "S014"], "deliver does not reorder on its own");
+    allow(p, "branches");
+    const d = p.run(["cut", "--dry-run"]);
+    assert.equal(d.code, 0, "a warning, never a refusal: " + d.err);
+    assert.match(d.out, /Needs a later branch[\s\S]*S012 step P001 needs P002 of S014/);
+  } finally { p.cleanup(); }
+});
+
+test("plan: a dependency on a lower branch, or within one unit, is no case and prints nothing", () => {
+  const p = upwardStories("P003");
+  try {
+    writeFileSync(join(p.data, "spec", "steps", "P002-x.md"), `---\nid: P002\nstory: S014\nkind: feature\nstatus: done\ndependencies: [P001]\n---\n`);
+    const r = p.run(["plan"]);
+    assert.equal(r.code, 0, r.err);
+    assert.doesNotMatch(r.out, /Needs a later branch/);
+    assert.deepEqual(JSON.parse(p.run(["plan", "--json"]).out).upward, []);
+  } finally { p.cleanup(); }
+});
+
+test("plan: two stories that need each other have no stack order without a case, and the plan says so", () => {
+  const p = upwardStories();
+  try {
+    writeFileSync(join(p.data, "spec", "steps", "P002-x.md"), `---\nid: P002\nstory: S014\nkind: feature\nstatus: done\ndependencies: [P003]\n---\n`);
+    const r = p.run(["plan"]);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /S012 step P001 needs P002 of S014/);
+    assert.match(r.out, /No stack order removes them/);
+    assert.equal(JSON.parse(p.run(["plan", "--json"]).out).upward_order, null);
+  } finally { p.cleanup(); }
+});
+
+// ─── replay cut and ownership by ticket key ─────────────────────────────────
+
+const SPEC10 = (edits = {}) => Array.from({ length: 10 }, (_, i) => edits[i + 1] ?? `line ${i + 1}`).join("\n") + "\n";
+
+/** Two stories that take turns on one shared file at places far apart, plus a file of each story's own. */
+function turnStories() {
+  const p = project({ steps: { P001: "S012", P002: "S014", P003: "S012" }, stories: [["S012", "Cart", "PROJ-12"], ["S014", "Login", ""]] });
+  p.commit("docs/spec.md", SPEC10(), "P001: spec for the cart");
+  p.commit("src/cart.ts", "export const cart = [];\n", "P001: add the cart");
+  p.commit("docs/spec.md", SPEC10({ 9: "login rule" }), "P002: login rule in the spec");
+  p.commit("src/login.ts", "export const login = 1;\n", "P002: add login");
+  p.commit("docs/spec.md", SPEC10({ 1: "cart rule", 9: "login rule" }), "P003: cart rule in the spec");
+  return p;
+}
+
+test("replay: stories that take turns on a shared file stay one unit each, and the plan says how it will cut", () => {
+  const p = turnStories();
+  try {
+    const r = p.run(["plan"]);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /cut by replay/);
+    assert.match(r.out, /docs\/spec\.md/);
+    const s = JSON.parse(p.run(["plan", "--json"]).out);
+    assert.equal(s.strategy, "replay");
+    assert.deepEqual(s.shared_files, ["docs/spec.md"]);
+    assert.deepEqual(s.units.map((u) => u.id), ["S012", "S014"]);
+    assert.equal(s.units[0].together, null);
+    assert.match(s.units[0].pr.body, /one commit/);
+    assert.match(s.units[0].pr.body, /P003: cart rule in the spec/);
+    assert.match(p.run(["status"]).out, /replay/);
+  } finally { p.cleanup(); }
+});
+
+test("replay cut: one folded commit per story, each branch on the one below, the top is the reviewed tree", () => {
+  const p = turnStories();
+  try {
+    allow(p, "pr"); assert.equal(p.run(["plan"]).code, 0);
+    const head = p.g("rev-parse", "HEAD");
+    const r = p.run(["cut"]);
+    assert.equal(r.code, 0, r.err);
+    assert.deepEqual(p.branches(), ["main", "sprint-work", "story/proj-12", "story/s014"]);
+    assert.equal(p.g("rev-parse", "story/proj-12^"), p.base, "branch 1 is one commit on the base");
+    assert.equal(p.g("rev-parse", "story/s014^"), p.g("rev-parse", "story/proj-12"), "branch 2 is one commit on branch 1");
+    assert.equal(p.g("rev-parse", "story/s014^{tree}"), p.g("rev-parse", `${head}^{tree}`));
+    assert.equal(p.g("diff", "--name-only", "story/proj-12", "story/s014"), "docs/spec.md\nsrc/login.ts");
+    const d = p.g("diff", "-U0", "story/proj-12", "story/s014", "--", "docs/spec.md");
+    assert.match(d, /\+login rule/); assert.doesNotMatch(d, /cart rule/);
+    assert.equal(p.g("show", "story/proj-12:docs/spec.md"), SPEC10({ 1: "cart rule" }).trimEnd(), "story 1 alone: its rule, not story 2's");
+    const msg = p.g("log", "-1", "--format=%B", "story/proj-12");
+    assert.match(msg, /^PROJ-12: Cart\n\nFolds 3 commits:\n[0-9a-f]{10} P001: spec for the cart\n[0-9a-f]{10} P001: add the cart\n[0-9a-f]{10} P003: cart rule in the spec/);
+    assert.equal(p.g("worktree", "list").split("\n").length, 1);
+    assert.equal(p.g("rev-parse", "HEAD"), head);
+    assert.equal(p.state().units[1].cut.stacks_on, "story/proj-12");
+    // a rerun on the same head gives the same shas, whatever the clock says
+    const before = [p.g("rev-parse", "story/proj-12"), p.g("rev-parse", "story/s014")];
+    assert.equal(p.run(["plan"]).code, 0);
+    process.env.GIT_COMMITTER_DATE = "2031-01-01T00:00:00+00:00"; process.env.GIT_AUTHOR_DATE = "2031-01-01T00:00:00+00:00";
+    let again;
+    try { again = p.run(["cut"]); } finally { delete process.env.GIT_COMMITTER_DATE; delete process.env.GIT_AUTHOR_DATE; }
+    assert.equal(again.code, 0, again.err);
+    assert.deepEqual([p.g("rev-parse", "story/proj-12"), p.g("rev-parse", "story/s014")], before);
+  } finally { p.cleanup(); }
+});
+
+test("replay cut --dry-run keeps no branch and no worktree and says it cuts by replay", () => {
+  const p = turnStories();
+  try {
+    allow(p, "branches"); p.run(["plan"]);
+    const r = p.run(["cut", "--dry-run"]);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /DRY RUN: 2 branch/);
+    assert.match(r.out, /cut by replay: one commit per story \(stories took turns on 1 shared files\)/);
+    assert.match(r.out, /story\/s014 -> [0-9a-f]{10} \(stacks on story\/proj-12\)/);
+    assert.deepEqual(p.branches(), ["main", "sprint-work"]);
+    assert.equal(p.g("worktree", "list").split("\n").length, 1);
+    assert.equal(p.state().cut_at, null);
+  } finally { p.cleanup(); }
+});
+
+test("replay: unnamed commits before the last story commit fold into the bottom unit; a step needing a higher branch is still named", () => {
+  const p = project({ steps: { P001: "S012", P002: "S014", P003: "S012" }, stories: [["S012", "Cart", ""], ["S014", "Login", ""]] });
+  try {
+    p.commit("docs/spec.md", SPEC10(), "P001: spec");
+    p.commit("docs/spec.md", SPEC10({ 5: "tidied" }), "refactor: tidy the spec");
+    p.commit("docs/spec.md", SPEC10({ 5: "tidied", 9: "login rule" }), "P002: login rule");
+    p.commit("docs/spec.md", SPEC10({ 1: "cart rule", 5: "tidied", 9: "login rule" }), "P003: cart rule");
+    writeFileSync(join(p.data, "spec", "steps", "P001-x.md"), "---\nid: P001\nstory: S012\nkind: feature\nstatus: done\ndependencies: [P002]\n---\n");
+    const r = p.run(["plan"]);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /Needs a later branch[\s\S]*S012 step P001 needs P002 of S014/);
+    const s = p.state();
+    assert.equal(s.strategy, "replay");
+    assert.deepEqual(s.units.map((u) => u.id), ["base+S012", "S014"]);
+    allow(p, "branches");
+    const c = p.run(["cut"]);
+    assert.equal(c.code, 0, c.err);
+    assert.equal(p.g("show", "story/sprint-007-base-s012:docs/spec.md"), SPEC10({ 1: "cart rule", 5: "tidied" }).trimEnd());
+  } finally { p.cleanup(); }
+});
+
+test("replay: a story commit that needs the top story's lines moves to the catch-all; --together and --split stay the owner's switch", () => {
+  const p = project({ steps: { P001: "S012", P002: "S014", P003: "S012" }, stories: [["S012", "Cart", ""], ["S014", "Login", ""]] });
+  try {
+    p.commit("src/f.ts", "x\n", "P001: f");
+    p.commit("src/f.ts", "x\ny\n", "P002: y in f");
+    const dep = p.commit("src/f.ts", "x\ny2\n", "P003: change login's y");
+    allow(p, "pr");
+    const r = p.run(["plan"]);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /1 commit crosses stories: it is in story\/sprint-007-tail/);
+    const s = p.state();
+    assert.equal(s.strategy, "replay");
+    assert.deepEqual(s.units.map((u) => `${u.id}:${u.commits.length}`), ["S012:1", "S014:1", "tail:1"]);
+    assert.deepEqual(s.moves.map((m) => [m.sha, m.named, m.landed]), [[dep, "S012", "tail"]]);
+    assert.equal(p.run(["cut"]).code, 0);
+    assert.equal(p.g("show", "story/s012:src/f.ts"), "x");
+    assert.equal(p.g("rev-parse", "story/sprint-007-tail^"), p.g("rev-parse", "story/s014"), "the catch-all stacks on the top story");
+    const t = p.run(["plan", "--together"]);
+    assert.equal(t.code, 0, t.err);
+    assert.deepEqual(p.state().units.map((u) => u.id), ["S012+S014"]);
+    assert.equal(p.run(["plan"]).code, 0);
+    assert.deepEqual(p.state().units.map((u) => u.id), ["S012+S014"], "--together stays until the owner lifts it");
+    assert.equal(p.run(["cut"]).code, 0);
+    assert.equal(p.run(["plan", "--split"]).code, 0);
+    assert.equal(p.state().strategy, "replay", "--split goes back to one unit per story");
+  } finally { p.cleanup(); }
+});
+
+test("ownership by ticket key: a commit naming no step belongs to the one sprint story with that ticket", () => {
+  const p = project({ steps: { P001: "S012", P002: "S014", P003: "S016" }, stories: [["S012", "Cart", "PROJ-12"], ["S014", "Login", "PROJ-5"], ["S016", "Logout", "PROJ-5"]] });
+  try {
+    p.commit("src/cart.ts", "a\n", "P001: cart");
+    p.commit("src/login.ts", "l\n", "P002: login");
+    p.commit("src/logout.ts", "o\n", "P003: logout");
+    p.commit("src/cart.ts", "a2\n", "[PROJ-12] fix(cart): total (code review PROJ-12-review/R06)");
+    p.commit("src/cart2.ts", "b\n", "PROJ-12: cart part two");
+    p.commit("src/x.ts", "x\n", "PROJ-123: not this sprint's ticket");
+    p.commit("src/y.ts", "y\n", "PROJ-5: shared by two stories");
+    const s = JSON.parse(p.run(["plan", "--json"]).out);
+    assert.deepEqual(s.units.map((u) => `${u.id}:${u.commits.length}`), ["S012:3", "S014:1", "S016:1", "tail:2"]);
+    assert.equal(s.strategy, "stack", "no two stories were joined: cut as before");
+  } finally { p.cleanup(); }
+});
+
+test("planUnits: the ticket owner is consulted only for a commit that names no step", () => {
+  const c = (sha, subject, files) => ({ sha, subject, files });
+  const owner = { P001: "S1", P002: "S2" };
+  const byTicket = (subject) => (/^\[?PROJ-1\b/.test(subject) ? "S1" : null);
+  const units = planUnits([c("a", "P001: x", ["f"]), c("b", "P002: y", ["g"]), c("d", "[PROJ-1] P002: fix", ["g"]), c("e", "[PROJ-1] fix", ["h"])], (id) => owner[id], { ticketOwner: byTicket });
+  assert.deepEqual(units.map((u) => [[...u.members], u.commits]), [[["S1"], ["a", "e"]], [["S2"], ["b", "d"]]]);
+});
+
+test("replay cut with commit signing on: the folded commits are unsigned and a rerun keeps their shas", { skip: process.platform === "win32" && "the stand-in signer is a script with a #! line" }, () => {
+  const p = turnStories();
+  try {
+    const signer = join(p.root, "sign.mjs");
+    writeFileSync(signer, '#!/usr/bin/env node\nprocess.stdin.resume(); process.stdin.on("end", () => { process.stderr.write("[GNUPG:] SIG_CREATED D 1 8 00 0 X\\n"); process.stdout.write("-----BEGIN PGP SIGNATURE-----\\n" + process.hrtime.bigint() + "\\n-----END PGP SIGNATURE-----\\n"); });\n', { mode: 0o755 });
+    p.g("config", "gpg.program", signer); p.g("config", "commit.gpgsign", "true");
+    allow(p, "pr"); p.run(["plan"]);
+    assert.equal(p.run(["cut"]).code, 0);
+    const before = p.g("rev-parse", "story/s014");
+    assert.doesNotMatch(p.g("cat-file", "commit", before), /gpgsig/);
+    p.run(["plan"]);
+    assert.equal(p.run(["cut"]).code, 0);
+    assert.equal(p.g("rev-parse", "story/s014"), before);
+  } finally { p.cleanup(); }
+});
+
+test("planUnits: an id-shaped word no step answers to (a review note P05) leaves the commit with its ticket's story, never base", () => {
+  const c = (sha, subject, files) => ({ sha, subject, files });
+  const owner = { P001: "S1", P002: "S2" };
+  const byTicket = (subject) => (/^\[?PROJ-1\b/.test(subject) ? "S1" : null);
+  const units = planUnits([c("a", "P001: x", ["f"]), c("b", "P002: y", ["g"]), c("d", "[PROJ-1] fix review note P05", ["f"])], (id) => owner[id], { ticketOwner: byTicket, joinByFile: false });
+  assert.deepEqual(units.map((u) => [[...u.members], u.commits]), [[["S1"], ["a", "d"]], [["S2"], ["b"]]]);
+});
+
+// ─── promotion: the plan proves what the cut will make ──────────────────────
+
+/** Three stories; S014 writes line 5 of the shared spec. S016 is the top story. */
+function threeStories(more = () => {}) {
+  const p = project({ steps: { P001: "S012", P003: "S012", P005: "S012", P002: "S014", P004: "S016", P006: "S016" }, stories: [["S012", "Cart", "PROJ-12"], ["S014", "Login", ""], ["S016", "Logout", ""]] });
+  p.commit("docs/spec.md", SPEC10({ 1: "cart rule" }), "P001: spec for the cart");
+  p.commit("src/cart.ts", "export const cart = [];\n", "P001: add the cart");
+  p.commit("docs/spec.md", SPEC10({ 1: "cart rule", 5: "login rule" }), "P002: login rule in the spec");
+  p.commit("src/logout.ts", "export const logout = 1;\n", "P004: add logout");
+  more(p);
+  return p;
+}
+
+test("promotion: a late cart commit that edits the login story's line moves to the login branch, and every text says so", () => {
+  let moved;
+  const p = threeStories((q) => { moved = q.commit("docs/spec.md", SPEC10({ 1: "cart rule", 5: "login rule, checked" }), "P003: check the login rule"); });
+  try {
+    allow(p, "pr");
+    const r = p.run(["plan"]);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.err, /proving S012: 3 commits/);
+    assert.match(r.out, /S014 also carries 1 commit that names S012: it changes S014's lines/);
+    assert.match(r.out, /P003: check the login rule/);
+    assert.equal(p.g("worktree", "list").split("\n").length, 1, "the proof keeps no worktree");
+    const s = p.state();
+    assert.equal(s.strategy, "replay");
+    assert.deepEqual(s.units.map((u) => `${u.id}:${u.commits.length}`), ["S012:2", "S014:2", "S016:1"]);
+    assert.deepEqual(s.moves, [{ sha: moved, subject: "P003: check the login rule", named: "S012", landed: "S014" }]);
+    assert.deepEqual(s.units.map((u) => [u.taken_in, u.given_up]), [[0, 1], [1, 0], [0, 0]]);
+    assert.equal(s.proved_head, s.head);
+    assert.ok(s.proved_at);
+    const json = JSON.parse(p.run(["plan", "--json"]).out);
+    assert.match(json.units[1].pr.body, /Also here, named for another story[\s\S]*P003: check the login rule/);
+    assert.match(json.units[0].pr.body, /Not here: 1 commit of this story that changes later stories' lines is in story\/s014/);
+    for (const u of json.units) assert.match(u.pr.body, /Only the top of the stack was built and tested\. The branches below it are cuts of that work, for reading in order\./);
+    const head = p.g("rev-parse", "HEAD");
+    const c = p.run(["cut"]);
+    assert.equal(c.code, 0, c.err);
+    assert.equal(p.g("show", "story/proj-12:docs/spec.md"), SPEC10({ 1: "cart rule" }).trimEnd(), "the cart branch has neither the move nor the login line");
+    assert.equal(p.g("show", "story/s014:docs/spec.md"), SPEC10({ 1: "cart rule", 5: "login rule, checked" }).trimEnd());
+    assert.equal(p.g("rev-parse", "story/s016^{tree}"), p.g("rev-parse", `${head}^{tree}`));
+    assert.match(p.run(["status"]).out, /1 commit moved/);
+    // a rerun gives the same shas
+    const before = p.branches().map((b) => p.g("rev-parse", b));
+    assert.equal(p.run(["plan"]).code, 0);
+    assert.equal(p.run(["cut"]).code, 0);
+    assert.deepEqual(p.branches().map((b) => p.g("rev-parse", b)), before);
+  } finally { p.cleanup(); }
+});
+
+test("promotion: a commit that edits every story's lines lands in the catch-all, stacked on the top story", () => {
+  let moved;
+  const p = threeStories((q) => {
+    q.commit("docs/spec.md", SPEC10({ 1: "cart rule", 5: "login rule", 9: "logout rule" }), "P004: logout rule in the spec");
+    moved = q.commit("docs/spec.md", SPEC10({ 1: "Cart rule", 5: "Login rule", 9: "Logout rule" }), "[PROJ-12] fix: capitalise the rules");
+  });
+  try {
+    allow(p, "branches");
+    const r = p.run(["plan"]);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /1 commit crosses stories: it is in story\/sprint-007-tail/);
+    const s = p.state();
+    assert.deepEqual(s.units.map((u) => u.id), ["S012", "S014", "S016", "tail"]);
+    assert.deepEqual(s.moves.map((m) => [m.sha, m.named, m.landed]), [[moved, "S012", "tail"]]);
+    const body = prText(p.data, "tail").body;
+    assert.match(body, /## Changes that cross stories/);
+    assert.doesNotMatch(body, /## Later changes/);
+    assert.match(prText(p.data, "tail").title, /changes that cross stories/);
+    assert.equal(p.run(["cut"]).code, 0);
+    assert.equal(p.g("rev-parse", "story/sprint-007-tail^"), p.g("rev-parse", "story/s016"));
+    assert.equal(p.g("show", "story/s016:docs/spec.md"), SPEC10({ 1: "cart rule", 5: "login rule", 9: "logout rule" }).trimEnd());
+  } finally { p.cleanup(); }
+});
+
+test("promotion: a commit that needs a moved commit moves with it", () => {
+  const shas = [];
+  const p = threeStories((q) => {
+    shas.push(q.commit("docs/spec.md", SPEC10({ 1: "cart rule", 5: "login rule, checked" }), "P003: check the login rule"));
+    shas.push(q.commit("docs/spec.md", SPEC10({ 1: "cart rule", 5: "login rule, checked twice" }), "P005: check it again"));
+  });
+  try {
+    allow(p, "branches");
+    assert.equal(p.run(["plan"]).code, 0);
+    const s = p.state();
+    assert.deepEqual(s.moves.map((m) => [m.sha, m.landed]), shas.map((x) => [x, "S014"]));
+    assert.deepEqual(s.units.map((u) => u.given_up), [2, 0, 0]);
+    assert.equal(p.run(["cut"]).code, 0);
+    assert.equal(p.g("show", "story/proj-12:docs/spec.md"), SPEC10({ 1: "cart rule" }).trimEnd());
+  } finally { p.cleanup(); }
+});
+
+test("promotion: nothing to move keeps the plan as it was, and a plan with no change is not proved again", () => {
+  const p = turnStories();
+  try {
+    const r = p.run(["plan"]);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.err, /proving S012/);
+    const s = p.state();
+    assert.deepEqual(s.moves, []);
+    assert.deepEqual(s.units.map((u) => u.id), ["S012", "S014"]);
+    const again = p.run(["plan"]);
+    assert.doesNotMatch(again.err, /proving/, "same base, head and units: the proof is reused");
+    assert.equal(p.state().proof_key, s.proof_key);
+  } finally { p.cleanup(); }
+});
+
+test("promotion: a stale plan, or a replay plan never proved, makes the cut say plan again and keep nothing", () => {
+  let moved;
+  const p = threeStories((q) => { moved = q.commit("docs/spec.md", SPEC10({ 1: "cart rule", 5: "login rule, checked" }), "P003: check the login rule"); });
+  try {
+    allow(p, "branches");
+    assert.equal(p.run(["plan"]).code, 0);
+    const path = join(p.data, "deliver", "sprint-007.json");
+    const good = readFileSync(path, "utf8");
+    const s = JSON.parse(good);
+    s.units[0].commits.push(moved);
+    s.units[1].commits = s.units[1].commits.filter((x) => x !== moved);
+    writeFileSync(path, JSON.stringify(s));
+    const r = p.run(["cut"]);
+    assert.equal(r.code, 3, r.out);
+    assert.match(r.err, /nothing was cut/);
+    assert.match(r.err, new RegExp(moved.slice(0, 10)));
+    assert.match(r.err, /plan again/);
+    assert.deepEqual(p.branches(), ["main", "sprint-work"]);
+    assert.equal(p.g("worktree", "list").split("\n").length, 1);
+    assert.equal(p.state().proved_at, undefined, "a stale proof is forgotten, so the next plan proves again");
+    const replan = p.run(["plan"]);
+    assert.match(replan.err, /proving/);
+    assert.deepEqual(p.state().moves.map((m) => m.sha), [moved]);
+    assert.equal(p.run(["cut", "--dry-run"]).code, 0, "planning again is the way through");
+    const unproved = JSON.parse(good); delete unproved.proved_at;
+    writeFileSync(path, JSON.stringify(unproved));
+    const u = p.run(["cut", "--dry-run"]);
+    assert.equal(u.code, 3);
+    assert.match(u.err, /not proved[\s\S]*plan again/);
+    assert.deepEqual(p.branches(), ["main", "sprint-work"]);
+  } finally { p.cleanup(); }
+});
+
+test("promotion: a worktree left by a killed plan is removed by the next plan; a live one is left alone", () => {
+  const p = turnStories();
+  const dead = spawnSync("node", ["-e", ""]).pid;
+  const leftover = mkdtempSync(join(tmpdir(), "shipyard-deliver-"));
+  const live = mkdtempSync(join(tmpdir(), "shipyard-deliver-"));
+  try {
+    writeFileSync(join(leftover, "pid"), String(dead)); p.g("worktree", "add", "--detach", "-q", join(leftover, "wt"), p.base);
+    writeFileSync(join(live, "pid"), String(process.pid)); p.g("worktree", "add", "--detach", "-q", join(live, "wt"), p.base);
+    assert.equal(p.g("worktree", "list").split("\n").length, 3);
+    assert.equal(p.run(["plan"]).code, 0);
+    const list = p.g("worktree", "list");
+    assert.doesNotMatch(list, new RegExp(leftover.split(/[\\/]/).pop()));
+    assert.match(list, new RegExp(live.split(/[\\/]/).pop()), "a worktree whose maker still runs is not touched");
+  } finally { p.cleanup(); rmSync(leftover, { recursive: true, force: true }); rmSync(live, { recursive: true, force: true }); }
 });

@@ -174,6 +174,36 @@ test("the dashboard offers the tutorial once per project; other skill starts rea
   } finally { p.cleanup(); }
 });
 
+// Seen live on 4.1.0: a project with an archived, finished sprint of 43 points was told "this is your first
+// dashboard for the project": it predates the onboarding record, so the record said "never offered".
+test("the tutorial is not offered to a project that already has a finished sprint or a story past proposed", () => {
+  const p = project();
+  try {
+    // a new project with only proposed stories is still a new project
+    rmSync(join(p.home, "onboarding.json"));
+    p.story(p.home, "S001", "proposed");
+    assert.match(p.ctx(["help-context"]).out, /^SHIPYARD_TUTORIAL_OFFER=true$/m);
+
+    // a story that was approved (or later) means the project is in use
+    p.story(p.home, "S002", "done");
+    let r = p.ctx(["status-dashboard"]);
+    assert.match(r.out, /^SHIPYARD_TUTORIAL_OFFER=false$/m);
+    assert.equal(existsSync(join(p.home, "onboarding.json")), false, "an offer not made is not recorded");
+    rmSync(join(p.home, "spec", "stories", "S002-x.md"));
+
+    // an archived story counts too
+    mkdirSync(join(p.home, "spec", "archive", "stories"), { recursive: true });
+    writeFileSync(join(p.home, "spec", "archive", "stories", "S003-x.md"), "---\nid: S003\ntitle: \"story S003\"\ntype: feature\nstatus: released\n---\n\n# S003\n");
+    assert.match(p.ctx(["status-dashboard"]).out, /^SHIPYARD_TUTORIAL_OFFER=false$/m);
+    rmSync(join(p.home, "spec", "archive"), { recursive: true, force: true });
+
+    // a finished sprint, with every story already archived away
+    mkdirSync(join(p.home, "memory"), { recursive: true });
+    writeFileSync(join(p.home, "memory", "metrics.json"), JSON.stringify({ velocity: { recent: [{ sprint: "sprint-001", points: 43, completed_at: "2026-11-01T00:00:00Z" }] } }));
+    assert.match(p.ctx(["status-dashboard"]).out, /^SHIPYARD_TUTORIAL_OFFER=false$/m);
+  } finally { p.cleanup(); }
+});
+
 test("a finished tutorial records itself as taken and prints what was seen, what it cost and what is next; a plain finish records nothing", () => {
   const p = project();
   try {

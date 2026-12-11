@@ -556,3 +556,64 @@ test("queue complete: an artifact with a null probe exit is accepted only with v
     assert.match(r.out, /"completed":true/);
   } finally { p.cleanup(); }
 });
+
+// Review 413 #11: the in-place run depended on prose calling resolve-isolation. The 4.1.0 texts call it
+// only after readiness → wave_1_dispatch, so that edge records the isolation itself (from the config)
+// when the run has no record since the execution lock was taken, instead of refusing; a record the run
+// made (with the person's --isolation) is kept.
+test("413 #11: readiness → wave_1_dispatch records the isolation when the run has none, and keeps the run's own", () => {
+  const recs = (p) => readEvents(p.dataDir, 5000).filter((e) => e.type === "isolation_resolved");
+  const a = project();
+  try {
+    assert.equal(a.run(["lock", "acquire", "execution", "--skill", "ship-execute"]).code, 0);
+    for (const st of ["preflight", "salvage", "load", "readiness"]) assert.equal(a.adv(st).code, 0, st);
+    assert.equal(recs(a).length, 0);
+    const r = a.adv("wave_1_dispatch");
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.equal(recs(a).at(-1)?.by, "cursor", "the edge resolved and recorded it");
+    assert.equal(recs(a).at(-1)?.isolation, "worktree");
+    assert.match(r.out + r.err, /resolve-isolation/, "it says what it did and how to pass the run's flag");
+  } finally { a.cleanup(); }
+  const b = project();
+  try {
+    assert.equal(b.run(["lock", "acquire", "execution", "--skill", "ship-execute"]).code, 0);
+    assert.equal(b.run(["resolve-isolation", "--flag", "false"]).out.trim(), "none");
+    for (const st of ["preflight", "salvage", "load", "readiness", "wave_1_dispatch"]) assert.equal(b.adv(st).code, 0, st);
+    assert.ok(!recs(b).some((e) => e.by === "cursor"), "the run's own record is kept");
+    assert.equal(JSON.parse(readFileSync(join(b.dataDir, ".readiness-left.json"), "utf8")).isolation, "none");
+  } finally { b.cleanup(); }
+  // The real order: readiness records the config's answer itself; that is not the run's own word,
+  // so the edge still says how to pass the person's --isolation.
+  const c = project();
+  try {
+    assert.equal(c.run(["lock", "acquire", "execution", "--skill", "ship-execute"]).code, 0);
+    for (const st of ["preflight", "salvage", "load", "readiness"]) assert.equal(c.adv(st).code, 0, st);
+    const rd = c.run(["readiness-check"]);
+    assert.equal(rd.code, 0, rd.err);
+    assert.equal(recs(c).at(-1)?.by, "readiness");
+    const r = c.adv("wave_1_dispatch");
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.match(r.out + r.err, /resolve-isolation --flag/, "the reminder after a readiness that had no flag");
+    // readiness given the flag is the run's word: no reminder
+    const d2 = project();
+    try {
+      assert.equal(d2.run(["lock", "acquire", "execution", "--skill", "ship-execute"]).code, 0);
+      for (const st of ["preflight", "salvage", "load", "readiness"]) assert.equal(d2.adv(st).code, 0, st);
+      assert.equal(d2.run(["readiness-check", "--isolation", "false"]).code, 0);
+      const r2 = d2.adv("wave_1_dispatch");
+      assert.equal(r2.code, 0, r2.out + r2.err);
+      assert.doesNotMatch(r2.out + r2.err, /resolve-isolation --flag/);
+      assert.equal(JSON.parse(readFileSync(join(d2.dataDir, ".readiness-left.json"), "utf8")).isolation, "none", "the flagged record is not overwritten");
+    } finally { d2.cleanup(); }
+  } finally { c.cleanup(); }
+});
+
+test("413 #11: resolve-isolation logs isolation_resolved with and without --flag", () => {
+  const p = project();
+  try {
+    p.run(["resolve-isolation"]);
+    p.run(["resolve-isolation", "--flag", "true"]);
+    const ev = readEvents(p.dataDir, 5000).filter((e) => e.type === "isolation_resolved" && e.by === "resolve-isolation");
+    assert.equal(ev.length, 2);
+  } finally { p.cleanup(); }
+});

@@ -149,5 +149,12 @@
     "target": "ref:invariants.md",
     "pattern": "A missing capture is never a pass: only the CLI's word that the wave is code-only",
     "why": "a gate keyed on 'no capture passed' would turn a lost capture into a pass"
+  },
+  {
+    "name": "dirty_tree_unreadable_fails",
+    "type": "contains",
+    "pattern": "`check\\-dirty\\-tree`\\ exit\\ 3\\ \\(the\\ tree\\ could\\ not\\ be\\ read\\)\\ is\\ a\\ FAIL,\\ never\\ a\\ pass\\.",
+    "target": "ref:invariants.md",
+    "why": "review 411: a git failure read as a clean tree, so the in-place gate and the invariant passed on a tree nobody looked at"
   }
 ]

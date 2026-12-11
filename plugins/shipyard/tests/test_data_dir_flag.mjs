@@ -25,6 +25,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { anchorRef } from "../bin/branches.mjs";
 
 const PLUGIN_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const CLI = join(PLUGIN_ROOT, "bin", "shipyard-data.mjs");
@@ -214,9 +215,9 @@ test("anchor-commit: --data-dir honored, event log written into the explicit dir
     assert.equal(explicitEvents.length, 1);
     assert.equal(explicitEvents[0].task, "T-004");
     assert.equal(readEventsLog(f.realDataDir).filter((e) => e.type === "task_commit_anchored").length, 0);
-    // The git ref is created regardless of --data-dir — it targets the
-    // resolved project root, not the passed data dir.
-    const ref = execFileSync("git", ["rev-parse", "shipyard/keep-T-004"], { cwd: f.repo, encoding: "utf8" }).trim();
+    // The git ref is created in the resolved project root; its name is the
+    // passed data dir's own anchor (GitHub issue 14).
+    const ref = execFileSync("git", ["rev-parse", anchorRef(f.explicitDataDir, "T-004")], { cwd: f.repo, encoding: "utf8" }).trim();
     assert.equal(ref, f.sha);
   } finally {
     f.cleanup();

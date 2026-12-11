@@ -13,6 +13,9 @@ import { fileURLToPath } from "node:url";
 import { getDataDir, getProjectRoot, homeOf } from "./shipyard-resolver.mjs";
 import { releaseLock } from "./skill-lock.mjs";
 import { atomicWrite, logEvent } from "./_hook_lib.mjs";
+import { finishedSprints } from "./capacity.mjs";
+import { loadMetricsState } from "./metrics-state.mjs";
+import { parseFrontmatter } from "./terminal-gate.mjs";
 
 // v4 (F022): stories and steps are the written directories; features, tasks
 // (legacy builder units) and bugs stay so legacy records keep resolving.
@@ -162,9 +165,31 @@ export function writeOnboardingRecord(home, patch) {
  * With `{ stamp: true }` a true answer records today's date as the offer, so the
  * next call answers false: the line is shown once per project.
  */
+/**
+ * True when the project is already in use: a finished sprint, or any story past `proposed` (live or archived).
+ * 4.1.0, live: a project older than the onboarding record had an archived sprint of 43 points and was offered
+ * the first-run tutorial ("this is your first dashboard"). Unreadable parts count as nothing found.
+ */
+export function projectInUse(home) {
+  try { if (finishedSprints(loadMetricsState(home)).length) return true; } catch { /* no metrics: look at the stories */ }
+  for (const sub of [["spec", "stories"], ["spec", "archive", "stories"], ["spec", "features"], ["spec", "bugs"]]) {
+    let names = [];
+    try { names = readdirSync(join(home, ...sub)); } catch { continue; }
+    for (const n of names) {
+      if (!n.endsWith(".md")) continue;
+      let text = "";
+      try { text = readFileSync(join(home, ...sub, n), "utf8"); } catch { continue; }
+      const st = String(parseFrontmatter(text).status ?? "").replace(/^["']|["']$/g, "").trim().toLowerCase();
+      if (st && st !== "proposed") return true;
+    }
+  }
+  return false;
+}
+
 export function tutorialOffer(home, { stamp = false } = {}) {
   const rec = readOnboardingRecord(home);
-  const offer = !rec.tutorial_offered && !rec.tutorial_completed;
+  // A project already in use is not offered the first-run tutorial, and nothing is recorded (an offer not made).
+  const offer = !rec.tutorial_offered && !rec.tutorial_completed && !projectInUse(home);
   // The record is the proof; no event is written, so the dashboard's report of the sprint's events is unchanged.
   if (offer && stamp) {
     try { writeOnboardingRecord(home, { tutorial_offered: new Date().toISOString() }); } catch { /* read-only data dir: offer again next time */ }

@@ -508,7 +508,11 @@ test("a green `a && b && c` run proves each part; anything fancier is not split 
   const cwd = process.cwd();
   try {
     process.chdir(f.repo);
-    assert.equal(recordByCommand(f.dataDir, { command: "zsh -c make && make -k -j8 test && make ui-check", capturePath: f.capturePath }), true);
+    // Text alone is never split (review 412 #1): a plain argv joined to this text ran one program.
+    assert.equal(recordByCommand(f.dataDir, { command: "make && make -k -j8 test && make ui-check", capturePath: f.capturePath }), true);
+    assert.equal(checkVerification(f.dataDir, { key: "test_commands.unit", command: "make -k -j8 test" }).code, 3, "no script: no part is proven");
+    // A script a real shell ran (logcap passes it for an argv `zsh -c <script>`) is.
+    assert.equal(recordByCommand(f.dataDir, { command: "zsh -c make && make -k -j8 test && make ui-check", capturePath: f.capturePath, script: "make && make -k -j8 test && make ui-check" }), true);
     assert.equal(checkVerification(f.dataDir, { key: "test_commands.unit", command: "make -k -j8 test" }).code, 0, "the test tier is proven by the step's chain");
     assert.equal(checkVerification(f.dataDir, { key: "test_commands.unit", command: "make -j8 test" }).code, 3);
   } finally { process.chdir(cwd); f.cleanup(); }

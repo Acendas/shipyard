@@ -66,8 +66,9 @@ import { hostname } from "node:os";
 import { atomicWrite, logEvent, sanitizeForLog, withLockfile } from "./_hook_lib.mjs";
 import { strayChanges } from "./stray.mjs";
 import { syncOwed } from "./tracker.mjs";
-import { sourcesOwed, waitingTopics } from "./discuss-questions.mjs";
+import { pauseQuestions, sourcesOwed, waitingTopics } from "./discuss-questions.mjs";
 import { readQueue, summarize as queueSummary } from "./discuss-queue.mjs";
+import { unnamedHelpers, unnamedHelpersLine } from "./agents.mjs"; // a cycle (agents imports LOCK_FILES): used only inside functions
 
 /** Tracked files changed with no commit in the project folder; null when there is no repository to ask. */
 function dirtyTracked(dataDir) {
@@ -463,7 +464,9 @@ export function releaseLock(dataDir, kind, opts = {}) {
       // by a session that had ended its turn; a discussion lock also keeps that session from editing the
       // project). `--pause` releases it when something is verifiably unfinished: a question still waiting, or
       // a queue with items left. What it owes (where the research looked, the ticket question) is not
-      // forgiven: the next discussion answers for it from this one's start (`owed_since`).
+      // forgiven: the next discussion answers for the ticket question from this one's start (`owed_since`);
+      // where the research looked stays on the paused topic itself, owed by whoever resumes it or approves
+      // its stories (4.1.0: an old topic must not hold a discussion that never touched it).
       const owedSince = read.obj.owed_since ?? read.obj.started ?? null;
       let paused = false;
       if (depth <= 1 && kind === "discuss" && pause) {
@@ -480,9 +483,12 @@ export function releaseLock(dataDir, kind, opts = {}) {
         }
         paused = true;
       }
+      // A paused release leaves no topic current, so the next discussion's free cards cannot land on this one's
+      // topic (review 411). Called only where the lock is really given up: a refused release changes nothing.
+      const clearCurrent = () => { if (paused) { try { pauseQuestions(dataDir); } catch { /* an unreadable list has no current topic */ } } };
       if (depth <= 1 && kind === "discuss" && !paused) {
         let src = null;
-        try { src = sourcesOwed(dataDir, owedSince, readEvents(dataDir, 5000)); } catch { src = null; }
+        try { src = sourcesOwed(dataDir, owedSince, readEvents(dataDir, 5000), { began: read.obj.started ?? owedSince }); } catch { src = null; }
         if (src) {
           result = {
             ok: false, code: 3,
@@ -555,6 +561,7 @@ export function releaseLock(dataDir, kind, opts = {}) {
         if (fresh.length && besideNow.length && !leaveChanges) {
           logEvent(dataDir, "lock_released_with_changes", { kind, skill: read.obj.skill, files: fresh.join(","), reason: `beside ${besideNow.map((b) => b.skill).join("+")}` });
           writeLockObj(dataDir, kind, { skill: null, cleared: nowIso });
+          clearCurrent();
           logEvent(dataDir, "skill_lock_released", { kind, skill: read.obj.skill, forced: false });
           result = { ok: true, code: 0, message: `(released; ${fresh.length} uncommitted project file(s): ${fresh.join(", ")} — ${besideNow.map((b) => b.skill).join(" and ")} is running here too, so they may be its work. If YOU wrote one of them, commit that path now.)`, json: { released: true, depth: 0, uncommitted: fresh, beside: besideNow.map((b) => b.skill) } };
           return;
@@ -575,9 +582,16 @@ export function releaseLock(dataDir, kind, opts = {}) {
         return;
       }
 
+      // Unnamed helpers (after 4.1.0): the hook sees them start but never end, so this is a warning, never a refusal.
+      let helperLine = "";
+      if (kind === "planning" || kind === "discuss") {
+        try { helperLine = unnamedHelpersLine(unnamedHelpers(readEvents(dataDir, 20000), { session: read.obj.session_id ?? null, since: read.obj.started ?? null })); } catch { helperLine = ""; }
+      }
       writeLockObj(dataDir, kind, { skill: null, cleared: nowIso, ...(paused && owedSince ? { paused_since: owedSince } : {}) });
+      clearCurrent();
       logEvent(dataDir, "skill_lock_released", { kind, skill: read.obj.skill, forced: false, ...(paused ? { paused: true } : {}) });
-      result = { ok: true, code: 0, message: paused ? "(paused: the next /ship-discuss picks up the waiting question and what this discussion still owes)" : "", json: { released: true, depth: 0, ...(paused ? { paused: true } : {}) } };
+      const baseMsg = paused ? "(paused: the next /ship-discuss picks up the waiting question and what this discussion still owes)" : "";
+      result = { ok: true, code: 0, message: [baseMsg, helperLine ? `(released) ${helperLine}` : ""].filter(Boolean).join("\n"), json: { released: true, depth: 0, ...(paused ? { paused: true } : {}), ...(helperLine ? { unnamed_helpers: helperLine } : {}) } };
     });
     return result;
   };

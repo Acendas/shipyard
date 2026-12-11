@@ -212,8 +212,11 @@ class TestAnchorCommit(WorktreeTestBase):
             git(repo, 'branch', '-D', 'side')
             proc = self.run_data(repo, plugin_data, 'anchor-commit', 'T052', sha)
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            # keep ref now points at the otherwise-dangling commit
-            ref = git(repo, 'rev-parse', 'shipyard/keep-T052').stdout.strip()
+            # this run's keep ref (shipyard/keep-<scope>.T052, GitHub issue 14)
+            # now points at the otherwise-dangling commit
+            name = proc.stdout.split(' -> ')[0].strip()
+            self.assertRegex(name, r'^shipyard/keep-[0-9a-f]{10}\.T052$')
+            ref = git(repo, 'rev-parse', name).stdout.strip()
             self.assertEqual(ref, sha)
 
     def test_rejects_bad_task_id(self):

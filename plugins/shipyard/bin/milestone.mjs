@@ -163,13 +163,14 @@ export function stepVerify(dataDir, stepId, opts = {}) {
   } catch { return "step"; }
 }
 
-/** A wave whose build and suite run: one of its steps is a foundation. Unreadable means yes (the stage runs). */
+/** A wave whose build and suite run: its heading says `(milestone)` or one of its steps is a foundation. Unreadable means yes (the stage runs). */
 export function isMilestoneWave(dataDir, n, opts = {}) {
   try {
     const waves = opts.waves ?? planWaves(dataDir, opts);
     if (!waves) return true;
     const wave = waves.find((w) => w.wave === Number(n));
     if (!wave) return true;
+    if (wave.milestone) return true; // marked on its heading: `### Wave <n> (milestone)`
     for (const id of wave.tasks) {
       const rec = readStep(dataDir, id, opts);
       if (!rec) return true; // a step we cannot read may be the foundation
@@ -571,7 +572,8 @@ function usage(msg) {
   process.stderr.write(
     `shipyard-data milestone: ${msg}\n` +
       "  Usage: milestone status [--json]\n" +
-      "         milestone map (--capture <file> | --files a,b) [--base <ref>] [--head <ref>] [--json]\n",
+      "         milestone map (--capture <file> | --files a,b) [--base <ref>] [--head <ref>] [--json]\n" +
+      "         milestone run (--wave <n> | --sprint-end) [--only build|tests] [--failed-only] [--base <ref>] [--head <ref>] [--json]\n",
   );
   process.exit(2);
 }
@@ -588,10 +590,38 @@ function modeWhy(dataDir) {
   return { setting, effective, why };
 }
 
+/** The event `milestone run` writes, once per call that finished or queued. */
+export const RUN_EVENT = "milestone_run";
+
+/** The running sprint's id from SPRINT.md, or null. */
+export function currentSprintId(dataDir) {
+  const text = readIf(join(dataDir, "sprints", "current", "SPRINT.md"));
+  if (!text) return null;
+  try { return String(parseFrontmatter(text).id ?? "").trim() || null; } catch { return null; }
+}
+
+/** The last finished `milestone run` per wave and at the sprint end, in this sprint. A queued call is not a run. Never throws. */
+export function lastRuns(dataDir) {
+  const out = { waves: new Map(), sprintEnd: null };
+  try {
+    const id = currentSprintId(dataDir);
+    for (const e of readEventsWithArchive(dataDir).events) {
+      if (e.type !== RUN_EVENT || (e.result === "queued" || e.result === "runner_down") || (id && e.sprint !== id)) continue;
+      const row = { result: e.result, at: e.ts, capture: e.tests_capture || e.build_capture || null, exit: e.exit };
+      if (e.sprint_end === true) out.sprintEnd = row;
+      else if (Number.isInteger(e.wave)) out.waves.set(e.wave, row);
+    }
+  } catch { /* none */ }
+  return out;
+}
+
+const runText = (r) => (r ? `last run: ${r.result} ${r.at ?? ""}${r.capture ? ` (${r.capture})` : ""}` : "last run: none");
+
 function status(dataDir) {
   const m = modeWhy(dataDir);
   const cache = {};
   const waves = planWaves(dataDir, { cache });
+  const runs = lastRuns(dataDir);
   const rows = (waves ?? []).map((w) => {
     // Each step's verify value, so a wrapper copies it into the brief instead of working it out.
     const steps = w.tasks.map((id) => ({ id, verify: stepVerify(dataDir, id, { waves, cache }) }));
@@ -604,19 +634,21 @@ function status(dataDir) {
       deferred,
       self_proving: w.tasks.length - deferred,
       steps_verify: steps,
+      last_run: runs.waves.get(w.wave) ?? null,
     };
   });
-  return { ...m, plan: waves ? planFile(dataDir) : null, waves: rows };
+  return { ...m, plan: waves ? planFile(dataDir) : null, waves: rows, sprint_end_run: runs.sprintEnd };
 }
 
 function renderStatus(s) {
   const L = [`verify: ${s.setting} (setting) -> ${s.effective} (in force)`, `  why: ${s.why}`];
   if (!s.waves.length) L.push("  no sprint plan with waves was found");
-  for (const w of s.waves) L.push(`  wave ${String(w.wave).padStart(2)}  ${w.kind.padEnd(9)}  ${w.deferred} deferred · ${w.self_proving} self-proving${w.foundation ? " · foundation" : ""}`);
+  for (const w of s.waves) L.push(`  wave ${String(w.wave).padStart(2)}  ${w.kind.padEnd(9)}  ${w.deferred} deferred · ${w.self_proving} self-proving${w.foundation ? " · foundation" : ""} · ${runText(w.last_run)}`);
+  if (s.waves.length) L.push(`  sprint end  ${runText(s.sprint_end_run)}`);
   return L.join("\n") + "\n";
 }
 
-function renderMap(r, given) {
+export function renderMap(r, given) {
   const L = [];
   if (!r.failures && !given) return "milestone map: nothing failed (the capture is empty and no file was named)\n";
   if (!r.failures) return "milestone map: the capture names no project file and no AC id, so it cannot be mapped: read it and name the files with --files\n";
@@ -644,6 +676,7 @@ export function main(dataDir, args = []) {
     process.stdout.write(rest.includes("--json") ? JSON.stringify(s) + "\n" : renderStatus(s));
     return;
   }
+  if (sub === "run") return import("./milestone-run.mjs").then((mod) => mod.main(dataDir, rest));
   if (sub === "map") {
     const o = parseFlags(rest, usage);
     if (o._.length) usage(`unknown argument "${o._[0]}"`);

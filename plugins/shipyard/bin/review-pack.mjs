@@ -23,6 +23,9 @@ import { evaluateFreshness, FULL_SUITE_KEY } from "./verify-ledger.mjs";
 import { hasConfiguredCommand } from "./config-read.mjs";
 import { displayIds, showId } from "./display-id.mjs";
 import { findShortcuts, projectFolder } from "./shortcuts.mjs";
+import { patchBudget, budgetLine } from "./patch-budget.mjs";
+import { unledgeredCommits } from "./fix-step.mjs";
+import { planNumbers } from "./plan-numbers.mjs";
 
 const TEST_RE = /(^|[\\/])(tests?|__tests__|spec|specs)([\\/]|$)|\.(test|spec)\.[a-z]+$|_test\.(go|py|rb|kt|java|rs|c)$|(^|[\\/])test_[^\\/]+$/i;
 
@@ -102,8 +105,11 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
     const lastProof = of("user_flow_probe_confirmed", "user_flow_probe_retracted").filter((e) => (e.feature || e.story) === id).pop() ?? null;
     const confirmed = lastProof && eventMatches(lastProof, "user_flow_probe_confirmed") ? lastProof : null;
     const ui = of("ui_verified").filter((e) => e.story === id);
-    const risk = of("risk_scored").filter((e) => e.story === id).map((e) => String(e.level || "")).filter(Boolean);
+    const scored = of("risk_scored").filter((e) => e.story === id && e.level);
+    const risk = scored.map((e) => String(e.level));
     const order = ["low", "medium", "high", "critical"];
+    // finding 46: the latest critical score says whether size alone set it; an older event without the field says nothing.
+    const sizeAlone = [...scored].reverse().find((e) => e.level === "critical")?.size_alone === true;
     return withTicket(tix, {
       id,
       title: String(sfm.title ?? "").replace(/^"|"$/g, ""),
@@ -117,6 +123,7 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
       user_flow: confirmed ? `confirmed by a person (${confirmed.verdict ?? "pass"})` : probe ? String(probe.verdict ?? (num(probe.exit_code) === 0 ? "PASS" : "FAIL")) : "not run",
       ui_verify: ui.length ? { runs: ui.length, failed: ui.filter((e) => /FAIL/i.test(String(e.verdict ?? e.result ?? ""))).length, side_by_side: [...ui].reverse().find((e) => e.side_by_side)?.side_by_side ?? null } : null,
       risk: risk.length ? risk.sort((a, b) => order.indexOf(b) - order.indexOf(a))[0] : null,
+      risk_size_alone: risk.includes("critical") && sizeAlone,
     });
   });
   const delivered = stories.filter((s) => ["done", "deployed", "released"].includes(s.status));
@@ -293,7 +300,17 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
     quality_gates: readQualityGates(dataDir, sprintId === currentId ? "current" : sprintId),
     not_done: { stories: stories.filter((s) => !["done", "deployed", "released"].includes(s.status)).map((s) => withTicket(tix, { id: s.id, status: s.status, title: s.title })), parked_steps: parked, ideas_captured: ideas, pending_human_probes: pendingHuman },
     code, velocity, shortcuts, not_checked: notChecked,
+    counts: sprintId === currentId ? sprintCounts(dataDir) : null,
   };
+}
+
+/** The fix budget past its plan, commits that name no step, and the plan's numbers: CLI facts, each "" when absent or unreadable. */
+function sprintCounts(dataDir) {
+  let budget = "", outside = "", numbers = null;
+  try { const b = patchBudget(dataDir); if (b && b.cap !== Infinity && b.used > b.cap) budget = budgetLine(b); } catch { budget = ""; }
+  try { const u = unledgeredCommits(dataDir); if (u?.warn) outside = u.line; } catch { outside = ""; }
+  try { const n = planNumbers(dataDir); if (n && !n.error) numbers = `${n.waves} waves, ${n.steps.total} steps (${n.steps.planned} planned + ${n.steps.fix} fix), ${n.points.total} points`; } catch { numbers = null; }
+  return { budget, outside, numbers };
 }
 
 const proofLine = (e) => !e.suite_proof ? "not evaluated" : e.suite_proof.fresh
@@ -312,7 +329,7 @@ export function renderReviewPack(p) {
   row("Steps", p.outcome.steps_planned, "", `${p.outcome.steps_done} of ${p.outcome.steps_total} done (${p.outcome.steps_added} added in sprint, ${p.outcome.steps_parked} parked)`);
   L.push("", "## Stories and their evidence", "");
   row("Story", "Pts", "Status", "Scenarios", "Spec", "Gaps", "Code review", "User flow", "Design / UI verify", "Risk"); row("---", "---", "---", "---", "---", "---", "---", "---", "---", "---");
-  for (const s of p.stories) row(`${showId(tix, s.id)} ${s.title}`.trim().slice(0, 60), s.points, s.status, s.scenarios, s.review?.spec || "—", s.review ? s.review.gaps : "—", s.review?.code ? `${s.review.code}${s.review.code_findings ? ` (${s.review.code_findings})` : ""}` : "—", s.user_flow, `${s.design ?? (s.ui ? "none" : "n/a")}${s.review?.design ? ` · ${s.review.design === "MATCHES" ? "matches the design" : s.review.design === "DIFFERS" ? `differs from the design${s.review.design_findings ? ` (${s.review.design_findings})` : ""}` : "NOT compared with the design"}` : s.ui_verify ? ` · ${s.ui_verify.runs - s.ui_verify.failed}/${s.ui_verify.runs} verify` : ""}`, s.risk ?? "—");
+  for (const s of p.stories) row(`${showId(tix, s.id)} ${s.title}`.trim().slice(0, 60), s.points, s.status, s.scenarios, s.review?.spec || "—", s.review ? s.review.gaps : "—", s.review?.code ? `${s.review.code}${s.review.code_findings ? ` (${s.review.code_findings})` : ""}` : "—", s.user_flow, `${s.design ?? (s.ui ? "none" : "n/a")}${s.review?.design ? ` · ${s.review.design === "MATCHES" ? "matches the design" : s.review.design === "DIFFERS" ? `differs from the design${s.review.design_findings ? ` (${s.review.design_findings})` : ""}` : "NOT compared with the design"}` : s.ui_verify ? ` · ${s.ui_verify.runs - s.ui_verify.failed}/${s.ui_verify.runs} verify` : ""}`, s.risk ? `${s.risk}${s.risk_size_alone ? " (critical from size alone)" : ""}` : "—");
   const looks = p.stories.filter((x) => x.ui_verify?.side_by_side);
   if (looks.length) {
     L.push("", "Design beside delivered (open each image: design left, delivered right):", "");
@@ -324,6 +341,8 @@ export function renderReviewPack(p) {
   L.push(`- Story reviews: ${q.story_reviews} — ${q.spec_findings_stories} with spec findings, ${q.gaps_found} gaps, ${q.code_findings} code-review findings`);
   L.push(`- Fixed in the sprint: ${q.patch_steps} patch step(s)${Object.keys(q.dispositions).length ? `; dispositions: ${Object.entries(q.dispositions).map(([k, v]) => `${k} ${v}`).join(", ")}` : ""}`);
   L.push(`- Cross-story code review: ${q.cross_story_code_review ? "ran" : p.stories.length <= 1 ? "not needed (one story)" : "not run"}`);
+  if (p.counts?.budget) L.push(`- Over the fix budget: ${p.counts.budget}`);
+  if (p.counts?.outside) L.push(`- ${p.counts.outside} (\`shipyard-data sprint fix-step outside\` lists them)`);
   if (q.outside_touches?.length) L.push(`- Steps that changed files their plan did not list: ${q.outside_touches.map((o) => `${o.step} (${o.count})`).join(", ")}${q.outside_touches.some((o) => o.collides) ? `; a file another step of the same wave declared: ${q.outside_touches.filter((o) => o.collides).map((o) => o.collides).join("; ")}` : ""}`);
   L.push("", "## Decisions made without asking", "");
   if (!p.decisions.length) L.push("None recorded.");
@@ -436,6 +455,8 @@ export function renderReviewDocument(p) {
   L.push(`- Story reviews: ${q.story_reviews} — ${q.gaps_found} gaps, ${q.code_findings} code-review findings`);
   L.push(`- Fixed inside the sprint: ${q.patch_steps} fix step(s)${Object.keys(q.dispositions).length ? ` (${Object.entries(q.dispositions).map(([k, v]) => `${k} ${v}`).join(", ")})` : ""}`);
   L.push(`- Cross-story code review: ${q.cross_story_code_review ? "ran" : p.stories.length <= 1 ? "not needed (one story)" : "not run"}`);
+  if (p.counts?.budget) L.push(`- Over the fix budget: ${p.counts.budget}`);
+  if (p.counts?.outside) L.push(`- ${p.counts.outside} (\`shipyard-data sprint fix-step outside\` lists them)`);
   if (q.outside_touches?.length) L.push(`- Steps that changed files their plan did not list: ${q.outside_touches.map((o) => `${o.step} (${o.count})`).join(", ")}${q.outside_touches.some((o) => o.collides) ? `; a file another step of the same wave declared: ${q.outside_touches.filter((o) => o.collides).map((o) => o.collides).join("; ")}` : ""}`);
 
   h(5);
@@ -459,6 +480,7 @@ export function renderReviewDocument(p) {
   row("Points per hour", hours > 0 ? `${(pts / hours).toFixed(2)} (${pts} pts in ${hours.toFixed(1)} h)` : "n/a", BASIS.estimated);
   // A sum of story points is still a sum of guesses: same basis as points per hour.
   if (p.velocity?.length) row("Points per sprint, recent", p.velocity.map((v) => `${v.sprint} ${v.points}`).join(" → "), BASIS.estimated);
+  if (p.counts?.numbers) row("Plan", p.counts.numbers, BASIS.measured);
   row("Builder runs", e.builder_dispatches, BASIS.measured);
   row("Retries", `${e.redispatches} (${e.warm_fixes} warm fixes)`, BASIS.reported);
   const bm = Object.entries(e.by_model ?? {});
@@ -487,6 +509,8 @@ export function renderReviewDocument(p) {
   }
 
   h(9);
+  // finding 46: a level set by size alone is said, never lowered.
+  for (const s of p.stories.filter((x) => x.risk_size_alone)) L.push(`- Risk: ${showId(tix, s.id)} is critical from size alone: no other signal (no sensitive path, no named harm) set the level.`, "");
   L.push(`Shortcuts added in this sprint. ${SHORTCUT_RULE} Listed for you, not triaged as findings; a security or bug finding on the same line is still triaged:`, "");
   const sc = p.shortcuts ?? { counted: false, reason: "not read", rows: [] };
   if (!sc.counted) L.push(`- not counted: ${sc.reason}`);

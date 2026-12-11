@@ -46,10 +46,12 @@ Work directly on the user's current branch. Each task gets one atomic commit.
 ```bash
 # User is on feature/auth (or main, or whatever they chose)
 # ... work on P001 ...
-git add -A && git commit -m "feat(P001): implement auth config"
+git add -- src/auth/config.ts tests/auth/config.test.ts && git commit -m "feat(P001): implement auth config"
 # ... work on P002 ...
-git add -A && git commit -m "feat(P002): build login page"
+git add -- src/pages/login.tsx tests/pages/login.test.tsx && git commit -m "feat(P002): build login page"
 ```
+
+Stage by path: the files the step changed, never `git add -A`. In place the tree is the owner's, and a sweep would take their files into a step's commit.
 
 ### Task Mode (parallel tasks)
 Each subagent works in a worktree with its own temporary task branch.
@@ -126,7 +128,7 @@ Between waves, the orchestrator:
 1. Rebases and merges every completed task branch onto the user's branch — one task, one branch, regardless of whether it was dispatched directly (task mode) or nested under a track coordinator (track mode); a track coordinator's own branch is removed, never merged (it never advanced)
 2. Resolves merge conflicts — for non-trivial conflicts, render the conflicting branch + file list as chat text, then hand the conflict back to the builder that wrote the branch (one warm attempt) or park the step — `AskUserQuestion` only when `execution.unattended: false`
 3. Deletes merged task branches, cleans up worktrees
-4. Delegates **wave-scoped build + tests** to a test subagent, except for a code-only wave (milestone mode): its code is built and tested at the next milestone (`pipeline-wave.md` Step 4)
+4. Delegates **wave-scoped build + tests** to a test subagent, except for a code-only wave (milestone mode): its code is built and tested at the next milestone (`pipeline-wave.md` Step 4). A milestone's build and tests are never delegated: the orchestrator starts `shipyard-data milestone run` itself
 5. Creates worktrees for next wave from updated user branch HEAD
 
 ## Hotfix Flow

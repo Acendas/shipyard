@@ -96,7 +96,7 @@ Set in the project's `.claude/settings.json`:
 
 After all subagents in a wave return:
 
-1. **Accept every gate-passed return first.** `shipyard-data step accept-return <task> sprint=<id> wave=<n> commit=<sha> --data-dir <data_dir>` for each `COMPLETE` return pins a `shipyard/keep-<task>` ref to the commit and records terminal evidence. From here the commit survives rebase, teardown, and worktree-name collisions — the insurance half of the integration gate. Use bare `shipyard-data anchor-commit` only for salvage paths where a branch tip must be preserved but the task did not pass the gate and must not be marked done.
+1. **Accept every gate-passed return first.** `shipyard-data step accept-return <task> sprint=<id> wave=<n> commit=<sha> --data-dir <data_dir>` for each `COMPLETE` return pins this run's own anchor `shipyard/keep-<scope>.<task>` to the commit (the scope comes from the data folder, so another run that reuses the step id never moves it) and records terminal evidence. From here the commit survives rebase, teardown, and worktree-name collisions — the insurance half of the integration gate. Use bare `shipyard-data anchor-commit` only for salvage paths where a branch tip must be preserved but the task did not pass the gate and must not be marked done.
 2. **Rebase each task branch sequentially onto the working branch**, in task-ID order (deterministic, replayable history even though tasks ran in parallel). Discover the branches from `git worktree list` (the `shipyard/wt-*` rows), never from `worktreeBranch`.
    ```
    for branch in shipyard/wt-T-042 shipyard/wt-T-043 ...; do

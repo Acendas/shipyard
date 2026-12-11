@@ -295,6 +295,23 @@ At the start and at the end. Never in the middle.
 
 If you cannot do the start items when the sprint starts, the stories that depend on them leave the sprint; they do not stop halfway. A check done by a person is recorded only from that person's answer; accepting the sprint does not confirm it. `shipyard-data sprint needs-you` prints the current line.
 
+## What is new in 4.1.1
+
+From the first full sprint on 4.1.0 (five stories, about 340 commits) and two reported bugs. No migration; a running sprint is never held by a new check.
+
+| Area | What changed |
+|---|---|
+| Two runs on one repository | Each run's safety anchors carry the run in their name; `quick start` reads the checkout you stand in |
+| A split that can be made | `deliver plan` proves the per-story split before it shows it; changes that cross stories get a branch of their own; `--as-is` sends the sprint branch as one pull request |
+| Fix work is counted | Every fix found in a sprint becomes a step through `sprint fix-step add`; the budget and work outside the step list show in the review |
+| Plans checked against reality | Ticket coverage before approval, unit names checked against the code, a journey test in an early milestone, the project's own gates decided at planning |
+| One command each | `milestone run`, `sprint write-steps`, `sprint numbers`, `sprint branch`, `cost estimate` |
+| Parallel builders | A shared resource (a port, an emulator) is held by one run at a time; each builder can get its own port |
+| Remote build host | With your recorded go, builders hand code to your build host through scratch refs; nothing else may be pushed |
+| Honest proofs | A test run is recorded as passed only for the command that really ran |
+
+Every new check, how to pass it and how to turn it off: [UPGRADING.md](UPGRADING.md).
+
 ## What is new in 4.1.0
 
 Code first, tests at milestones. No migration is needed; a sprint already running finishes the old way.
@@ -322,22 +339,7 @@ units with exact names    in each                       failures go to steps    
 | A test run in a few lines | `shipyard-logcap summary <name>`: counts, failing tests, the first error |
 | UX rules built in | 107 pages of UX rules ship with the plugin: `shipyard-data ux find <word>`, `ux brief <page>`. Design, build and review look a rule up instead of recalling it. The pages are drafts: they can warn, never fail a screen |
 
-Earlier patch releases (4.0.1 to 4.0.8) are in [UPGRADING.md](UPGRADING.md).
-
-## What is new in 4.0.8
-
-A patch release from one stalled morning on a real sprint, and one new thing: a guided tutorial. No migration is needed.
-
-| Area | What changed |
-|---|---|
-| A build keeps itself going | A build that only waits starts a timer of its own (`shipyard-data wake`) before it ends a turn, and a hook hands back a turn that ends mid-sprint without one. Before, a build stood still for 93 minutes: the job it waited for had ended, and nobody was told |
-| No goal needed | You do not have to type `/goal` for a sprint. One was set on the sprint that stalled and did not help |
-| Helpers finish before they hand back | A helper that started a command (a verify run, a job on another machine) is not let go while it still runs. It waits in the foreground with `shipyard-data wake --until-file <path>` or `--until "<command>"` and returns with the result |
-| `/ship-quick --tutorial` | A quick run with narration: one small change from your repository, on your branch, through every stage and every check, each explained as it comes. The item may be left out; the run then offers three small improvements it found in the code |
-| Narration by the CLI | `shipyard-data quick next`, `cursor advance` and the gates print a `TUTORIAL:` block in a tutorial run. The text is one file in the plugin, and a test pins its keys to real stages and gates |
-| Your models, your cost | The run uses the project's own models and routing. The first card says so; the close prints the run's time and cost reports |
-| `--sandbox` | `shipyard-data tutorial sandbox` makes a small Node project in a temporary folder, on branch `tutorial`, set up for Shipyard, to take the tutorial in |
-| Offered once | The first dashboard a project renders after this version offers the tutorial in its NEXT ACTION. The offer is recorded in `onboarding.json`, CLI-owned, so the line shows once per project |
+Earlier releases (4.0.1 to 4.0.8) are in [UPGRADING.md](UPGRADING.md).
 
 ## What is new in 4.0.7
 

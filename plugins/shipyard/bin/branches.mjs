@@ -19,11 +19,12 @@
  * transaction: all of it happens or none of it.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { logEvent } from "./_hook_lib.mjs";
 import { parseFrontmatter } from "./terminal-gate.mjs";
-import { QUICK_RUN_RE, quickRunFor } from "./shipyard-resolver.mjs";
+import { QUICK_RUN_RE, getProjectRoot, quickRunFor } from "./shipyard-resolver.mjs";
 
 const NAME_RE = /^shipyard\/(keep-|wt-)[A-Za-z0-9._-]+$/;
 const PATTERNS = ["refs/heads/shipyard/keep-*", "refs/heads/shipyard/wt-*"];
@@ -43,6 +44,24 @@ export function repoFor(dataDir) {
     if (root && existsSync(join(root, ".git"))) return root;
   } catch { /* no breadcrumb */ }
   return null;
+}
+
+/**
+ * The checkout whose branch a command means (GitHub issue 11): the one the person stands in, when it is a
+ * checkout (main or linked worktree) of the same repository as the data folder's breadcrumb; otherwise the
+ * breadcrumb's, as before. Several checkouts can share one data folder and each init rewrites the breadcrumb,
+ * so it can name another worktree on another branch. This is not a fallback for a missing breadcrumb: with
+ * no breadcrumb, or a current directory in another repository (`--data-dir A` typed inside B), B is never used.
+ */
+export function checkoutFor(dataDir) {
+  const root = repoFor(dataDir);
+  if (!root) return null;
+  let here;
+  try { here = getProjectRoot(); } catch { return root; }
+  if (!here || here === root) return root;
+  const common = (dir) => { const c = git(["rev-parse", "--path-format=absolute", "--git-common-dir"], dir); if (!c) return null; try { return realpathSync.native(c); } catch { return null; } };
+  const mine = common(root);
+  return mine && common(here) === mine ? here : root;
 }
 
 /**
@@ -80,8 +99,45 @@ export function ownedNames(root, names, owner = ownerFor(root)) {
   return names.filter((n) => (owners.get(n) ?? null) === owner);
 }
 
-/** Shipyard's own branches in `root`: [{ name, sha, kind, checked_out, contained }]. */
-export function listShipyardBranches(root, owner = ownerFor(root)) {
+/**
+ * Whose anchor this is (GitHub issue 14). `shipyard/keep-<step>` was shared by every run on a repository, so
+ * two runs that reuse a step id (two data folders, or a sprint and a quick run) moved each other's anchor and
+ * the earlier run's wave check called its own commit dangling. An anchor is now `shipyard/keep-<scope>.<step>`.
+ *
+ * The scope is the data folder that wrote it: the first 10 hex of sha256 of its real path. Every reader has
+ * the data folder, so every reader gets the same answer; a symlinked path gives the same scope; two folders
+ * give two scopes even when they share a project hash (two plugin installs); a quick run's folder is a folder
+ * of its own. A step id never holds a dot, so `<scope>.` tells a scoped name from an old one.
+ */
+const SCOPED_KEEP_RE = /^shipyard\/keep-([0-9a-f]{10})\.([A-Za-z][A-Za-z0-9_-]{0,63})$/;
+export function anchorScope(dataDir) {
+  // The real path of the nearest folder that exists, plus the rest: a folder not made yet (an anchor written
+  // before the first event) gets the same scope it will have once it exists (/var vs /private/var on macOS).
+  let real = resolve(String(dataDir)), rest = "";
+  for (;;) {
+    try { real = join(realpathSync.native(real), rest); break; } catch { /* not there yet: try its parent */ }
+    const up = dirname(real);
+    if (up === real) { real = join(real, rest); break; }
+    rest = join(basename(real), rest); real = up;
+  }
+  if (process.platform === "win32") real = real.toLowerCase();
+  return createHash("sha256").update(real).digest("hex").slice(0, 10);
+}
+export function anchorRef(dataDir, taskId) { return `shipyard/keep-${anchorScope(dataDir)}.${taskId}`; }
+/** The scope in an anchor's name, or null for an old unscoped name (and for every `wt-*` branch). */
+export function scopeOfRef(name) { return SCOPED_KEEP_RE.exec(String(name))?.[1] ?? null; }
+/**
+ * Keep the names this run may read or sweep: a scoped anchor only when the scope is this run's (`scope`
+ * null = none of them); any other name as before (the owner filter decides). An old unscoped anchor cannot be
+ * told apart from another run's by its name; no writer makes one any more, so it is treated as before the
+ * upgrade: the run that sees it under its owner may count and sweep it.
+ */
+export function inScope(names, scope) {
+  return names.filter((n) => { const s = scopeOfRef(n); return s === null || s === scope; });
+}
+
+/** Shipyard's own branches in `root`: [{ name, sha, kind, checked_out, contained }]. `scope`: this run's anchor scope (null: no scoped anchor is listed). */
+export function listShipyardBranches(root, owner = ownerFor(root), scope = null) {
   if (!root) return [];
   const raw = git(["for-each-ref", "--format=%(refname:short) %(objectname)", ...PATTERNS], root);
   if (!raw) return [];
@@ -91,7 +147,7 @@ export function listShipyardBranches(root, owner = ownerFor(root)) {
   return raw.split("\n").filter(Boolean).map((line) => {
     const [name, sha] = line.split(" ");
     return { name, sha, kind: name.startsWith("shipyard/keep-") ? "keep" : "wt", checked_out: checkedOut.has(name), contained: contained.has(name) };
-  }).filter((b) => NAME_RE.test(b.name) && /^[0-9a-f]{40,64}$/.test(b.sha) && (owners.get(b.name) ?? null) === owner);
+  }).filter((b) => NAME_RE.test(b.name) && /^[0-9a-f]{40,64}$/.test(b.sha) && (owners.get(b.name) ?? null) === owner && inScope([b.name], scope).length === 1);
 }
 
 /** Registered worktrees on a `shipyard/wt-*` branch: [{ path, branch, dirty }]. */
@@ -140,9 +196,9 @@ export function sprintInFlight(dataDir) {
 /**
  * Sweep. Returns { deleted, archived, skipped, label, refs_prefix } (counts) or { error }.
  */
-export function sweepBranches(root, { label = "swept", dryRun = false, owner = ownerFor(root) } = {}) {
+export function sweepBranches(root, { label = "swept", dryRun = false, owner = ownerFor(root), scope = null } = {}) {
   const safeLabel = String(label).replace(/[^A-Za-z0-9._-]/g, "-") || "swept";
-  const all = listShipyardBranches(root, owner);
+  const all = listShipyardBranches(root, owner, scope);
   const todo = all.filter((b) => !b.checked_out);
   const lines = [];
   for (const b of todo) {
@@ -166,9 +222,10 @@ export function main(dataDir, args = []) {
   const json = args.includes("--json");
   const root = repoFor(dataDir);
   const owner = ownerOf(dataDir);
+  const scope = anchorScope(dataDir);
   if (!root) { process.stderr.write("shipyard-data branches: this data dir records no project repository (.project-root is missing or is not a git checkout) — nothing to list or sweep\n"); process.exit(3); }
   if (sub === "status") {
-    const all = listShipyardBranches(root, owner);
+    const all = listShipyardBranches(root, owner, scope);
     const archived = (git(["for-each-ref", "--format=%(refname)", "refs/shipyard/archive/"], root) ?? "").split("\n").filter(Boolean).length;
     const wts = listShipyardWorktrees(root, owner);
     const out = { worktrees: wts.length, worktrees_dirty: wts.filter((w) => w.dirty).length, visible: all.length, anchors: all.filter((b) => b.kind === "keep").length, worktree_branches: all.filter((b) => b.kind === "wt").length, checked_out: all.filter((b) => b.checked_out).length, archived, sprint_in_flight: sprintInFlight(dataDir) };
@@ -185,7 +242,7 @@ export function main(dataDir, args = []) {
       process.exit(3);
     }
     const wt = sweepWorktrees(root, { dryRun: args.includes("--dry-run"), owner });
-    const r = sweepBranches(root, { label, dryRun: args.includes("--dry-run"), owner });
+    const r = sweepBranches(root, { label, dryRun: args.includes("--dry-run"), owner, scope });
     if (r.error) { process.stderr.write(`shipyard-data branches: ${r.error}\n`); process.exit(1); }
     r.worktrees_removed = wt.removed.length; r.worktrees_kept = wt.kept;
     if (!json && (wt.removed.length || wt.kept.length)) process.stdout.write(`${r.dry_run ? "would remove" : "removed"} ${wt.removed.length} finished builder worktree(s)${wt.kept.length ? `; left ${wt.kept.length}: ${wt.kept.map((k) => `${k.path} (${k.why})`).join(", ")}` : ""}\n`);

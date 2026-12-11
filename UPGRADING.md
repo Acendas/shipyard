@@ -2,6 +2,74 @@
 
 > **Note:** `/ship-init` was removed in v3.20.0. Onboarding now runs automatically on the first `/ship-status` in a project. Older sections below still mention `/ship-init` as historical record.
 
+## 4.1.0 → 4.1.1
+
+No migration. A release from the first full sprint run on 4.1.0 (five stories, about 340 commits, two independent reviews of the fixes) and two reported bugs. A sprint that has already started is never held by a new check.
+
+### Fixes
+
+| What | Detail |
+|---|---|
+| Anchor names carry their run | `shipyard/keep-<step>` is now `shipyard/keep-<scope>.<step>`, where the scope comes from the data folder. Two runs on one repository no longer move each other's anchors. Anchors written before the update still count for the run that sees them. If a gate already reports a "dangling" commit, run the command it prints: it now names this run's own ref and moves no other |
+| `quick start` reads your checkout | With several worktrees on one data folder, the branch is read from the checkout you stand in, when it belongs to the same repository |
+| One pull request per story, when stories took turns on files | `deliver plan` now proves the split before it prints it. A commit that cannot be shown inside its own story moves to the next branch up, or to one branch for changes that cross stories. Each branch is one commit. The plan takes a few minutes on a large sprint. `deliver plan --together` keeps such stories in one branch |
+| `shipyard-data milestone run` | One command runs a milestone's build and tests and records the result: `milestone run --wave <n>` or `--sprint-end`. The session no longer assembles it by hand |
+| `shipyard-data sprint write-steps` | Planning writes all step files from one input file (`--dry-run` first). `sprint revise-steps` changes them after the critic. `next-id <kind> --count <n>` reserves several ids |
+| A main branch that does not exist | `git.main_branch` naming a branch the repository lacks is a warning in `doctor` and one line on the dashboard. Fix: `shipyard-data config set main-branch <name>` |
+| Your own untracked files | With isolated builders, an untracked file that the plan does not touch is left alone and no longer asked about. In place (`--isolation false`, solo) readiness asks as before |
+| A paused discussion | `lock release discuss --pause` no longer leaves its topic attached to the next discussion |
+| A carried-over story | `sprint write-steps` takes a story's unstarted steps from an earlier sprint into the new plan (`"drop"` leaves one out) |
+
+### New checks that can stop a command
+
+| What | Detail |
+|---|---|
+| Ticket coverage before approval | A story with its own ticket is approved only when each sentence of the ticket maps to a scenario or a reason (`shipyard-data coverage draft`, then `coverage record`). Pass: record the map. Waive one story: `coverage waive --story <id> --answer "<the owner's words>"`. Turn off: `execution.ticket_coverage: false`. |
+| A unit that uses a file that does not exist | `sprint plan-score` refuses it. Pass: correct the path (from `shipyard-data map`) or add the name to an earlier step's `gives:`. Waive for one story: `--accept uses --story <id> --answer "<words>"`. A name the code map does not see in a file that exists is a note with close names, never a refusal (the map misses re-exports, constants and macros). Turn off with the rest of the plan score: `execution.parallel_plan: false`. |
+| Scenario text at a milestone before its tests (`gate:`) | `sprint plan-score` refuses it. Waive: `--accept gate --story <id> --answer "<words>"`. |
+| A journey that first runs at the sprint's end (`journey:`) | `sprint plan-score` refuses a plan where a journey could run mid-sprint but no milestone runs it. Pass: mark a wave `### Wave <n> (milestone)` or move a milestone. Waive: `--accept journey --answer "<words>"`. |
+| `sprint fix-step add` | New verb. Refuses with no running sprint (use `task add`), a sprint not yet started (use `revise-steps`), a story outside the sprint (use `/ship-sprint extend`), a bad `--from`, or a `--depends` with no step file. |
+| `sprint branch --create` | Makes a branch for the sprint only with `--answer "<the owner's words>"`. Without it, the branch is only shown. Refuses (exit 3) when the checked-out branch has commits the main tip does not hold: pass with `--from-here` (branches from the current commit, owner's words still needed, the base is logged) or switch to the main line first. Also refuses on a branch a quick run is bound to, and when the sprint's `base_sha` would not be in the new branch. |
+| Runner pushes | A `git push` stays refused unless the owner recorded a go once: `shipyard-data build-gate runner allow --remote <name> --ref-prefix <prefix> --answer "<words>"`. Then only the printed push passes: `git push --no-follow-tags --no-recurse-submodules <remote> HEAD:<prefix><sha>`, from this repository (a worktree of it counts), while the remote's push URL is the one recorded at the go. A push without the two flags, with `HOME=`, `XDG_CONFIG_HOME=` or `GIT_CONFIG*=` on the line, from another repository, or after the remote's URL changed is refused. Pass: run `runner allow` again with the owner's words. Revoke: `build-gate runner revoke`. |
+| Queue for a no-isolation wave | `queue enqueue --require-isolation` refuses a `ship-execute` wave when isolation resolves to none (as before), and now records the isolation it found. |
+| Shared resources (new) | With `execution.exclusive_resources: [port:3000]`, a second run that uses the same resource waits and gets exit 75 (`QUEUED, not run`, run it again), with a line that names the resource. This is a wait, not a failure. Turn off: remove the key. Note: every configured test and build command holds every listed resource, unless a `command_resources:` block says what each command holds (`unit: []` holds none). |
+| `shipyard-data port` range full | `port --for <step>` exits 3 when every port in `execution.port_range` is given to a live builder of any project of this install. Pass: widen the range, or `port --release <name>`. |
+| `shipyard-data port` record unreadable | The ports record is shared by every project of this install (`.ports.json` beside `projects/` in the plugin data folder). When it cannot be read, `port` exits 1 and gives no port, never a duplicate. Pass: fix or remove the file. |
+| Ticket coverage: one sentence per requirement | `coverage check` refuses a requirement that quotes more than one sentence of the ticket, and a `none:` reason under three words. Pass: one sentence per requirement, each with its scenarios or a reason. |
+| A push run from inside `"$(...)"`, a backtick, an alias, `send-pack` or `env -S` | Judged like any other push (refused without the owner's go). Text in single quotes and here-documents is still not judged. |
+| `shipyard-logcap run` of a shell chain | Each part of `sh -c "a && b"` is proven only when every part is a plain command (no builtin such as `exit`, `cd`, `true`, no assignment, no `$`/quote in the first word, no other shell syntax). Otherwise only the whole script's own text is recorded. A chain that used to prove its parts may now run once more before `--reuse` finds them. |
+| A model write to the shared `.ports.json` | Denied; the CLI owns it. |
+| Windows test tier with shell syntax | Refused again (exit 3). Put it in a script the project owns, or set a plain command. |
+| `shipyard-logcap run --as <text>` | Must name the command after `--`; otherwise exit 2 and nothing is recorded. |
+| A model write to `runner-push.json` or `.ports.json` | Denied; the CLI owns both files. |
+
+### Notes and new commands (these never stop a command)
+
+| What | Detail |
+|---|---|
+| Fix work goes through one verb | Every fix found in a sprint (review, gap, journey, milestone) becomes a step through `sprint fix-step add` and is built by a Shipyard builder. A fix that spans two stories is marked `cross_story` and its commit names no story's ticket. |
+| Fix budget | Past the budget, fixes still go in. The progress view and the review show `fix steps: 19 of 10 planned (190%)`; at 150% the review lists it under decisions made for you. |
+| Work outside the step list | `sprint fix-step outside` counts commits that name no step. Above `execution.unledgered_commit_warn` (default 10) the review shows a warning. |
+| Old agents | `shipyard-data wake`, `agents old` and the build's hand-back name an agent running longer than `execution.presumed_dead_minutes` (default 60). |
+| Unnamed helpers | Releasing a planning or discussion lock says when the command started helpers it cannot see end. |
+| `sprint numbers` | One source for waves, steps (planned, fix, person), points and capacity. Readiness prints it as it is. |
+| `sprint branch` | Shows the branch a sprint runs on; readiness puts it in the banner. |
+| Isolation first | Readiness runs `resolve-isolation` before its checks and records the run's isolation. The record lives in `.readiness-left.json`, beside the left list, and `resolve-isolation`, `queue enqueue` and readiness update it; `check-dirty-tree` reads only that file, so a long sprint no longer loses it. `resolve-isolation` logs `isolation_resolved` every time. At `readiness → wave_1_dispatch`, when the run gave no isolation of its own, the cursor resolves it from the config, records it and prints how to pass the person's `--isolation`; it never refuses there. A list written by 4.1.0 hides nothing until readiness runs again. |
+| Milestone wave marker | A planner can write `### Wave <n> (milestone)` to make a wave a milestone. The mark survives `revise-steps`. |
+| `risk score` breakdown | One line per signal; the signals that set the level are marked. |
+| Critical from size alone | When the diff's size is the only signal that made a story critical, `risk score` prints `critical (from size alone)` and the review says "critical from size alone". The level does not change. |
+| Token history | Each Shipyard builder's tokens are recorded when it stops (read once from its own transcript, and only when it grew since the last record). A transcript over 8 MB is not read: an `agent_tokens_skipped` event says so. `shipyard-data cost estimate` uses them; until a project has history it says "no history yet". |
+| Remote runner | A builder whose brief says `Runner: push first` pushes before the build. At the sprint's end, `archive-sprint` prints the command that removes the scratch refs; Shipyard never contacts a remote itself. |
+| Long runs | A run the platform moved to the background is waited for with `shipyard-data wake --until-file <exit file>`, never by polling. |
+| A port per builder (new) | `shipyard-data port --for <step> [--count n]` gives each builder its own port from `execution.port_range` (default 42000-42999). Unique by one record shared by every project of this install; the start place depends on the project and the step. The network is never probed, so pick a range nothing else uses. A port is given back when its builder is stopped, its claim fails, its wave's gate passes, the sprint ends, or after a day. Dispatch puts `Port:` and `Port env:` lines in the brief only when the project set `port_range` or `port_env`. |
+| `uses_resources` on a step | A step whose own command needs a shared resource lists it (`uses_resources: [port:3000]`); `shipyard-logcap run --uses <name>` does the same for one run. |
+| `infra check` port note | One note line when a command looks like it starts a server on a fixed port (`--port 3000`, `PORT=3000`, `:3000` in a URL) and nothing is declared, and when `ui.base_url` is one address for isolated builders. Never a refusal and never a filed task. |
+| `build-gate status` | Shows the declared resources and who holds them, also when the build gate is off. |
+| Deliver | Its temporary checkout no longer runs your git hooks, `core.fsmonitor`, LFS downloads or rerere, and ignores `GIT_DIR` / `GIT_WORK_TREE`. Other clean and smudge filters still run there, so its trees match yours. A long replay no longer dies at 120 s. A delivery planned on 4.1.0 keeps its shape (`deliver plan --as-is`, `--split` to change it). |
+| Commands with shell characters | Recorded under a quoted name; only a real `sh -c` script of plain commands is split into `&&` parts. Such commands run once more before `--reuse` finds them. |
+| Runner go, shown | `build-gate runner show` and the readiness line name where the remote pushes. A go recorded before this change says to record it again. |
+| New config keys | `execution.ticket_coverage` (true), `execution.unledgered_commit_warn` (10), `execution.exclusive_resources` ([]), `command_resources:` (block), `execution.port_range` (42000-42999), `execution.port_env` (""). |
+
 ## 4.0.8 → 4.1.0
 
 No migration. One change of default: builders no longer build or test each step. Things you will notice:

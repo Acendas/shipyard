@@ -218,3 +218,47 @@ test("a story's later fix step adds to its own slice; a merged history is still 
     assert.equal(storyOwnFiles(d, null, { base: b, head: "HEAD", cwd: r }), null);
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
+
+test("finding 46: critical from size alone is said in the score, the event and the review, and the level stays", () => {
+  const { base, d } = fixture();
+  try {
+    const r = join(base, "repo");
+    mkdirSync(r);
+    git(r, "init", "-q");
+    writeFileSync(join(r, "a.txt"), "x\n");
+    git(r, "add", "-A"); git(r, "commit", "-q", "-m", "init");
+    const b = git(r, "rev-parse", "HEAD");
+    mkdirSync(join(r, "src"));
+    writeFileSync(join(r, "src", "cart.ts"), Array.from({ length: 1200 }, (_, i) => `export const v${i} = ${i};`).join("\n") + "\n");
+    writeFileSync(join(r, "src", "cart.test.ts"), "test('cart', () => {});\n");
+    git(r, "add", "-A"); git(r, "commit", "-q", "-m", "big");
+    const h = git(r, "rev-parse", "HEAD");
+    const out = run(d, "score", "--base", b, "--head", h, "--story", "S001", "--repo", r);
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(out.stdout, /^risk: critical \(from size alone\)/);
+    assert.match(out.stdout, /▶ critical +diff_size/, "the breakdown names the signal");
+    const ev = events(d).filter((e) => e.type === "risk_scored").pop();
+    assert.equal(ev.level, "critical");
+    assert.equal(ev.size_alone, true);
+    const s = scoreRisk(d, { paths: ["db/migrations/2.sql"] });
+    assert.equal(s.size_alone, false, "a level set by a path is not size alone");
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test("finding 46: the review says 'critical from size alone' only when the latest critical score says so", async () => {
+  const { buildReviewPack, renderReviewPack, renderReviewDocument } = await import("../bin/review-pack.mjs");
+  const { base, d } = fixture();
+  try {
+    mkdirSync(join(d, "spec", "stories"), { recursive: true });
+    writeFileSync(join(d, "spec", "stories", "S001-cart.md"), "---\nid: S001\ntitle: Cart\nstatus: in-progress\nstory_points: 3\n---\n");
+    const ev = (o) => ({ ts: "2026-12-10T10:00:00Z", sprint: "sprint-001", type: "risk_scored", story: "S001", ...o });
+    const at = (o, m) => ({ ...ev(o), ts: `2026-12-10T10:0${m}:00Z` });
+    const withFlag = buildReviewPack(d, { events: [at({ level: "high" }, 0), at({ level: "critical", size_alone: true }, 1)] });
+    assert.equal(withFlag.stories[0].risk_size_alone, true);
+    assert.match(renderReviewPack(withFlag), /critical \(critical from size alone\)/);
+    assert.match(renderReviewDocument(withFlag), /- Risk: S001 is critical from size alone/);
+    const old = buildReviewPack(d, { events: [at({ level: "critical" }, 0)] });
+    assert.equal(old.stories[0].risk_size_alone, false, "an event without the field says nothing");
+    assert.doesNotMatch(renderReviewDocument(old), /from size alone/);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});

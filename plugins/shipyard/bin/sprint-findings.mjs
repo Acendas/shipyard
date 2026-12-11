@@ -86,7 +86,7 @@ export function sprintFindings({ dataDir, events, sprintId, sprintStoryIds = [],
       f.state = "settled";
     } else if (!f.fixed_by) {
       f.state = "needs-fix";
-      f.detail = `${f.id} is a ${f.severity || "unrated"}-severity defect found in this sprint, so it is fixed in this sprint — write a patch step (\`shipyard-data next-id steps\`, the step file, \`patch_step_created\`), dispatch it, then \`shipyard-data idea triage ${f.id} --kind defect --severity ${f.severity || "medium"} --fixed-by <step id>\`. Only a low-severity defect may wait in the backlog.`;
+      f.detail = `${f.id} is a ${f.severity || "unrated"}-severity defect found in this sprint, so it is fixed in this sprint — write a fix step (\`shipyard-data sprint fix-step add --story <story> --title "..." --from review --finding ${f.id} --touches <files>\`), dispatch it, then \`shipyard-data idea triage ${f.id} --kind defect --severity ${f.severity || "medium"} --fixed-by <step id>\`. Only a low-severity defect may wait in the backlog.`;
     } else {
       const st = stepStatus(f.fixed_by);
       f.state = st === "complete" || st === "parked" ? "settled" : "fix-open";

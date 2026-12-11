@@ -45,7 +45,7 @@ import { fileURLToPath } from "node:url";
 import { atomicWrite, logEvent } from "./_hook_lib.mjs";
 import { parseFrontmatter } from "./terminal-gate.mjs";
 import { planInfo } from "./sprint-ahead.mjs";
-import { listShipyardBranches, listShipyardWorktrees, repoFor, sprintInFlight, sweepBranches, sweepWorktrees } from "./branches.mjs";
+import { anchorScope, checkoutFor, listShipyardBranches, listShipyardWorktrees, repoFor, sprintInFlight, sweepBranches, sweepWorktrees } from "./branches.mjs";
 import { QUICK_RUN_RE, getDataDir, getProjectRoot, homeOf, quickRunFor } from "./shipyard-resolver.mjs";
 import { ensureInitializedDataDir } from "./init-data.mjs";
 import { readEvents } from "./event-report.mjs";
@@ -234,7 +234,7 @@ function start(home, args) {
     return;
   }
   if (!item && !tutorial) fail("say what to build: quick start <the item, in words, or an id, or a ticket key>", 2);
-  let root = repoFor(home);
+  let root = checkoutFor(home); // the checkout the person is in, when it is one of this repository's (issue 11)
   if (!root || !existsSync(join(home, "config.md"))) {
     // A working copy made beside the project (`git worktree add`) is a project of its own to Shipyard and starts
     // empty. For a quick run it takes the settings of the project it was made from, so nothing has to be set up twice.
@@ -336,14 +336,14 @@ function finish(dir) {
   if (s.stage !== "finish") { process.stderr.write(`shipyard-data quick finish: ${s.info.run} is not finished, it is at "${s.stage}".\n`); printNext(dir, false); process.exit(3); }
   const held = heldLocks(dir);
   if (held.length) fail(`${held.join(" and ")} of this run is still open. Let that command end first.`);
-  const root = repoFor(dir);
+  const root = checkoutFor(dir);
   const owner = s.info.run;
   // Builders are temporary (the owner's rule): a merged builder's worktree and branch go; unmerged work is kept under an archive ref.
   const wt = sweepWorktrees(root, { owner });
   if (wt.kept.length) fail(`${wt.kept.length} builder working cop${wt.kept.length === 1 ? "y" : "ies"} of this run still ${wt.kept.length === 1 ? "has" : "have"} uncommitted changes and ${wt.kept.length === 1 ? "was" : "were"} not removed:\n${wt.kept.map((k) => `  ${k.path} (${k.why})`).join("\n")}\n  Look at ${wt.kept.length === 1 ? "it" : "them"}: commit and merge what is wanted, or remove the folder, then run this again.`);
-  const swept = sweepBranches(root, { label: owner, owner });
+  const swept = sweepBranches(root, { label: owner, owner, scope: anchorScope(dir) });
   if (swept.error) fail(swept.error, 1);
-  const left = [...listShipyardWorktrees(root, owner).map((w) => w.path), ...listShipyardBranches(root, owner).map((b) => b.name)];
+  const left = [...listShipyardWorktrees(root, owner).map((w) => w.path), ...listShipyardBranches(root, owner, anchorScope(dir)).map((b) => b.name)];
   if (left.length) fail(`builder leftovers of this run could not be removed: ${left.join(", ")}.`);
   const tip = git(["rev-parse", "HEAD"], root);
   const commits = Number(git(["rev-list", "--count", `${s.info.base}..HEAD`], root) ?? 0);
@@ -374,7 +374,7 @@ export function merged(root, info) {
 
 /** Finished runs whose branch has been merged into where the checkout is now: ready to land. */
 export function landable(home) {
-  const root = repoFor(home);
+  const root = checkoutFor(home);
   if (!root) return [];
   const here = quickRunFor(root)?.run ?? null;
   return listRuns(home).filter((r) => r.state === "finished" && r.run !== here && git(["symbolic-ref", "--short", "-q", "HEAD"], root) !== r.branch && merged(root, r));
@@ -396,7 +396,7 @@ function land(home, args) {
   if (!info) fail(`no run ${run} in this project.`);
   if (info.state === "landed") { process.stdout.write(`${run} has already landed.\n`); return; }
   if (info.state !== "finished") fail(`${run} is ${info.state}, not finished. Only a finished run lands.`);
-  const root = repoFor(home);
+  const root = checkoutFor(home);
   const ai = args.indexOf("--answer");
   const answer = ai !== -1 ? String(args[ai + 1] ?? "").trim() : "";
   if (!merged(root, info) && !answer) fail(`branch ${info.branch} (${String(info.tip).slice(0, 8)}) is not merged into the branch this working copy is on.\n  Merge it first. If it went in another way (a squash merge), the owner says so: quick land ${run} --answer "<their words>"`);
@@ -447,7 +447,7 @@ function drop(home, args) {
   if (held.length) fail(`${held.join(" and ")} of ${run} is still open. End that command first.`);
   const root = repoFor(home);
   const wt = sweepWorktrees(root, { owner: run });
-  const swept = sweepBranches(root, { label: run, owner: run });
+  const swept = sweepBranches(root, { label: run, owner: run, scope: anchorScope(dir) });
   giveBack(home, info);
   for (const id of info.taken ?? []) {
     const r = records(home, STORY_KINDS).find((x) => x.id === id);
@@ -463,7 +463,7 @@ function list(home, json) {
   const runs = listRuns(home);
   if (json) { process.stdout.write(JSON.stringify(runs.map(({ dir, ...r }) => ({ ...r, dir: relative(home, dir) }))) + "\n"); return; }
   if (!runs.length) { process.stdout.write("No quick runs in this project.\n"); return; }
-  const root = repoFor(home);
+  const root = checkoutFor(home);
   process.stdout.write("run        state     branch                          item\n");
   for (const r of runs) {
     const state = r.state === "active" ? stageOf(r.dir)?.stage ?? "active" : r.state === "finished" && root && merged(root, r) ? "merged" : r.state;

@@ -365,6 +365,16 @@ export function normalizeIsolationToken(raw) {
 }
 
 /**
+ * The one answer to "does this run isolate builders in worktrees?" (`resolve-isolation`). Precedence: the
+ * invocation's flag > `execution.isolation` > `worktree`. Returns "worktree" | "none", or null for a flag
+ * that is not a known word (callers refuse it; it is never read as either value).
+ */
+export function resolveIsolationValue(dataDir, flagRaw = null) {
+  if (flagRaw != null) return normalizeIsolationToken(flagRaw);
+  return readExecutionIsolation(dataDir);
+}
+
+/**
  * Role -> model tier for `shipyard-data resolve-model`. Roles are the
  * `agent_effort` roles. `think` is the think tier, `coordinator` the light
  * tier, everything else is labor on the `build` tier; `orchestrate` is the user-command shell and is never a dispatch role.
@@ -701,6 +711,30 @@ export function effectiveVerifyMode(dataDir) {
     }
     return "step";
   } catch { return "step"; }
+}
+
+/**
+ * `execution.port_range` (after 4.1, default 42000-42999): the ports `shipyard-data port` hands to
+ * isolated builders. `configured` is false when the key is absent: then no brief carries a `Port:` line.
+ * A malformed value keeps the default.
+ */
+export function readPortRange(dataDir) {
+  const raw = (readExecutionScalar(dataDir, "port_range") ?? "").replace(/^["']|["']$/g, "");
+  const m = raw.match(/^(\d{2,5})-(\d{2,5})$/);
+  const lo = m ? Number(m[1]) : NaN, hi = m ? Number(m[2]) : NaN;
+  const ok = m && lo >= 1024 && hi <= 65535 && lo <= hi;
+  return { lo: ok ? lo : 42000, hi: ok ? hi : 42999, configured: Boolean(raw) };
+}
+
+/** `execution.port_env` (after 4.1): the environment variable the project's server reads its port from, or "". */
+export function readPortEnv(dataDir) {
+  const raw = (readExecutionScalar(dataDir, "port_env") ?? "").replace(/^["']|["']$/g, "");
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(raw) ? raw : "";
+}
+
+/** `execution.ticket_coverage` (default true, after 4.1): a story with a ticket maps the ticket's sentences to scenarios before approval. */
+export function readTicketCoverage(dataDir) {
+  return String(readExecutionScalar(dataDir, "ticket_coverage")).toLowerCase() !== "false";
 }
 
 /** `execution.impact_map` (default true, 4.1): each sprint story needs a recorded impact map before the sprint starts. */

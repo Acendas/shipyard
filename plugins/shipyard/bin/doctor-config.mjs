@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { mainBranchMessage, mainBranchProblem } from "./main-branch.mjs";
 import { readBlockScalar, readMaxSessionMinutes, readPresumedDeadMinutes, readAssumedPointsPerHour, readCodeReviewLevel, CODE_REVIEW_LEVELS, readRiskMaxCriticalPerSprint, readUiConfig, isLegacyClaudeModelId, normalizeLegacyModel } from "./config-read.mjs";
 
 const DISPATCH_TIERS = ["think", "build"];
@@ -120,6 +121,19 @@ export function collectConfigErrors(dataDir) {
   return errors;
 }
 
+/**
+ * `git.main_branch` names no branch of this repository (4.1.0). A warning, never a finding: the value is the
+ * owner's, so an unattended `/ship-execute` would read an exit-1 doctor as an unfixable stop. The status
+ * dashboard says it to the person (`SHIPYARD_MAIN_BRANCH_MISSING`).
+ */
+export function checkMainBranch(dataDir) {
+  let mb = null;
+  try { mb = mainBranchProblem(dataDir); } catch { mb = null; }
+  if (!mb) return [];
+  const [detail, fix] = mainBranchMessage(mb).split(" Fix: ");
+  return [{ kind: "config-main-branch", detail, hint: `Ask the owner which branch work merges into, then: ${fix} (Shipyard never changes it by itself).` }];
+}
+
 export function collectConfigWarnings(dataDir) {
-  return [...checkModelTiers(dataDir)];
+  return [...checkModelTiers(dataDir), ...checkMainBranch(dataDir)];
 }

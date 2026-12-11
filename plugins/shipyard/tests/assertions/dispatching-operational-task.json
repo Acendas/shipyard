@@ -293,5 +293,12 @@
     "type": "contains",
     "pattern": "shipyard-logcap tail <task_id>-run-<iteration> --lines 20",
     "target": "agent:shipyard-operational-task"
+  },
+  {
+    "name": "task_commit_anchored_names_scoped_ref",
+    "type": "contains",
+    "pattern": "shipyard/keep-<scope>.<task>",
+    "target": "ref:event-types.md",
+    "why": "GitHub issue 14: the anchored ref is scoped to the data folder; an old unscoped one still counts."
   }
 ]

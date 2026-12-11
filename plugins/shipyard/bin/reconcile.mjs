@@ -20,7 +20,7 @@ import { spawnSync } from "node:child_process";
 import { logEvent } from "./_hook_lib.mjs";
 import { parseFrontmatter, sprintStoryIds } from "./terminal-gate.mjs";
 import { parseFrontmatterList } from "./frontmatter-list.mjs";
-import { listShipyardBranches, listShipyardWorktrees, ownerOf, repoFor, sprintInFlight } from "./branches.mjs";
+import { anchorScope, listShipyardBranches, listShipyardWorktrees, ownerOf, repoFor, sprintInFlight } from "./branches.mjs";
 import { readSweepBranches } from "./config-read.mjs";
 import { landable } from "./quick.mjs";
 
@@ -122,7 +122,7 @@ export function findDrift(dataDir) {
       const clean = wts.filter((w) => !w.dirty), dirty = wts.filter((w) => w.dirty);
       if (clean.length) findings.push({ kind: "stale-worktrees", id: `${clean.length}`, detail: `${clean.length} finished builder worktree(s) are still on disk with no sprint running`, fix: [["branches", "sweep", "--label", `reconciled-${new Date().toISOString().slice(0, 10)}`]], hint: "removed; their commits stay on their branches, which are swept" });
       for (const w of dirty) findings.push({ kind: "worktree-with-uncommitted-work", id: w.path, detail: `${w.path} (${w.branch}) has uncommitted changes and no sprint is running`, hint: "look at it, then commit or discard it yourself; Shipyard does not delete uncommitted work" });
-      const left = clean.length ? [] : listShipyardBranches(repoFor(dataDir), ownerOf(dataDir)).filter((b) => !b.checked_out);
+      const left = clean.length ? [] : listShipyardBranches(repoFor(dataDir), ownerOf(dataDir), anchorScope(dataDir)).filter((b) => !b.checked_out);
       if (left.length) findings.push({ kind: "stale-shipyard-branches", id: `${left.length}`, detail: `${left.length} Shipyard branch(es) from finished sprints are still listed by \`git branch\` (${left.filter((b) => b.kind === "keep").length} anchors, ${left.filter((b) => b.kind === "wt").length} worktree branches)`, fix: [["branches", "sweep", "--label", `reconciled-${new Date().toISOString().slice(0, 10)}`]], hint: "merged ones deleted, the rest kept out of sight under refs/shipyard/archive/" });
     }
   } catch { /* no git here: nothing to report */ }

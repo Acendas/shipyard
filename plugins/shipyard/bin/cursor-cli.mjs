@@ -69,13 +69,14 @@ import {
   sprintStoryIds,
 } from "./terminal-gate.mjs";
 import { writeProgress } from "./progress-render.mjs";
-import { effectiveVerifyMode, hasConfiguredCommand, readMaxSessionMinutes, readPresumedDeadMinutes, readRefactorScope, readPatchWaveTests, readOverlapWaves, readExecutionIsolation, readTriageSprintFindings } from "./config-read.mjs";
+import { effectiveVerifyMode, hasConfiguredCommand, readMaxSessionMinutes, readPresumedDeadMinutes, readRefactorScope, readPatchWaveTests, readOverlapWaves, readExecutionIsolation, readTriageSprintFindings, resolveIsolationValue } from "./config-read.mjs";
 import { sprintFindings } from "./sprint-findings.mjs";
 import { checkReviewDocument } from "./review-pack.mjs";
 import { detectPresumedDeadForDataDir } from "./presumed-dead.mjs";
 import { evaluateSessionBudget } from "./session-budget.mjs";
 import { reconcileSessionClock } from "./session-clock.mjs";
 import { readyOwed, readySettled } from "./build-gate.mjs";
+import { noteIsolation, runOwnIsolation } from "./readiness-check.mjs";
 import { milestoneSkips } from "./milestone.mjs";
 
 /** Edges of the sprint end that only milestone mode may take (4.1, review after green). */
@@ -753,6 +754,23 @@ export function cursorAdvance(dataDir, pipelineArg, stage, rest, { now = new Dat
     }
   }
 
+  // The run's isolation is on record before the first builders go out (review 413 #11). The 4.1.0 texts call
+  // `resolve-isolation` only after this edge, so instead of refusing, the edge resolves it here (from the
+  // config) when the run gave no word of its own since the execution lock was taken (readiness's own
+  // config-only record does not count), and says how to pass the person's flag. A record the run made
+  // (`resolve-isolation`, `queue`, or one carrying a flag) is kept. A sprint already past this edge is never touched.
+  if (pipeline === "ship-execute" && prior && !terminal && normalizeStage(pipeline, from)?.key === "readiness" && normalizeStage(pipeline, stage)?.key === "wave_dispatch") {
+    try {
+      if (!runOwnIsolation(dataDir)) {
+        const iso = resolveIsolationValue(dataDir, null);
+        if (iso) {
+          noteIsolation(dataDir, iso, { by: "cursor" });
+          process.stderr.write(`isolation: this run gave no --isolation of its own, so it was resolved from the config: ${iso}. When the person gave --isolation, run shipyard-data resolve-isolation --flag <value> now, before the builders start.\n`);
+        }
+      }
+    } catch { /* no record: check-dirty-tree then hides nothing, the safe side */ }
+  }
+
   // IDEA-009: leaving wave_N_boundary is refused while the latest integration
   // verdict in this boundary window is wave_integration_failed. The gate
   // (verify-wave-integrated) only ever emitted the event; nothing stopped the
@@ -763,7 +781,7 @@ export function cursorAdvance(dataDir, pipelineArg, stage, rest, { now = new Dat
     if (verdict === "wave_integration_failed") {
       gateFail("cursor advance refused — wave integration gate failed in this boundary", [
         `The latest wave_integration_* event since entering ${from} is wave_integration_failed (un-integrated shipyard/wt-* branch or dangling return commit).`,
-        "Integrate the named branches (or `shipyard-data anchor-commit <task> <sha>` a dangling return), then re-run `shipyard-data verify-wave-integrated` until it exits 0 — its wave_integration_verified event clears this gate.",
+        `Integrate the named branches (or \`shipyard-data anchor-commit <task> <sha> --data-dir "${dataDir}"\` a dangling return: it writes this run's own anchor and moves no other run's), then re-run \`shipyard-data verify-wave-integrated\` until it exits 0. Its wave_integration_verified event clears this gate.`,
         "Do not remove worktrees before the gate passes.",
       ]);
     }

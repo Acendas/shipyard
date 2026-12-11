@@ -283,5 +283,11 @@
   "type": "contains",
   "pattern": "the CLI records the offer as it prints the line",
   "why": "once per project, recorded by the CLI, never decided by the model"
+ },
+ {
+  "name": "main_branch_missing_is_shown",
+  "type": "contains",
+  "pattern": "SHIPYARD_MAIN_BRANCH_MISSING:",
+  "why": "4.1.1: the template default named a branch the repository does not have and nothing said so."
  }
 ]

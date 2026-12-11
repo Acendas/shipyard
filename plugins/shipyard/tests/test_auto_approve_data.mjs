@@ -787,3 +787,13 @@ test("cli-owned deny: any file under <data>/deliver/ is DENIED, before and after
     assert.equal(out?.permissionDecision, "allow", "a name that only starts with deliver is not the folder");
   });
 });
+
+// Review 413 #9: the ports record moved to the plugin data root, beside projects/; it stays CLI-owned there.
+test("cli-owned deny: the shared .ports.json beside projects/ is DENIED", async () => {
+  await withTempDir(async (root) => {
+    const sd = join(root, "projects", "abc123abc123");
+    mkdirSync(sd, { recursive: true });
+    const { stdout } = await runWithEnv({ tool_name: "Write", tool_input: { file_path: join(root, ".ports.json"), content: "{}" } }, { SHIPYARD_DATA: sd });
+    assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "deny");
+  });
+});

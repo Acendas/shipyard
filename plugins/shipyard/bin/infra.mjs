@@ -23,6 +23,10 @@ import { detectStack } from "./init-data.mjs";
 import { projectScope } from "./verify-ledger.mjs";
 import { readEvents } from "./terminal-gate.mjs";
 import { logEvent } from "./_hook_lib.mjs";
+import { readGateConfig } from "./build-gate.mjs";
+import { readStepProbe } from "./step-probe.mjs";
+import { readPortRange, readPortEnv, readUiConfig, readExecutionIsolation } from "./config-read.mjs";
+import { parseWaves } from "./terminal-gate.mjs";
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "shipyard-data.mjs");
 export const SLOW_SUITE_SECONDS = 60;
@@ -154,7 +158,50 @@ export function infraReport(dataDir, { projectDir = null } = {}) {
     closed_task: infraTask(dataDir) && !infraTask(dataDir).open ? infraTask(dataDir).id : null,
     worth_a_task: needsTask && slow && !infraTask(dataDir),
     can_apply: items.some((i) => i.fix?.type === "config"),
+    notes: (() => { try { return sharedResourceNotes(dataDir); } catch { return []; } })(),
   };
+}
+
+/** A fixed port a command names: `--port 3000`, `--port=3000`, `PORT=3000`, or `:3000` in a URL. null when none. */
+export function fixedPort(command) {
+  const m = String(command ?? "").match(/--port[ =](\d{2,5})\b|\bPORT=(\d{2,5})\b|https?:\/\/[^\s/:'"]+:(\d{2,5})\b/);
+  return m ? m[1] ?? m[2] ?? m[3] : null;
+}
+
+/**
+ * Notes, never items (after 4.1, finding 59): commands that look like they start a server on a fixed
+ * port while nothing about shared resources is declared. A note never changes the exit code and never
+ * files a task: a project with one port and one builder at a time is fine.
+ */
+export function sharedResourceNotes(dataDir) {
+  const notes = [];
+  let cfg;
+  try { cfg = readGateConfig(dataDir); } catch { return notes; }
+  const declared = cfg.exclusive.length || Object.keys(cfg.tierUses ?? {}).length || readPortRange(dataDir).configured || readPortEnv(dataDir);
+  if (declared) return notes;
+  const commands = Object.entries(cfg.tiers ?? {}).map(([tier, c]) => ({ where: tier, c }));
+  try {
+    const plan = readFileSync(join(dataDir, "sprints", "current", "SPRINT.md"), "utf8");
+    const ids = new Set(parseWaves(plan).flatMap((w) => w.tasks));
+    for (const n of readdirSync(join(dataDir, "spec", "steps"))) {
+      const id = n.match(/^([A-Z]{1,3}\d+)/)?.[1];
+      if (!id || !ids.has(id)) continue;
+      const probe = readStepProbe(readIf(join(dataDir, "spec", "steps", n)));
+      if (probe) commands.push({ where: `${id}'s probe`, c: probe });
+    }
+  } catch { /* no plan: the configured commands only */ }
+  const isolated = (() => { try { return readExecutionIsolation(dataDir) !== "none"; } catch { return true; } })();
+  const seen = new Set();
+  for (const { where, c } of commands) {
+    const port = fixedPort(c);
+    if (!port || seen.has(`${where}:${port}`)) continue;
+    seen.add(`${where}:${port}`);
+    notes.push(`${where} uses port ${port} and nothing is declared: two builders' runs could share it, and a test could reach the other builder's server. Either \`execution.port_env: <the variable your server reads>\` (each builder gets its own port: \`shipyard-data port --for <step>\`) or \`execution.exclusive_resources: [port:${port}]\` (runs that use it go one at a time; every test and build command holds it unless \`command_resources:\` names what each holds).`);
+  }
+  let base = "";
+  try { base = readUiConfig(dataDir).base_url ?? ""; } catch { base = ""; }
+  if (base && isolated) notes.push(`ui.base_url (${base}) is one address for every isolated builder: with more than one builder in a wave, each screen check reaches the same server. Give each builder its own port (\`execution.port_env\`) or declare it (\`execution.exclusive_resources: [port:${fixedPort(base) ?? "<port>"}]\`).`);
+  return notes;
 }
 
 export function renderInfra(r) {
@@ -167,6 +214,7 @@ export function renderInfra(r) {
   else if (r.open_task) L.push(`  ${r.open_task} is still open though nothing is missing any more: close it (shipyard-data task set-status ${r.open_task} done)`);
   else if (r.closed_task && r.items.some((i) => i.fix?.type === "task")) L.push(`  ${r.closed_task} is closed and something is still missing: what is left is more than a small task. Plan it: /ship-discuss ${r.closed_task}`);
   else if (r.items.some((i) => i.fix?.type === "task")) L.push(r.worth_a_task ? "  worth building now: `shipyard-data infra apply` files the task" : "  the rest needs a small piece of work; it is filed once the suite is measured at 60 s or more");
+  for (const n of r.notes ?? []) L.push(`  note: ${n}`);
   return L.join("\n");
 }
 

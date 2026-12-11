@@ -89,7 +89,7 @@ Operational tasks run in two phases inside the subagent's loop:
 If exit was non-zero, take the findings from the summary, then read the capture for the detail of each one it names (format depends on the tool). For each finding:
 
 - **In-scope** (relates to recent work, fixes a real failure): apply a fix in-place. Commit atomically: `fix(<task_id>): <one-line>`.
-- **Out-of-scope** (pre-existing, unrelated to this task's intent): file as a bug task (idea file under `<SHIPYARD_DATA>/spec/ideas/` if not yet a task; or a `B-*` bug if it warrants a sprint slot). Cap at `max_patch_tasks` to prevent scope creep.
+- **Out-of-scope** (pre-existing, unrelated to this task's intent): file as a bug task (idea file under `<SHIPYARD_DATA>/spec/ideas/` if not yet a task; or a `B-*` bug if it warrants a sprint slot). Cap at `max_patch_tasks` to prevent scope creep. A fix that must land in this sprint is filed by main with `shipyard-data sprint fix-step add --from milestone`, never written by hand.
 
 After fixes commit, decide the next iteration's command:
 

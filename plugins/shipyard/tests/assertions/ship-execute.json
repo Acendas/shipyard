@@ -48,7 +48,7 @@
   {
     "name": "has_patch_task_budget",
     "type": "contains",
-    "pattern": "Patch-task budget",
+    "pattern": "Fix-step budget \\(a plan check, not a stop\\)",
     "target": "ref:task-dispatch.md"
   },
   {
@@ -4608,9 +4608,9 @@
   {
     "name": "patch_budget_no_inline_ask",
     "type": "contains",
-    "pattern": "reason=patch_budget",
+    "pattern": "A fix of a real defect is never held back",
     "target": "ref:task-dispatch.md",
-    "why": "4.7.2: the patch budget is decided by the ladder under unattended execution, not by an inline question"
+    "why": "4.7.2: the patch budget is decided by the ladder under unattended execution, not by an inline question; after 4.1 the budget is a plan check: the CLI logs the over-run and the 150% decision, so there is nothing to ask"
   },
   {
     "name": "design_compared_at_story_review",
@@ -4668,8 +4668,8 @@
   {
     "name": "patch_budget_in_decision_ladder",
     "type": "contains",
-    "pattern": "while `shipyard-data patch-budget` exits 0",
-    "why": "4.17.1: sprint-011's orchestrator counted '5 of 5' by hand from a config comment; the CLI cap was 10. The command was named only in a reference it never loaded"
+    "pattern": "logs `patch_step_created` and counts the budget",
+    "why": "4.17.1: sprint-011's orchestrator counted '5 of 5' by hand from a config comment; the CLI cap was 10. The command was named only in a reference it never loaded; after 4.1 the fix-step verb counts it"
   },
   {
     "name": "story_risk_is_scored_on_its_own_files",
@@ -4904,8 +4904,8 @@
     "name": "milestone_rerun_failed_order",
     "type": "contains",
     "target": "ref:pipeline-sprint-complete.md",
-    "pattern": "`test_commands.rerun_failed` when it is set; else `test_commands.scoped` with `\\{files\\}` = the failed test files; else the tier's full command",
-    "why": "4.1: a fix is confirmed by the failed tests only"
+    "pattern": "`shipyard-data milestone run --sprint-end --failed-only` when `test_commands.rerun_failed` is set \\(exit 3 says it is not\\); else `test_commands.scoped` with `\\{files\\}` = the failed test files, through `shipyard-logcap run SPRINT-rerun -- <command>`; else `shipyard-data milestone run --sprint-end --only tests`",
+    "why": "4.1: a fix is confirmed by the failed tests only; 4.1.1: each rung runs through the milestone verb or logcap, never raw"
   },
   {
     "name": "milestone_red_escalates_past_cap",
@@ -5128,5 +5128,323 @@
     "pattern": "shipyard-logcap tail <name> --lines <n>",
     "target": "ref:pipeline-wave.md",
     "why": "a bare tail prints the whole capture"
+  },
+  {
+    "name": "milestone_run_verb_in_skill",
+    "type": "contains",
+    "pattern": "A\\ milestone's\\ build\\ and\\ suite\\ are\\ one\\ verb\\ you\\ start\\ yourself,\\ in\\ the\\ background\\ with\\ a\\ wake:\\ `shipyard\\-data\\ milestone\\ run\\ \\-\\-wave\\ <n>`\\ or\\ `\\-\\-sprint\\-end`",
+    "why": "4.1.1: the milestone build and suite had no verb; the operational agent refused it (no step file) and the orchestrator ran the build tool raw in its foreground, outside capture, gate and ledger"
+  },
+  {
+    "name": "milestone_never_operational_agent_skill",
+    "type": "contains",
+    "pattern": "never\\ hand\\ a\\ milestone\\ to\\ the\\ operational\\ agent",
+    "why": "4.1.1: the milestone build and suite had no verb; the operational agent refused it (no step file) and the orchestrator ran the build tool raw in its foreground, outside capture, gate and ledger"
+  },
+  {
+    "name": "milestone_run_how_section",
+    "type": "contains",
+    "pattern": "\\*\\*How\\ a\\ milestone\\ runs\\ \\(milestone\\ mode\\)\\.\\*\\*",
+    "target": "ref:pipeline-sprint-complete.md",
+    "why": "4.1.1: the milestone build and suite had no verb; the operational agent refused it (no step file) and the orchestrator ran the build tool raw in its foreground, outside capture, gate and ledger"
+  },
+  {
+    "name": "milestone_run_background_wake",
+    "type": "contains",
+    "pattern": "Bash\\(run_in_background\\)\\ shipyard\\-data\\ wake\\ \\-\\-until\\-file\\ <path>",
+    "target": "ref:pipeline-sprint-complete.md",
+    "why": "the run can take an hour: the session ends its turn and is woken by its own background wait (4.0.8 rule)"
+  },
+  {
+    "name": "milestone_run_not_a_step",
+    "type": "contains",
+    "pattern": "never\\ hand\\ a\\ milestone\\ to\\ the\\ operational\\ agent:\\ a\\ milestone\\ is\\ not\\ a\\ step\\ and\\ has\\ no\\ step\\ file",
+    "target": "ref:pipeline-sprint-complete.md",
+    "why": "4.1.1: the milestone build and suite had no verb; the operational agent refused it (no step file) and the orchestrator ran the build tool raw in its foreground, outside capture, gate and ledger"
+  },
+  {
+    "name": "milestone_full_build_uses_verb",
+    "type": "contains",
+    "pattern": "run\\ `shipyard\\-data\\ milestone\\ run\\ \\-\\-sprint\\-end\\ \\-\\-only\\ build`\\ in\\ milestone\\ mode",
+    "target": "ref:pipeline-sprint-complete.md",
+    "why": "4.1.1: the milestone build and suite had no verb; the operational agent refused it (no step file) and the orchestrator ran the build tool raw in its foreground, outside capture, gate and ledger"
+  },
+  {
+    "name": "milestone_full_tests_uses_verb",
+    "type": "contains",
+    "pattern": "\\*\\*Milestone\\ mode:\\*\\*\\ the\\ check,\\ the\\ dedupe\\ and\\ the\\ runs\\ are\\ one\\ `shipyard\\-data\\ milestone\\ run\\ \\-\\-sprint\\-end\\ \\-\\-only\\ tests`",
+    "target": "ref:pipeline-sprint-complete.md",
+    "why": "4.1.1: the milestone build and suite had no verb; the operational agent refused it (no step file) and the orchestrator ran the build tool raw in its foreground, outside capture, gate and ledger"
+  },
+  {
+    "name": "milestone_rerun_failed_uses_verb",
+    "type": "contains",
+    "pattern": "`shipyard\\-data\\ milestone\\ run\\ \\-\\-sprint\\-end\\ \\-\\-failed\\-only`\\ when\\ `test_commands\\.rerun_failed`\\ is\\ set",
+    "target": "ref:pipeline-sprint-complete.md",
+    "why": "a rerun of the failed tests is recorded the same way as the run it confirms"
+  },
+  {
+    "name": "milestone_wave_uses_verb",
+    "type": "contains",
+    "pattern": "Its\\ build\\ and\\ tests\\ are\\ not\\ dispatched:\\ run\\ `shipyard\\-data\\ milestone\\ run\\ \\-\\-wave\\ <N>`\\ yourself",
+    "target": "ref:pipeline-wave.md",
+    "why": "4.1.1: the milestone build and suite had no verb; the operational agent refused it (no step file) and the orchestrator ran the build tool raw in its foreground, outside capture, gate and ledger"
+  },
+  {
+    "name": "milestone_wave_never_operational_agent",
+    "type": "contains",
+    "pattern": "never\\ hand\\ a\\ milestone\\ to\\ the\\ operational\\ agent:\\ a\\ milestone\\ has\\ no\\ step\\ file",
+    "target": "ref:pipeline-wave.md",
+    "why": "4.1.1: the milestone build and suite had no verb; the operational agent refused it (no step file) and the orchestrator ran the build tool raw in its foreground, outside capture, gate and ledger"
+  },
+  {
+    "name": "milestone_not_delegated_git_strategy",
+    "type": "contains",
+    "pattern": "A\\ milestone's\\ build\\ and\\ tests\\ are\\ never\\ delegated:\\ the\\ orchestrator\\ starts\\ `shipyard\\-data\\ milestone\\ run`\\ itself",
+    "target": "ref:git-strategy.md",
+    "why": "4.1.1: the milestone build and suite had no verb; the operational agent refused it (no step file) and the orchestrator ran the build tool raw in its foreground, outside capture, gate and ledger"
+  },
+  {
+    "name": "readiness_leaves_untracked_outside_plan",
+    "type": "contains",
+    "pattern": "`untracked_outside_plan\\[\\]`.*Never ask about them\\. Print the `left_lines` the CLI made",
+    "target": "ref:pipeline-readiness.md",
+    "why": "4.1.1: readiness asked what to do with one untracked file no step touched; the answer was obvious and the run is unattended"
+  },
+  {
+    "name": "in_place_residue_committed_by_path",
+    "type": "not_contains",
+    "pattern": "git add -A && git commit -m \"wip\\(<TASK_ID>\\)",
+    "target": "ref:task-dispatch.md",
+    "why": "4.1.1: git add -A would sweep the owner's untracked file that readiness left as it is"
+  },
+  {
+    "name": "readiness_left_only_when_isolated",
+    "type": "contains",
+    "pattern": "The\\ list\\ is\\ only\\ filled\\ when\\ builders\\ work\\ in\\ worktrees\\.\\ In\\ place\\ \\(isolation\\ `none`,\\ or\\ a\\ solo\\ sprint\\)\\ the\\ builder\\ commits\\ in\\ this\\ tree,\\ so\\ the\\ CLI\\ asks\\ about\\ such\\ a\\ file",
+    "target": "ref:pipeline-readiness.md",
+    "why": "review 411: in place, a left untracked file was swept into a step's commit by git add -A"
+  },
+  {
+    "name": "readiness_passes_isolation_flag",
+    "type": "contains",
+    "pattern": "Pass `--isolation` and `--mode` with the same value only when this run got them\\.",
+    "target": "ref:pipeline-readiness.md",
+    "why": "review 411: readiness must know a run forced in place"
+  },
+  {
+    "name": "solo_commits_stage_by_path",
+    "type": "not_contains",
+    "pattern": "git\\ add\\ \\-A\\ \\&\\&\\ git\\ commit\\ \\-m\\ \"feat\\(P001\\)",
+    "target": "ref:git-strategy.md",
+    "why": "review 411: the Solo example swept the owner's untracked files into a step's commit"
+  },
+  {
+    "name": "solo_commits_stage_by_path_rule",
+    "type": "contains",
+    "pattern": "Stage by path: the files the step changed, never `git add -A`",
+    "target": "ref:git-strategy.md",
+    "why": "review 411: in place the tree is the owner's"
+  },
+  {
+    "name": "milestone_wave_build_only_when_set",
+    "type": "contains",
+    "pattern": "`\\-\\-only\\ build`\\ at\\ item\\ 4\\ when\\ `build_commands\\.full`\\ is\\ set,\\ else\\ item\\ 4\\ collapses\\ as\\ before",
+    "target": "ref:pipeline-wave.md",
+    "why": "4.1.1: with no build command the verb exits 3 on --only build; an unattended wave must not stop on it"
+  },
+  {
+    "name": "milestone_wave_tests_item_points_to_verb",
+    "type": "contains",
+    "pattern": "A\\ milestone\\ wave\\ runs\\ `shipyard\\-data\\ milestone\\ run\\ \\-\\-wave\\ <N>\\ \\-\\-only\\ tests`\\ instead\\ of\\ a\\ dispatch",
+    "target": "ref:pipeline-wave.md",
+    "why": "4.1.1: item 6 still names the operational playbook for ordinary waves"
+  },
+  {
+    "name": "wave_boundary_leaves_owner_files",
+    "type": "contains",
+    "pattern": "`left` entries are the owner's files that readiness left as they are: leave them, no note, no ask",
+    "target": "ref:pipeline-wave.md",
+    "why": "4.1.1: the file readiness left would otherwise be asked about at every wave boundary"
+  },
+  {
+    "name": "dirty_tree_unreadable_parks",
+    "type": "contains",
+    "pattern": "Exit\\ 3\\ means\\ the\\ tree\\ could\\ not\\ be\\ read:\\ commit\\ nothing\\ and\\ dispatch\\ nothing,\\ and\\ park\\ with\\ `shipyard\\-data\\ cursor\\ escalate\\ execute\\ reason=tree_unreadable`",
+    "target": "ref:task-dispatch.md",
+    "why": "review 411: a git failure read as a clean tree, so the in-place gate and the invariant passed on a tree nobody looked at"
+  },
+  {
+    "name": "dirty_tree_unreadable_parks_sprint_fix",
+    "type": "contains",
+    "pattern": "Exit\\ 3\\ means\\ the\\ tree\\ could\\ not\\ be\\ read:\\ start\\ no\\ fix,\\ and\\ park\\ with\\ `shipyard\\-data\\ cursor\\ escalate\\ execute\\ reason=tree_unreadable`\\.",
+    "target": "ref:pipeline-sprint-complete.md",
+    "why": "review 411: a git failure read as a clean tree between sprint-end fixes"
+  },
+  {
+    "name": "readiness_tree_unreadable_ask",
+    "type": "contains",
+    "pattern": "\\|\\ `tree_unreadable`\\ \\|\\ \\*\\*I\\ fixed\\ git,\\ check\\ again\\*\\*\\ \\(Recommended\\)\\ /\\ Abort\\ \\|",
+    "target": "ref:pipeline-readiness.md",
+    "why": "review 411: a failed git status read as a clean tree at readiness; it is now an ask, never a proceed"
+  },
+  {
+    "name": "readiness_cost_line_from_cli",
+    "type": "contains",
+    "pattern": "Run `shipyard-data cost estimate` and put its first line in the banner as it is",
+    "target": "ref:pipeline-readiness.md",
+    "why": "real sprint: 85% of a weekly limit three hours in, no figure at planning; the number comes from the CLI or is 'no history yet', never the model's"
+  },
+  {
+    "name": "readiness_runner_allow_owner_word",
+    "type": "contains",
+    "pattern": "shipyard-data build-gate runner allow --remote <remote> --ref-prefix refs/shipyard-build/ --answer \"<their words>\"",
+    "target": "ref:pipeline-readiness.md",
+    "why": "real sprint: the remote build host needed a pushed ref, the push was refused, every milestone build ran on the laptop at load 65 to 88; readiness is where the owner's go is asked"
+  },
+  {
+    "name": "fix_work_one_verb",
+    "type": "contains",
+    "pattern": "Fix work goes through one verb:",
+    "why": "real sprint: 38 fix steps written by the orchestrator's own script and ~90 review-fix packages run through the project's own agent; the step count, budget, builder names, model check and slow-worker watch saw none of it"
+  },
+  {
+    "name": "fix_work_never_project_agents",
+    "type": "contains",
+    "pattern": "built by Shipyard builders \\(`builder-<step>`, or `fix-…`\\), never by the project's own planning or agents",
+    "why": "real sprint: 38 fix steps written by the orchestrator's own script and ~90 review-fix packages run through the project's own agent; the step count, budget, builder names, model check and slow-worker watch saw none of it"
+  },
+  {
+    "name": "fix_step_verb_in_story_review",
+    "type": "contains",
+    "pattern": "shipyard-data sprint fix-step add --story <story> --title \"<t>\" --from review --finding <id> --touches <files>",
+    "target": "ref:pipeline-wave.md",
+    "why": "real sprint: 38 fix steps written by the orchestrator's own script and ~90 review-fix packages run through the project's own agent; the step count, budget, builder names, model check and slow-worker watch saw none of it"
+  },
+  {
+    "name": "no_hand_written_patch_step_in_story_review",
+    "type": "not_contains",
+    "pattern": "allocate `next-id steps`, write the step file, `patch_step_created source=story-review`",
+    "target": "ref:pipeline-wave.md",
+    "why": "real sprint: 38 fix steps written by the orchestrator's own script and ~90 review-fix packages run through the project's own agent; the step count, budget, builder names, model check and slow-worker watch saw none of it"
+  },
+  {
+    "name": "deviation_fix_through_verb",
+    "type": "contains",
+    "pattern": "make the fix step with `shipyard-data sprint fix-step add",
+    "target": "ref:task-dispatch.md",
+    "why": "real sprint: 38 fix steps written by the orchestrator's own script and ~90 review-fix packages run through the project's own agent; the step count, budget, builder names, model check and slow-worker watch saw none of it"
+  },
+  {
+    "name": "budget_not_a_stop",
+    "type": "not_contains",
+    "pattern": "stop auto-creating patch steps",
+    "target": "ref:task-dispatch.md",
+    "why": "finding 50: the budget showed 19 used of 10 and neither stopped nor told the owner; a refusal there only moves fixes outside the step list"
+  },
+  {
+    "name": "numbers_from_cli",
+    "type": "contains",
+    "pattern": "print `shipyard-data sprint numbers`",
+    "why": "findings 27 and 30: 119, 120, 121 and 128 steps were counted by hand from different sources"
+  },
+  {
+    "name": "readiness_prints_sprint_branch",
+    "type": "contains",
+    "pattern": "print the one line of `shipyard-data sprint branch`",
+    "why": "finding 25: the planner made the sprint branch by hand with git checkout -b"
+  },
+  {
+    "name": "work_outside_step_list_line",
+    "type": "contains",
+    "pattern": "`shipyard-data sprint fix-step outside` prints `work outside the step list: <n> commits`",
+    "why": "real sprint: 38 fix steps written by the orchestrator's own script and ~90 review-fix packages run through the project's own agent; the step count, budget, builder names, model check and slow-worker watch saw none of it"
+  },
+  {
+    "name": "wake_names_old_agents",
+    "type": "contains",
+    "pattern": "Its output names every agent older than `execution.presumed_dead_minutes`, of any kind",
+    "why": "finding 52: a project agent ran 68 minutes with everything behind it waiting and nobody noticed"
+  },
+  {
+    "name": "readiness_prints_sprint_numbers_and_branch",
+    "type": "contains",
+    "pattern": "Print `shipyard-data sprint numbers` as it is.{0,400}`shipyard-data sprint branch --create <name> --answer",
+    "dotall": true,
+    "target": "ref:pipeline-readiness.md",
+    "why": "after 4.1 (fix-M5): fix-M1 H5: numbers and the branch come from the CLI; a branch of its own only on the owner's word."
+  },
+  {
+    "name": "readiness_resolve_isolation_first",
+    "type": "contains",
+    "pattern": "Call `shipyard-data resolve-isolation \\[--flag <the run's --isolation>\\]` before `readiness-check`",
+    "target": "ref:pipeline-readiness.md",
+    "why": "after 4.1 (fix-M5): fix-M4b: readiness reads the run's recorded isolation."
+  },
+  {
+    "name": "runner_push_first_and_cleanup",
+    "type": "contains",
+    "pattern": "`Runner: push first`.{0,300}build-gate runner cleanup",
+    "dotall": true,
+    "target": "",
+    "why": "after 4.1 (fix-M5): fix-M3 hand-off 3: the go for the runner is used, and its scratch refs are cleaned up."
+  },
+  {
+    "name": "builder_runner_push_first",
+    "type": "contains",
+    "pattern": "When your brief says `Runner: push first`, push the commit before the build with the one command `shipyard-data build-gate runner show` prints",
+    "target": "agent:shipyard-disciplined-builder",
+    "why": "after 4.1 (fix-M5): fix-M3 hand-off 2."
+  },
+  {
+    "name": "builder_waits_on_exit_file_not_polling",
+    "type": "contains",
+    "pattern": "shipyard-data wake --until-file <the run's --exit-file>.{0,200}never check it with `grep`, `tail`, `sleep` or an `until` loop",
+    "dotall": true,
+    "target": "agent:shipyard-disciplined-builder",
+    "why": "after 4.1 (fix-M5): fix-M3 finding 41: polling a long run re-reads the whole context each turn."
+  },
+  {
+    "name": "builder_port_line",
+    "type": "contains",
+    "pattern": "When your brief has a `Port:` line, start any server your tests need on that port",
+    "target": "agent:shipyard-disciplined-builder",
+    "why": "after 4.1 (fix-M5): finding 59: a builder's server on a fixed port collides with another builder's."
+  },
+  {
+    "name": "dispatch_port_brief_line",
+    "type": "contains",
+    "pattern": "`shipyard-data port --brief --for <step id>`.{0,200}the CLI never probes the network",
+    "dotall": true,
+    "target": "ref:pipeline-wave.md",
+    "why": "after 4.1 (fix-M5): finding 59: the port comes from the CLI's record, one per builder."
+  },
+  {
+    "name": "task_dispatch_port_row",
+    "type": "contains",
+    "pattern": "\\| `Port:` / `Port env:` \\|",
+    "target": "ref:task-dispatch.md",
+    "why": "after 4.1 (fix-M5): finding 59."
+  },
+  {
+    "name": "runner_push_uses_printed_command",
+    "type": "contains",
+    "pattern": "run the push command it prints",
+    "target": "skill",
+    "why": "review 413 #2: the runner push carries --no-follow-tags --no-recurse-submodules; only the printed command passes"
+  },
+  {
+    "name": "runner_go_tied_to_place",
+    "type": "contains",
+    "pattern": "The go records where the remote pushes and which repository",
+    "target": "ref:pipeline-readiness.md",
+    "why": "review 413 #3"
+  },
+  {
+    "name": "sprint_branch_from_here",
+    "type": "contains",
+    "pattern": "`--from-here`",
+    "target": "ref:pipeline-readiness.md",
+    "why": "review 413 #6: a branch with commits of its own is not left behind"
   }
 ]

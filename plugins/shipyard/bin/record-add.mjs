@@ -29,7 +29,7 @@ import { items as versionItems, setFixVersion } from "./version.mjs";
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "shipyard-data.mjs");
 const q = (s) => JSON.stringify(String(s ?? ""));
 const one = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
-const slug = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "") || "item";
+export const slug = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "") || "item";
 const today = () => new Date().toISOString().slice(0, 10);
 function fail(code, msg) { throw Object.assign(new Error(msg), { exitCode: code }); }
 

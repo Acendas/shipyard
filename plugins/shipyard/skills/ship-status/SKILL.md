@@ -207,7 +207,9 @@ Determine the single most important action:
 11. **GROOM** — backlog health issues → "Run /ship-backlog groom"
 12. **IDLE** — nothing pending → "Run /ship-discuss to explore new features"
 
-**The tutorial, offered once.** The context prints `SHIPYARD_TUTORIAL_OFFER=true` on the first dashboard a project renders. The CLI records the offer as it prints the line, so the value is `false` from then on. When the line is `true` and the next action is rule 10 or rule 12, the NEXT ACTION is two lines:
+**A wrong main branch is said (4.1.1).** When the context prints `SHIPYARD_MAIN_BRANCH_MISSING:`, show its text as one line under HEALTH with the fix it names (`shipyard-data config set main-branch <name>`); the review and the pull requests use that setting.
+
+**The tutorial, offered once.** The context prints `SHIPYARD_TUTORIAL_OFFER=true` on the first dashboard a project renders, and only for a project with no finished sprint and no story past `proposed`. The CLI records the offer as it prints the line, so the value is `false` from then on. When the line is `true` and the next action is rule 10 or rule 12, the NEXT ACTION is two lines:
 
 ```
  → /ship-quick --tutorial            a 20-minute guided run of one small change, on your own branch

@@ -75,13 +75,22 @@ async function suggestions(dataDir) {
   const out = [];
   try {
     const { status } = await import("./tracker.mjs");
+    const rows = status(dataDir).map((r) => ({ src: key(r.source), prefix: (String(r.key || r.ticket || "").match(/^([A-Za-z][A-Za-z0-9_]*)-\d+$/) || [])[1] ?? "" }));
+    // A record linked by hand has a ticket but no upstream source. It belongs to the tracker the pulled records
+    // name (4.1.0, live: one tracker was offered as "Tracker" and as "Jira"): the only named one, else the named
+    // one whose tickets share its prefix. Only a link that fits no named tracker stays "Tracker".
+    const named = [...new Set(rows.map((r) => r.src).filter(Boolean))];
+    for (const r of rows) {
+      if (r.src) continue;
+      const fits = named.length === 1 ? named : named.filter((n) => r.prefix && rows.some((x) => x.src === n && x.prefix === r.prefix));
+      if (fits.length === 1) r.src = fits[0];
+    }
     const by = new Map();
-    for (const r of status(dataDir)) {
-      const src = key(r.source) || "tracker";
+    for (const r of rows) {
+      const src = r.src || "tracker";
       const k = by.get(src) ?? { n: 0, prefixes: new Set() };
       k.n += 1;
-      const m = String(r.key || r.ticket || "").match(/^([A-Za-z][A-Za-z0-9_]*)-\d+$/);
-      if (m) k.prefixes.add(m[1]);
+      if (r.prefix) k.prefixes.add(r.prefix);
       by.set(src, k);
     }
     for (const [src, k] of by) {

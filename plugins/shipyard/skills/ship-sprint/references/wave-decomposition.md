@@ -139,7 +139,7 @@ Before any behavior task, identify what must exist across all layers for any beh
 
 **Data features (gated):** when the feature has a `## Data Model` section or otherwise persists data, consult `${CLAUDE_PLUGIN_ROOT}/project-files/references/data-modeling-guide.md` while shaping the foundation task — ensure schema/migration, constraint (`FK`/`NOT NULL`/`UNIQUE`/`CHECK`), and index work that the feature's Data Model and Technical Notes imply are captured as explicit tasks rather than left implicit, and apply the guide's right-sizing routine to keep those tasks neither over- nor under-scoped. Skip for features with no persistence concern.
 
-**Rule:** when the sprint needs a foundation step, it goes in Wave 1 (in milestone mode marked `foundation: true`, which makes that wave a milestone) and every behaviour step that uses it lists it in `dependencies:`. Steps that need nothing from it may share Wave 1. This enforces vertical slicing — each behaviour step is a thin, independently testable end-to-end slice through the foundation. Keep the foundation as small as the contract the others need (types, a route, a stub): the smaller it is, the sooner everything else starts. A sprint whose steps need nothing new underneath has no foundation step, and its behaviour steps start in Wave 1.
+**Rule:** when the sprint needs a foundation step, it goes in Wave 1 (in milestone mode marked `foundation: true`, which makes that wave a milestone) and every behaviour step that uses it lists it in `dependencies:`. Steps that need nothing from it may share Wave 1. This enforces vertical slicing — each behaviour step is a thin, independently testable end-to-end slice through the foundation. Keep the foundation as small as the contract the others need (types, a route, a stub): the smaller it is, the sooner everything else starts. A sprint whose steps need nothing new underneath has no foundation step, and its behaviour steps start in Wave 1. To run the build and tests after a later wave, where a journey first becomes runnable, write that wave's heading as `### Wave <n> (milestone)`. A step whose own command needs a shared fixed resource (a port, an emulator, a database) lists it in `uses_resources: [port:3000]`: the build gate then runs one such command at a time.
 
 If the feature has no cross-layer infrastructure needs (e.g., a pure UI wording change or isolated function fix), skip this stage and place behavior tasks in Wave 1 directly.
 
@@ -182,7 +182,7 @@ For each draft that survived Stage 3:
 
    Skip probe authoring for `kind: operational` (the verify_command IS the probe — see operational task guidance) and `kind: research` (no code commit, no probe — research_output is the deliverable).
 
-3. **Write the step file.** Use the Write tool to create `<SHIPYARD_DATA>/spec/steps/TNNN-[slug].md` from `${CLAUDE_PLUGIN_ROOT}/project-files/templates/task.md`. Required frontmatter:
+3. **Write the step file.** In PLAN mode the step is an entry of the draft JSON and `shipyard-data sprint write-steps` writes the file (see `plan-shared-steps.md`, Draft-first handoff); the fields below are that entry's fields. Only in EXTEND mode, or for a single step added by hand, use the Write tool to create `<SHIPYARD_DATA>/spec/steps/TNNN-[slug].md` from `${CLAUDE_PLUGIN_ROOT}/project-files/templates/task.md`. Required frontmatter:
    - `id`, `title`, `feature` (parent ID), `status`, `effort` (S/M/L), `dependencies`
    - **`touches`** (4.19): the files this step changes, as a list (`touches: [src/hud.c, tests/test_hud.c]`). When two steps must change the same file, name the part each one changes (`"src/app.c#render queue"`, `"src/app.c#input"`), cut the work so each has its own file, or make one wait for the other. `dependencies:` lists only what this step truly waits for: every entry adds to the chain that sets how long the sprint takes.
    - **`needs_person`** when a person has to do the step (4.0): `before` if its result changes what gets built (a spike, a device test, a decision, access to something), `after` if it only confirms what was built (a look, a manual test). With it, `person_task: "<what the person does, one line>"`, and optionally `person_minutes:` and `person_where:` (for example the device, so the end-of-sprint checks can be done in one sitting). A `before` step goes in Wave 1 and the steps that need its result list it in `dependencies:`. Nothing may depend on an `after` step. **There is no third kind:** a person is never needed in the middle of a sprint.
@@ -269,12 +269,20 @@ A wave is a group of steps that run at the same time. The aim is the **fewest wa
    |---|---|
    | `unproved:` | give the unit `proved_by:` (the criteria its test proves), or make it self-proving with a probe |
    | `no test:` | add the criterion to the story's test step `proves:`, or fix the id in `proved_by:` |
-   | `uses:` | move the giving step to an earlier wave and add it to `dependencies:`, or correct the key to what is really given |
+   | `uses:` | move the giving step to an earlier wave and add it to `dependencies:`, or correct the key to what is really given. A file no step writes must exist today: correct the path from `shipyard-data map`, or add the name to the `gives:` of the step that writes it. Owner's waiver: `--accept uses --story <id> --answer "<the owner's words>"`. A name the map does not see in a file that exists is a note only: check it with `shipyard-data map` (the note names the closest ones) |
+   | `gate:` | a story's scenario text (`.feature` file, or `spec_text: true`) lands at a milestone before its tests: put the test step in the same milestone or earlier, or move the text later. Only the owner may waive it: `shipyard-data sprint plan-score --accept gate --story <id> --answer "<the owner's words>"` |
+   | `journey:` | a journey test could run before the sprint's end but no milestone runs it: make that wave a milestone (its shared step `foundation: true`), or move the walking skeleton (one journey test and its units) into an earlier milestone. Owner's waiver: `--accept journey --answer "<the owner's words>"` |
    | `wide unit:` | split the unit to one file and `effort: S`; if it cannot be, it is not a unit (drop `unit: true`, give it a probe) |
    | `rule:` | fix the name (`shipyard-data ux find <words>`) or drop the entry; never invent a page |
    | `foundation:` | nothing uses it, so drop `foundation: true` (and the step, if it was only a guess at a base) |
    | `impact:` | record the story's map (`shipyard-data impact record`, plan-shared-steps.md Step 3.1), or add the shared file to the map the problem names |
    | `probe:` | run `shipyard-data sprint probes-at-base --draft` (item 5 below), and fix every probe it says already passes |
+
+   Two more outputs are not counted. `note` lines: a check that could not tell (a language the map cannot read, no project folder) or a rule that only notes on a started sprint. `for the owner` lines (`behaviour:`): units no scenario of their story names. Show those lines to the owner with the plan; a change no scenario names is added to the story or removed.
+
+   **Scenario text.** A step that writes a story's scenario text into the project (a `.feature` file, a spec document under the project's docs) says `spec_text: true`. Then `gate:` can see where the text lands.
+
+   **Milestones and journeys.** Plan the walking skeleton first: one journey test (`@e2e`) and the units it needs, in the first milestone. Every later milestone runs it again. The journey tests must never first run at the sprint's end.
 
    Then look at the chain it names and ask of each link: **is this a real wait?**
 

@@ -68,7 +68,7 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { findDrift, applyFixes } from "./reconcile.mjs";
-import { ownedNames, ownerFor, ownerOf, repoFor, stampOwner, sweepBranches, sweepWorktrees } from "./branches.mjs";
+import { anchorRef, anchorScope, inScope, ownedNames, ownerOf, repoFor, stampOwner, sweepBranches, sweepWorktrees } from "./branches.mjs";
 import { strayChanges, othersWorkingHere } from "./stray.mjs";
 import { main as sprintAheadMain } from "./sprint-ahead.mjs";
 import { readSweepBranches } from "./config-read.mjs";
@@ -84,6 +84,7 @@ import { readEvents as readEventsWithArchive, activeTime } from "./event-report.
 import { dirLooksInitialized, ensureDataDirLink, getDataDir, getProjectRoot, homeOf, ShipyardResolverError } from "./shipyard-resolver.mjs";
 import { cursorCmd } from "./cursor-cli.mjs";
 import { parseFrontmatter, parseWaves, readEvents, sprintStoryIds, sprintStoryList } from "./terminal-gate.mjs";
+import { readRunnerAllow, cleanupCommand, refsPushed } from "./runner-push.mjs";
 import { owed as deliverOwed } from "./deliver.mjs";
 import { parseFrontmatterList } from "./frontmatter-list.mjs";
 import { specStateCmd } from "./spec-state-cli.mjs";
@@ -91,7 +92,7 @@ import { FEATURE_TRANSITIONS } from "./spec-lifecycle.mjs";
 import { skillLockCmd, resolveSessionIdentity, runningBeside } from "./skill-lock.mjs";
 import { scanStubsCmd } from "./scan-stubs.mjs";
 import { verifyCmd } from "./verify-ledger.mjs";
-import { readinessCheckCmd } from "./readiness-check.mjs";
+import { noteIsolation, readinessCheckCmd } from "./readiness-check.mjs";
 import { checkIdeaBacklogCmd, countUndispositionedIdeas } from "./idea-backlog.mjs";
 import { bootstrapOnboarding, ensureInitializedDataDir, renderOnboardingLines } from "./init-data.mjs";
 import { tutorialNote } from "./tutorial.mjs";
@@ -100,14 +101,13 @@ import { queueCmd, settleFromReturn } from "./worker-queue.mjs";
 import { stepVerify } from "./milestone.mjs";
 import { tierFor } from "./model-for.mjs";
 import {
-  readExecutionIsolation,
+  resolveIsolationValue,
   readRoutingRules,
   ROLE_EFFORT_DEFAULT,
   readModelTier,
   normalizeLegacyModel,
   readAgentEffort,
   ROLE_TIER,
-  normalizeIsolationToken,
   readMaxUndispositionedIdeas,
   readEnforceAcCoverage,
   readRefactorScope,
@@ -118,6 +118,7 @@ import {
 } from "./config-read.mjs";
 import { collectConfigWarnings, collectConfigErrors } from "./doctor-config.mjs";
 import { routeDecision } from "./route.mjs";
+import "./coverage.mjs"; // 4.1.1: the coverage verb, and registers the journey check with the plan gate
 
 // Shared Int32Array used by Atomics.wait for a true synchronous sleep in
 // withLock's poll loop. Never notified — always waits the full timeout.
@@ -646,13 +647,19 @@ function archiveSprint(sprintId, opts = {}) {
     try {
       const wt = sweepWorktrees(repoFor(dataDir), { owner: ownerOf(dataDir) });
       if (wt.removed.length || wt.kept.length) process.stderr.write(`archive-sprint: removed ${wt.removed.length} finished builder worktree(s)${wt.kept.length ? `; left ${wt.kept.length} with uncommitted changes: ${wt.kept.map((k) => k.path).join(", ")}` : ""}\n`);
-      const swept = sweepBranches(repoFor(dataDir), { label: sprintId, owner: ownerOf(dataDir) });
+      const swept = sweepBranches(repoFor(dataDir), { label: sprintId, owner: ownerOf(dataDir), scope: anchorScope(dataDir) });
       if (!swept.error && (swept.deleted || swept.archived || wt.removed.length)) {
         logEvent(dataDir, "branches_swept", { label: swept.label, deleted: swept.deleted, archived: swept.archived, skipped: swept.skipped, worktrees_removed: wt.removed.length, worktrees_kept: wt.kept.length, by: "archive-sprint" });
         if (swept.deleted || swept.archived) process.stderr.write(`archive-sprint: swept ${swept.deleted + swept.archived} Shipyard branch(es) — ${swept.deleted} already merged (deleted), ${swept.archived} kept under ${swept.refs_prefix}\n`);
       }
     } catch { /* best-effort — the archive itself already succeeded */ }
   }
+  // Scratch refs pushed for a remote runner (after 4.1): Shipyard never contacts a remote, so it prints the command.
+  try {
+    const allow = readRunnerAllow(dataDir);
+    const cmd = allow ? cleanupCommand(allow.remote, refsPushed(readEvents(dataDir, 20000), allow)) : "";
+    if (cmd) process.stderr.write(`archive-sprint: Shipyard does not contact a remote; run this to remove the scratch refs:\n  ${cmd}\n`);
+  } catch { /* best-effort: the archive itself already succeeded */ }
   // Sweep whatever else drifted (epic roll-up, backlog rows for closed work).
   try {
     applyFixes(dataDir, findDrift(dataDir).filter((f) => f.fix));
@@ -1494,6 +1501,14 @@ function nextIdCmd(args, { dataDir: dataDirOverride } = {}) {
     process.exit(1);
   }
 
+  // `--count <n>` (sprint write-steps): one block of n ids under one lock, printed one per line in order,
+  // so a caller that writes many records gets ids that are consecutive and stable. Without it: one id, as before.
+  const ci = args.indexOf("--count");
+  const count = ci === -1 ? 1 : Number(args[ci + 1]);
+  if (!Number.isInteger(count) || count < 1 || count > 10000) {
+    process.stderr.write(`shipyard-data next-id: --count takes a whole number from 1 to 10000\n`);
+    process.exit(2);
+  }
   const dataDir = dataDirOverride ?? getDataDir();
   const kindDir = join(dataDir, entry.dir);
   // Ensure the entity directory exists. Fresh projects with no ideas/bugs/etc
@@ -1579,7 +1594,7 @@ function nextIdCmd(args, { dataDir: dataDirOverride } = {}) {
     }
     const scanned = scanMax();
     const base = Math.max(seq, scanned);
-    const next = base + 1;
+    const next = base + count;
     // Atomic write: write to temp then rename. The lockfile serializes
     // callers, so concurrent writes to the seq file are impossible while
     // the lock is held, but we still want a rename to avoid half-written
@@ -1602,8 +1617,9 @@ function nextIdCmd(args, { dataDir: dataDirOverride } = {}) {
   }
 
   // Zero-padded 3-digit output, matching historical NNN conventions.
-  const padded = String(allocated).padStart(3, "0");
-  process.stdout.write(padded + "\n");
+  const ids = [];
+  for (let n = allocated - count + 1; n <= allocated; n++) ids.push(String(n).padStart(3, "0"));
+  process.stdout.write(ids.join("\n") + "\n");
 }
 
 /**
@@ -1997,19 +2013,15 @@ function resolveIsolation(args) {
       flagRaw = args[i].slice("--flag=".length);
     }
   }
-  let resolved;
-  if (flagRaw != null) {
-    const norm = normalizeIsolationToken(flagRaw);
-    if (norm === null) {
-      process.stderr.write(
-        `shipyard-data resolve-isolation: invalid --flag "${flagRaw}" — expected true|false|worktree|none|on|off\n`,
-      );
-      process.exit(2);
-    }
-    resolved = norm;
-  } else {
-    resolved = readExecutionIsolation(getDataDir({ silent: true }));
+  const resolved = resolveIsolationValue(flagRaw != null ? null : getDataDir({ silent: true }), flagRaw);
+  if (resolved === null) {
+    process.stderr.write(
+      `shipyard-data resolve-isolation: invalid --flag "${flagRaw}" — expected true|false|worktree|none|on|off\n`,
+    );
+    process.exit(2);
   }
+  // The run's record (review 412 #6): check-dirty-tree hides the owner's untracked files only while it says worktree.
+  try { noteIsolation(getDataDir({ silent: true }), resolved, { flag: flagRaw, by: "resolve-isolation" }); } catch { /* no record: nothing hidden */ }
   process.stdout.write(resolved + "\n");
 }
 
@@ -2322,14 +2334,17 @@ function anchorCommit(taskId, sha, opts = {}) {
     process.stderr.write(`shipyard-data anchor-commit: commit ${sha} not found in repo at ${projectRoot}\n`);
     process.exit(1);
   }
-  const ref = `shipyard/keep-${taskId}`;
+  // The anchor is this run's own (GitHub issue 14): its name carries the data folder's scope, so another run
+  // that reuses the step id writes a ref of its own and never moves this one.
+  const dataDir = opts.dataDir || getDataDir({ projectRoot, silent: true });
+  const ref = anchorRef(dataDir, taskId);
   if (gitCapture(["branch", "-f", ref, sha], projectRoot) === null) {
     process.stderr.write(`shipyard-data anchor-commit: failed to create anchor ref ${ref} -> ${sha}\n`);
     process.exit(1);
   }
-  stampOwner(projectRoot, ref, ownerFor(projectRoot));
+  stampOwner(projectRoot, ref, ownerOf(dataDir));
   try {
-    logEvent(opts.dataDir || getDataDir({ projectRoot, silent: true }), "task_commit_anchored", { task: taskId, sha, ref });
+    logEvent(dataDir, "task_commit_anchored", { task: taskId, sha, ref });
   } catch { /* event is best-effort */ }
   process.stdout.write(`${ref} -> ${sha}\n`);
 }
@@ -2372,7 +2387,9 @@ function verifyWaveIntegrated() {
   const keepRaw = gitCapture(["branch", "--list", "shipyard/keep-*", "--format=%(refname:short)"], projectRoot) || "";
   // Only this side's builders (after 4.0.6): a quick run and the regular project build in one repository.
   const mine = ownerOf(dataDir);
-  const keepRefs = ownedNames(projectRoot, keepRaw.split("\n").map((s) => s.trim()).filter(Boolean), mine);
+  // ...and only this run's anchors (issue 14): a scoped anchor counts only for the data folder that wrote it;
+  // an old unscoped one (written before the upgrade) counts as it did, so a sprint in flight does not stall.
+  const keepRefs = inScope(ownedNames(projectRoot, keepRaw.split("\n").map((s) => s.trim()).filter(Boolean), mine), anchorScope(dataDir));
   wtBranches.splice(0, wtBranches.length, ...ownedNames(projectRoot, wtBranches, mine));
 
   // Check A — every worktree branch merged into working.
@@ -2468,7 +2485,7 @@ function verifyWaveIntegrated() {
   if (dangling.length) {
     process.stderr.write(`  Dangling task commits (reachable from nothing tracked — orphaned):\n`);
     for (const r of dangling) {
-      process.stderr.write(`    - ${r.task}: ${r.sha}  → 'shipyard-data anchor-commit ${r.task} ${r.sha}' then integrate\n`);
+      process.stderr.write(`    - ${r.task}: ${r.sha}  → 'shipyard-data anchor-commit ${r.task} ${r.sha} --data-dir "${dataDir}"' (writes this run's own anchor, ${anchorRef(dataDir, r.task)}) then integrate\n`);
     }
   }
   process.exit(3);
@@ -3699,7 +3716,7 @@ function doctor(opts = {}) {
   process.exit(1);
 }
 
-const COMMAND_SUMMARY = `(none) | init | onboarding <status|bootstrap> | with-lock <key> -- <cmd> | archive-sprint <sprint-id> [--force] [--unreviewed|--via-review] [--data-dir <path>] | metrics <record-retro|regenerate> ... [--data-dir <path>] | capacity [--points <P>] [--hours <H> | --until <time>] [--json] [--data-dir <path>] | migrate [--dry-run] [--reverse] [--data-dir <path>] | route-intake ... | discuss-queue <start|status|next|mark|decision|stop|clear> ... | discuss-questions <start|bind|add|revise|assume|next|answer|answer-bundle|answers|drop|sources|research|wait|status|pause|reset> ... | plugin-issue <add|list> ... | backlog board | infra <check|apply> [--json] | build-gate <status [--json]|check [--accept "<answer>"]> | sprint <set|check|plan-score|probes-at-base|needs-you|plan-dir|queue-next|promote-next> ... | tracker <pull|status|ack|plan|hold|outbox|render|link|unlink|synced|decided> ... | sources <list|suggest|add|remove|always|none> ... | version <add|list|show|set|clear|rename|remove|check|release> ... | risk <profile|score|drift> ... | route (--step|--task|--story|--role) ... | design <approve|check|status> ... | ui <doctor|screenshot|verify|rules> ... | agents <spawned|stopped|live|check> ... | review-pack [--sprint <id>] [--base <sha> --head <sha>] [--json] | reconcile [--fix] [--json] | patch-budget [--json] | stray <list|set-aside --reason "..."> [--json] | decide --question <q> --option <A=text> --option <B=text> [--facts-file <f>] [--stage <s>] [--subject <id>] [--json] | branches <status|sweep> [--label <name>] [--dry-run] [--json] | story-review <record|disposition|check> ... | init-sprint <sprint-id> [--data-dir <path>] | cursor <advance|pause|escalate|noop> ... | sprint <set|check [--next]|plan-dir|queue-next|promote-next> ... | task-return <task-id> k=v ... [verify=deferred] [--data-dir <path>] | events emit <type> [k=v ...] [--data-dir <path>] | next-id <kind> [--data-dir <path>] | link-data-dir [--force] | clean-worktrees [--dry-run] [--force] [--all] | ensure-worktree-baseref | ensure-shared-caches | resolve-isolation [--flag <true|false|worktree|none>] | resolve-model <role> [--override <model>] [--subject <task-id>] [--data-dir <path>] | resolve-refactor-scope | resolve-wave-caps | anchor-commit <task-id> <sha> [--data-dir <path>] | verify-wave-integrated | verify-ac-coverage [--base <sha>] [--head <sha>] | doctor [--full] | story <add|refine|set-status|set|add-ref|add-external-ref|add-dep|remove-dep|set-steps|clear-steps|record-proof|check-probes|check-scenarios|probe-command|assign-ac-ids> ... [--data-dir <path>]   (feature is an accepted alias) | backlog <add|remove|move|rank|set> ... [--data-dir <path>] | idea <capture|promote|set-status|triage|repair> ... [--data-dir <path>] | task <add|set-status|append-verify|accept-return|accept-operational> ... [--data-dir <path>] | draft <obsolete-research|set-sprint-status> ... [--data-dir <path>] | config <set-model|set-effort|set-isolation|set-max-agents|set> ... [--data-dir <path>] | lock <acquire|release|check|status> ... | scan-stubs <base>..<head> [--lang <x>] [--data-dir <path>] | verify <list|record|check|findings> ... | review plan <findings.json> [--out <path>] | queue <enqueue|claim|complete|fail|list|requeue-stale|retry-stale|park-stale> ... [--data-dir <path>] | readiness-check [--target-branch <b>] [--baseline-failing] | readiness-check --classify <path> ... | check-idea-backlog [--json] [--data-dir <path>] | report <time|cost|idle|boundary-share|stages> [--data-dir <path>] | quick <start [--tutorial [--sandbox]] <item>|pick <item>|next [--json]|finish|list [--json]|land <run> [--answer "…"]|drop <run> --reason "…"> | tutorial sandbox [--path <folder>] | tutorial sandbox --remove <folder> | wake [--minutes <n>] [--until-file <path> | --until "<command>"] | milestone <status [--json]|map (--capture <file> | --files a,b) [--base <ref>] [--head <ref>] [--json]> | impact <record --story <id> (--input <file.json> | --none "<reason>")|show [--json]|check> | deliver <allow --mode off|branches|pr --answer "<words>"|plan [--base <ref>] [--head <ref>] [--onto <branch>] [--json]|cut [--dry-run]|pushed <unit...|all>|park <unit|all> --answer "<words>"|record <unit> --pr <url> --state <open|ci_failed|changes_requested|ready|merged>|status [--json]|next> | authoring <show [--json]|set <key> <value> --answer "<words>"|check <id> [--json]> | ux <find <words>|brief <page...>|page <page...>|grep <term>|numbers [page...]|coverage> | map [--budget <chars>] [--path <dir>]... [--json] | shortcuts [--base <sha>] [--json]`;
+const COMMAND_SUMMARY = `(none) | init | onboarding <status|bootstrap> | with-lock <key> -- <cmd> | archive-sprint <sprint-id> [--force] [--unreviewed|--via-review] [--data-dir <path>] | metrics <record-retro|regenerate> ... [--data-dir <path>] | capacity [--points <P>] [--hours <H> | --until <time>] [--json] [--data-dir <path>] | migrate [--dry-run] [--reverse] [--data-dir <path>] | route-intake ... | discuss-queue <start|status|next|mark|decision|stop|clear> ... | discuss-questions <start|bind|add|revise|assume|next|answer|answer-bundle|answers|drop|sources|research|wait|status|pause|reset> ... | plugin-issue <add|list> ... | backlog board | infra <check|apply> [--json] | build-gate <status [--json]|check [--accept "<answer>"]|runner <allow --remote <name> --ref-prefix <prefix> --answer "<words>"|show [--json]|revoke --answer "<words>"|cleanup>> | cost estimate [--next|--draft] [--json] | port --for <step or name> [--count <n>] [--json] | port --brief --for <step> | port --release <step or name> | port list [--json] | sprint <set|check|plan-score|probes-at-base|needs-you|plan-dir|queue-next|promote-next> ... | sprint write-steps --input <draft.json> [--dry-run] [--json] | sprint revise-steps --input <patch.json> [--dry-run] [--json] | sprint fix-step add --story <id> --title "<t>" --from review|milestone|gap|journey [--finding <id>] [--touches a,b] [--depends <step>] [--cross-story] [--probe "<cmd>"] [--dry-run] [--json] | sprint fix-step add --input <fixes.json> | sprint fix-step outside [--base <sha>] [--json] | sprint numbers [--draft|--next] [--json] | sprint branch [--create <name> --answer "<words>"] [--json] | sprint plan-score --accept <gate|journey> [--story <id>] --answer "<words>" | coverage <draft|record|check|show|waive> --story <id> ... | tracker <pull|status|ack|plan|hold|outbox|render|link|unlink|synced|decided> ... | sources <list|suggest|add|remove|always|none> ... | version <add|list|show|set|clear|rename|remove|check|release> ... | risk <profile|score|drift> ... | route (--step|--task|--story|--role) ... | design <approve|check|status> ... | ui <doctor|screenshot|verify|rules> ... | agents <spawned|stopped|live|check|old [--minutes <n>]> ... | review-pack [--sprint <id>] [--base <sha> --head <sha>] [--json] | reconcile [--fix] [--json] | patch-budget [--json] | stray <list|set-aside --reason "..."> [--json] | decide --question <q> --option <A=text> --option <B=text> [--facts-file <f>] [--stage <s>] [--subject <id>] [--json] | branches <status|sweep> [--label <name>] [--dry-run] [--json] | story-review <record|disposition|check> ... | init-sprint <sprint-id> [--data-dir <path>] | cursor <advance|pause|escalate|noop> ... | sprint <set|check [--next]|plan-dir|queue-next|promote-next> ... | task-return <task-id> k=v ... [verify=deferred] [--data-dir <path>] | events emit <type> [k=v ...] [--data-dir <path>] | next-id <kind> [--count <n>] [--data-dir <path>] | link-data-dir [--force] | clean-worktrees [--dry-run] [--force] [--all] | ensure-worktree-baseref | ensure-shared-caches | resolve-isolation [--flag <true|false|worktree|none>] | resolve-model <role> [--override <model>] [--subject <task-id>] [--data-dir <path>] | resolve-refactor-scope | resolve-wave-caps | anchor-commit <task-id> <sha> [--data-dir <path>] | verify-wave-integrated | verify-ac-coverage [--base <sha>] [--head <sha>] | doctor [--full] | story <add|refine|set-status|set|add-ref|add-external-ref|add-dep|remove-dep|set-steps|clear-steps|record-proof|check-probes|check-scenarios|probe-command|assign-ac-ids> ... [--data-dir <path>]   (feature is an accepted alias) | backlog <add|remove|move|rank|set> ... [--data-dir <path>] | idea <capture|promote|set-status|triage|repair> ... [--data-dir <path>] | task <add|set-status|append-verify|accept-return|accept-operational> ... [--data-dir <path>] | draft <obsolete-research|set-sprint-status> ... [--data-dir <path>] | config <set-model|set-effort|set-isolation|set-max-agents|set> ... [--data-dir <path>] | lock <acquire|release|check|status> ... | scan-stubs <base>..<head> [--lang <x>] [--data-dir <path>] | verify <list|record|check|findings> ... | review plan <findings.json> [--out <path>] | queue <enqueue|claim|complete|fail|list|requeue-stale|retry-stale|park-stale> ... [--data-dir <path>] | readiness-check [--target-branch <b>] [--baseline-failing] [--isolation <true|false>] [--mode <solo|task|track>] | readiness-check --classify <path> ... | check-idea-backlog [--json] [--data-dir <path>] | report <time|cost|idle|boundary-share|stages> [--data-dir <path>] | quick <start [--tutorial [--sandbox]] <item>|pick <item>|next [--json]|finish|list [--json]|land <run> [--answer "…"]|drop <run> --reason "…"> | tutorial sandbox [--path <folder>] | tutorial sandbox --remove <folder> | wake [--minutes <n>] [--until-file <path> | --until "<command>"] | milestone <status [--json]|map (--capture <file> | --files a,b) [--base <ref>] [--head <ref>] [--json]|run (--wave <n> | --sprint-end) [--only build|tests] [--failed-only] [--json]> | impact <record --story <id> (--input <file.json> | --none "<reason>")|show [--json]|check> | deliver <allow --mode off|branches|pr --answer "<words>"|plan [--base <ref>] [--head <ref>] [--onto <branch>] [--json]|cut [--dry-run]|pushed <unit...|all>|park <unit|all> --answer "<words>"|record <unit> --pr <url> --state <open|ci_failed|changes_requested|ready|merged>|status [--json]|next> | authoring <show [--json]|set <key> <value> --answer "<words>"|check <id> [--json]> | ux <find <words>|brief <page...>|page <page...>|grep <term>|numbers [page...]|coverage> | map [--budget <chars>] [--path <dir>]... [--json] | shortcuts [--base <sha>] [--json]`;
 
 /**
  * Asking a verb for help never runs it (4.13.6). `next-id steps --help`
@@ -3791,10 +3808,13 @@ function main() {
     case "sources":
     case "milestone":
     case "impact":
+    case "coverage":
     case "deliver":
     case "authoring":
     case "shortcuts":
     case "map":
+    case "cost":
+    case "port":
     case "route-intake": {
       // v4 intake verbs (F023 route-intake, F026 discuss-queue, F027 tracker)
       // live in their own leaf modules, loaded on demand like `report`.
@@ -3922,10 +3942,18 @@ function main() {
         // v4.21: run each step's probe on today's code; one that already passes proves nothing
         const { dataDir: dd, rest: more } = extractDataDirFlag(rest.slice(1), "sprint probes-at-base");
         import(pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "probes-at-base.mjs")).href).then((m) => m.main(dd ?? getDataDir({ silent: true }), more));
+      } else if (rest[0] === "write-steps" || rest[0] === "revise-steps") {
+        // after 4.1: an agreed draft becomes step files, ids, the wave list and the stories' step lists in one call
+        const { dataDir: dd, rest: more } = extractDataDirFlag(rest.slice(1), `sprint ${rest[0]}`);
+        import(pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "write-steps.mjs")).href).then((m) => m.main(dd ?? getDataDir({ silent: true }), [rest[0], ...more]));
       } else if (rest[0] === "plan-score") {
         // v4.19: how parallel the plan is, and what in it is later than it has to be
         const { dataDir: dd, rest: more } = extractDataDirFlag(rest.slice(1), "sprint plan-score");
         import(pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "plan-score.mjs")).href).then((m) => m.main(dd ?? getDataDir({ silent: true }), more));
+      } else if (rest[0] === "fix-step" || rest[0] === "numbers" || rest[0] === "branch") {
+        // after 4.1: fix work gets a verb; the plan's numbers and the sprint branch come from the CLI
+        const { dataDir: dd, rest: more } = extractDataDirFlag(rest.slice(1), `sprint ${rest[0]}`);
+        import(pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "fix-step.mjs")).href).then((m) => m.main(dd ?? getDataDir({ silent: true }), [rest[0], ...more]));
       } else {
         // plan-dir | queue-next | promote-next (a sprint drafted ahead, 4.17)
         sprintAheadMain(getDataDir({ silent: true }), rest);

@@ -254,10 +254,24 @@ export const GAP_TEXT = Object.freeze({
  * gate alone would let it end without saying where it looked (seen live: "I have not read the Google Drive
  * hardware documents yet").
  */
-export function sourcesOwed(dataDir, since, events = []) {
+export function sourcesOwed(dataDir, since, events = [], { began = since } = {}) {
   const t0 = Date.parse(since ?? "");
   const inWindow = (e) => !Number.isFinite(t0) || Date.parse(e.ts) >= t0 - 1000;
-  const mine = Object.values(readState(dataDir).topics).filter((t) => t.needs_sources && !(Number.isFinite(t0) && Date.parse(t.started_at ?? "") < t0 - 1000));
+  // A topic is this discussion's when it was started, or worked on, since this discussion's own lock was taken
+  // (`began`), never from the carried `owed_since` of a paused one (4.1.0, live: an old topic of another epic,
+  // paused with a question waiting, held the release, and the session wrote a false "skipped" record on it to
+  // get out). Worked on: a `discuss_*` event names it, or a written story is bound to it. The old topic keeps
+  // its debt: approving its stories and resuming it both still ask for it.
+  const b0 = Date.parse(began ?? "");
+  const ours = (e) => !Number.isFinite(b0) || Date.parse(e.ts) >= b0 - 1000;
+  // An unlisted card alone is not work on a topic: the hook records it on whatever topic is current, and that can
+  // be a paused one (review 411).
+  const touched = new Set(events.filter((e) => ours(e) && String(e.type ?? "").startsWith("discuss_") && e.type !== "discuss_card_unlisted" && e.topic).map((e) => String(e.topic)));
+  const wroteStory = new Set(events.filter((e) => ours(e) && WROTE_SPECS.has(e.type) && e.story).map((e) => String(e.story)));
+  const topics = Object.values(readState(dataDir).topics).filter((t) => t.needs_sources);
+  const mine = topics.filter((t) => !Number.isFinite(b0) || Date.parse(t.started_at ?? "") >= b0 - 1000 || touched.has(t.topic) || boundTo(t).some((s) => wroteStory.has(s)));
+  // What a paused discussion wrote before this one began is carried here only when no topic of that stretch holds it.
+  const pausedTopicHolds = Number.isFinite(t0) && topics.some((t) => !mine.includes(t) && Date.parse(t.started_at ?? "") >= t0 - 1000);
   for (const t of mine) {
     if (t.topic === FALLBACK_TOPIC) continue;
     const gap = sourcesGap(dataDir, t.sources);
@@ -265,7 +279,7 @@ export function sourcesOwed(dataDir, since, events = []) {
   }
   // A discussion that wrote specs without ever opening a question list owes the same (seen live: an idea was
   // refined into an epic through free cards, and nothing asked where the research had looked).
-  const wrote = events.some((e) => inWindow(e) && (WROTE_SPECS.has(e.type) || (e.type === "model_state_file_write" && /[\\/]spec[\\/](epics|stories|tasks|features|bugs)[\\/]/.test(String(e.file ?? "")))));
+  const wrote = events.some((e) => inWindow(e) && (ours(e) || !pausedTopicHolds) && (WROTE_SPECS.has(e.type) || (e.type === "model_state_file_write" && /[\\/]spec[\\/](epics|stories|tasks|features|bugs)[\\/]/.test(String(e.file ?? "")))));
   if (!wrote) return null;
   // The quick lanes that file a record of their own (a tiny change to land now, a hotfix) do no research: nothing
   // is owed. A captured idea is not a written spec, so the capture lane needs no exemption, and whatever the same
@@ -274,7 +288,8 @@ export function sourcesOwed(dataDir, since, events = []) {
   if (QUICK_LANES.includes(lane)) return null;
   // A question list that was closed took its record with it; the log remembers what it still owed
   // (seen live: the session had to record its sources a second time to release the lock).
-  const gap = gapFromLog(dataDir, [...events].reverse().find((e) => e.type === "discuss_sources_recorded" && inWindow(e)) ?? null);
+  // Read in the same window as `wrote`: a paused discussion's record for its own topic is not this one's (review 411).
+  const gap = gapFromLog(dataDir, [...events].reverse().find((e) => e.type === "discuss_sources_recorded" && inWindow(e) && (ours(e) || !pausedTopicHolds)) ?? null);
   return gap ? { topic: mine.find((t) => t.sources)?.topic ?? FALLBACK_TOPIC, missing: gap } : null;
 }
 const FALLBACK_TOPIC = "discussion"; // where `sources` is kept when a discussion has no question list
@@ -287,6 +302,15 @@ export function waitingTopics(dataDir) {
   const s = readState(dataDir);
   return { current: s.current, waiting: Object.values(s.topics).map((t) => ({ topic: t.topic, ids: t.questions.filter(isOpen).map((q) => q.id) })).filter((x) => x.ids.length) };
 }
+/**
+ * No topic is current; waiting questions are kept for a later `start`. The one writer for a pause: the verb
+ * `discuss-questions pause` and `lock release discuss --pause` both call it (review 411: the lock's pause kept
+ * `current`, and the next discussion's free cards landed on the paused topic).
+ */
+export function pauseQuestions(dataDir) {
+  mutate(dataDir, (state) => { state.current = null; return {}; });
+}
+
 /** The card the main session may ask right now in the current topic, or null (the card hook reads this). */
 export function currentCard(dataDir) {
   const s = readState(dataDir);
@@ -417,7 +441,7 @@ export function main(dataDir, args = []) {
     return;
   }
   if (sub === "pause") {
-    mutate(dataDir, (state) => { state.current = null; return {}; });
+    pauseQuestions(dataDir);
     process.stdout.write("no topic is current; waiting questions are kept for a later `start`\n");
     return;
   }

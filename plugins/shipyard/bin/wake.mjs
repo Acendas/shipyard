@@ -21,10 +21,17 @@
  * Exit 75: `--until…` was given and it has not happened yet; run it again.
  * A helper uses the `--until…` forms in the foreground (under ten minutes a
  * call), so that it hands back only when its command has ended.
+ *
+ * After 4.1 the plain form also names every agent older than
+ * `execution.presumed_dead_minutes`, whatever its type or name, with what
+ * waits on it (`oldAgents`): a review-fix agent of a project's own kind once
+ * ran 68 minutes with everything behind it waiting, and the slow-worker watch
+ * saw only claimed builders. A line, never a refusal.
  */
 import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { readWakeMinutes } from "./config-read.mjs";
+import { oldAgents, oldAgentsLines } from "./agents.mjs";
 
 export const WAKE_COMMAND = /shipyard-data(?:\.(?:cmd|mjs))?["']?\s+wake(?:\s|$)/;
 export const STILL_RUNNING = 75;
@@ -47,7 +54,7 @@ export function parse(args) {
 
 const happened = (o) => (o.file ? existsSync(o.file) : spawnSync(o.cmd, { shell: true, stdio: "ignore", timeout: 60000 }).status === 0);
 
-export async function main(dataDir, args, { sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Date.now(), out = (s) => process.stdout.write(s) } = {}) {
+export async function main(dataDir, args, { sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = () => Date.now(), out = (s) => process.stdout.write(s), old = (d) => oldAgentsLines(oldAgents(d)) } = {}) {
   if (args.includes("--help") || args.includes("-h")) { out("shipyard-data wake — usage (nothing was run):\n  shipyard-data wake [--minutes <n>]\n  shipyard-data wake --until-file <path> [--minutes <n>]\n  shipyard-data wake --until \"<command>\" [--minutes <n>]\n"); return; }
   const o = parse(args);
   const waitsFor = Boolean(o.file || o.cmd);
@@ -70,4 +77,7 @@ export async function main(dataDir, args, { sleep = (ms) => new Promise((r) => s
     "and any job that runs outside this session (ask the job, not the helper that started it). " +
     "Carry on with whatever has ended. If all of it is still running, run this again in the background and end the turn with no message.\n",
   );
+  let lines = "";
+  try { lines = dataDir ? old(dataDir) : ""; } catch { lines = ""; } // a read failure names nothing; the wake-up itself still ends
+  if (lines) out(lines);
 }

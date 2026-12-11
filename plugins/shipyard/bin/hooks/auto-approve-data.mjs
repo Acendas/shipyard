@@ -103,6 +103,10 @@ const CLI_OWNED_BASENAMES = new Set([
   "deliver.json",
   "authoring.json",
   ".impact.json",
+  // after 4.1: the owner's go for scratch refs on the runner's remote (bin/runner-push.mjs, written only with their words).
+  "runner-push.json",
+  // after 4.1: the ports given to builders (bin/port.mjs); a hand edit could give one port twice.
+  ".ports.json",
 ]);
 
 // v3.7.0: the two skill-mutex lock files are now CLI-owned too —
@@ -400,6 +404,15 @@ export async function run(hookInput, _env) {
 
   shipyardData = tryRealpath(shipyardData);
   if (!shipyardData) return 0;
+
+  // Review 413 #9: the ports record is shared by every project of this install, in the plugin data root
+  // beside projects/. Outside the data folder, so guarded here by its exact path.
+  if (basename(dirname(shipyardData)) === "projects" && tryRealpath(filePath) === join(dirname(dirname(shipyardData)), ".ports.json")) {
+    logBreadcrumb(shipyardData, LOG_NAME, "deny", [toolName, filePath, "cli_owned_state"]);
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny",
+      permissionDecisionReason: ".ports.json is the ports given to builders of every project; its single writer is the shipyard-data CLI. Do not Write/Edit it. Use instead: shipyard-data port --for <step> | port --release <name> | port list" } }));
+    return 0;
+  }
 
   if (dataDirContains(filePath, shipyardData)) {
     // Deterministic-state deny (v2.9.0). These files have exactly one
