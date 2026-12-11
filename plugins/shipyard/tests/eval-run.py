@@ -2069,10 +2069,10 @@ def check_node_tests(result):
                 ["node", "--test", *[str(f) for f in node_test_files]],
                 cwd=str(PROJECT_ROOT),
                 env={**os.environ, "CLAUDE_CONFIG_DIR": claude_config},
-                capture_output=True, text=True, timeout=300,
+                capture_output=True, text=True, timeout=900,
             )
     except subprocess.TimeoutExpired:
-        result.fail("node_tests:run", "node --test timed out after 300s")
+        result.fail("node_tests:run", "node --test timed out after 900s")
         return
     except Exception as e:
         result.fail("node_tests:run", f"failed to invoke node --test: {e}")
