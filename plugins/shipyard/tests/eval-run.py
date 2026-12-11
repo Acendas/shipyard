@@ -2084,8 +2084,15 @@ def check_node_tests(result):
     else:
         # Keep the tail — node --test TAP output can be long; the failing
         # assertions are usually near the end (the final summary block).
-        tail = "\n".join(output.strip().split("\n")[-40:])
-        result.fail("node_tests:run", f"node --test exited {proc.returncode}\n{tail}")
+        lines = output.strip().split("\n")
+        tail = "\n".join(lines[-12:])
+        # Name every failed case with the lines under it: the summary alone does not say which one failed.
+        failed = []
+        for i, line in enumerate(lines):
+            if line.lstrip().startswith("not ok "):
+                failed.append("\n".join(lines[i:i + 30]))
+        detail = "\n".join(failed[:5]) if failed else "(no 'not ok' line found in the output)"
+        result.fail("node_tests:run", f"node --test exited {proc.returncode}\n{detail}\n{tail}")
 
 
 def main():
