@@ -2,6 +2,25 @@
 
 > **Note:** `/ship-init` was removed in v3.20.0. Onboarding now runs automatically on the first `/ship-status` in a project. Older sections below still mention `/ship-init` as historical record.
 
+## Unreleased
+
+No migration. While `/ship-execute` runs, a new hook holds the session to the rule the skill already states: the orchestrator never changes the repository itself, and every step is built by a builder agent. A second hook watches the test-first order inside the full builder; it only gives messages. Both hooks act on a sprint that has already started.
+
+### New checks that can stop a command
+
+| What | Detail |
+|---|---|
+| The session changes the repository during `/ship-execute` | While `/ship-execute` holds the execution lock, the `orchestrator-hands-off` hook refuses a repository write by the session itself: Edit, Write, MultiEdit or NotebookEdit on a repository file; a shell redirect or `tee` onto one; `sed -i`, `perl -i`, `cp`, `mv` or `git mv` onto one; Python or `node -e` code that writes one; `git commit`, `git apply`, `git am` and `patch`. Integration (`git merge`, `git rebase`, `git cherry-pick`, `git stash`, `git worktree`) is never refused, and the data folder, `/tmp`, `.git/` and `.claude/` stay writable (`.claude/worktrees/` does not). Two commits of the session's own pass: preflight's initial commit while `git log -1` fails, and the residue commit `readiness-check` prints as `commit_dirty`, exactly as printed. Pass: dispatch the step's builder (`dispatching-task-loop`, Which agent), and send a fix to that builder or to a fix step (`sprint fix-step add`). A refusal is logged as `orchestrator_write_refused` |
+| An agent that is not one of Shipyard's changes the repository during `/ship-execute` | The same hook refuses the same writes by an agent whose type is not `shipyard:*`, except while the cursor stands at `sprint_refactor` or `wave_<N>_refactor`, where Shipyard's refactor pass runs as a `general-purpose` agent. Pass: the work goes to a builder, as above. A refusal is logged as `foreign_agent_write_refused` |
+| A model write to `.readiness-commit.json` | Denied; `readiness-check` owns it |
+
+### Notes and new commands (these never stop a command)
+
+| What | Detail |
+|---|---|
+| Test-first order in the full builder | Inside `shipyard-disciplined-builder`, the `builder-tdd-order` hook follows each step's calls: a test change, a run that shows the test failing, the source change, a run that shows it passing. When a source file changes before any test file, changes before a failing run, or a commit or `task-return` comes with no passing run since the last source change, it tells the builder what to do, at most twice per kind, and logs `builder_tdd_order_nudge`. A second order or red message waits until the builder has run tests, undone the change or committed, so calls sent in one message get one message. The no-behaviour case covers only edits with no behaviour: an edit that the step's probe or criteria check, or that adds or removes a log call, an output, an error, a check or a write, gets a failing test first. It never refuses a call. It reads the summary lines of pytest, unittest-style runners, Jest and Vitest, Mocha, Go, Cargo, RSpec, JUnit runners and PHPUnit. Its record of each builder is under `.tdd-order/` in the data folder. The unit writer is not watched |
+| `readiness-check` records its residue commit | When it prints `commit_dirty`, it writes `.readiness-commit.json` (`at`, `command`, `paths`), and the action carries `paths` |
+
 ## 4.1.1 → 4.1.2
 
 No migration. Review data written by 4.1.1 reads as before: a story settled by a fix-step disposition stays settled, and old events keep their meaning. A sprint that has already started is never held by a new planning check.

@@ -5714,5 +5714,135 @@
     "pattern": "default\\ 6,\\ 0\\ off",
     "target": "ref:pipeline-wave.md",
     "why": "fixE: mutation is off by default and experimental until a clean run on a real project; the skill must not tell the session to run it when the project did not turn it on"
+  },
+  {
+    "name": "hands_off_intro",
+    "type": "contains",
+    "pattern": "Builder agents build every step; this session orchestrates them and never builds\\.",
+    "why": "The orchestrator never builds: a builder agent builds and commits every step, and the orchestrator-hands-off hook refuses the session's own repository writes during /ship-execute."
+  },
+  {
+    "name": "hands_off_section",
+    "type": "contains",
+    "pattern": "## You orchestrate, builders build",
+    "why": "The orchestrator never builds: a builder agent builds and commits every step, and the orchestrator-hands-off hook refuses the session's own repository writes during /ship-execute."
+  },
+  {
+    "name": "hands_off_never_writes",
+    "type": "contains",
+    "pattern": "The orchestrator never writes, edits, or fixes code directly\\. Always delegate\\.",
+    "why": "The orchestrator never builds: a builder agent builds and commits every step, and the orchestrator-hands-off hook refuses the session's own repository writes during /ship-execute."
+  },
+  {
+    "name": "hands_off_no_commit",
+    "type": "contains",
+    "pattern": "runs `git commit`, `git apply`, `git am` or `patch` on the repository",
+    "why": "The orchestrator never builds: a builder agent builds and commits every step, and the orchestrator-hands-off hook refuses the session's own repository writes during /ship-execute."
+  },
+  {
+    "name": "hands_off_trying_is_the_violation",
+    "type": "contains",
+    "pattern": "Trying is already the violation\\.",
+    "why": "The orchestrator never builds: a builder agent builds and commits every step, and the orchestrator-hands-off hook refuses the session's own repository writes during /ship-execute."
+  },
+  {
+    "name": "hands_off_which_agent",
+    "type": "contains",
+    "pattern": "`shipyard:shipyard-disciplined-builder` for a step that proves itself.*`shipyard:shipyard-unit-writer` for a code-only step",
+    "why": "The orchestrator never builds: a builder agent builds and commits every step, and the orchestrator-hands-off hook refuses the session's own repository writes during /ship-execute."
+  },
+  {
+    "name": "hands_off_solo_is_a_builder",
+    "type": "contains",
+    "pattern": "`solo` means one builder at a time, building in place on the working branch",
+    "why": "The orchestrator never builds: a builder agent builds and commits every step, and the orchestrator-hands-off hook refuses the session's own repository writes during /ship-execute."
+  },
+  {
+    "name": "hands_off_fix_goes_to_builder",
+    "type": "contains",
+    "pattern": "Every fix goes back to a builder\\..*`shipyard-data sprint fix-step add`",
+    "why": "The orchestrator never builds: a builder agent builds and commits every step, and the orchestrator-hands-off hook refuses the session's own repository writes during /ship-execute."
+  },
+  {
+    "name": "hands_off_rule_no_repository_change",
+    "type": "contains",
+    "pattern": "NEVER change a repository file in this session, whatever the reason",
+    "why": "The orchestrator never builds: a builder agent builds and commits every step, and the orchestrator-hands-off hook refuses the session's own repository writes during /ship-execute."
+  },
+  {
+    "name": "hands_off_rule_builder_commits",
+    "type": "contains",
+    "pattern": "ALWAYS one atomic commit per task, made by the builder that built it",
+    "why": "The orchestrator never builds: a builder agent builds and commits every step, and the orchestrator-hands-off hook refuses the session's own repository writes during /ship-execute."
+  },
+  {
+    "name": "hands_off_no_orchestrator_commit_rule",
+    "type": "not_contains",
+    "pattern": "ALWAYS commit atomically per task",
+    "why": "The orchestrator never builds: a builder agent builds and commits every step, and the orchestrator-hands-off hook refuses the session's own repository writes during /ship-execute."
+  },
+  {
+    "name": "hands_off_git_strategy_builder_commits",
+    "type": "contains",
+    "pattern": "made by the builder agent that built it \\(`dispatching-task-loop` § Which agent\\); the orchestrator dispatches the builders and never commits, edits or writes code itself",
+    "target": "ref:git-strategy.md",
+    "why": "The orchestrator never builds: a builder agent builds and commits every step, and the orchestrator-hands-off hook refuses the session's own repository writes during /ship-execute."
+  },
+  {
+    "name": "hands_off_task_dispatch_inside_builder",
+    "type": "contains",
+    "pattern": "inside the builder agent that `dispatching-task-loop` § Which agent names for that line .* and never in the orchestrator session",
+    "target": "ref:task-dispatch.md",
+    "why": "The orchestrator never builds: a builder agent builds and commits every step, and the orchestrator-hands-off hook refuses the session's own repository writes during /ship-execute."
+  },
+  {
+    "name": "hands_off_solo_wave_builder",
+    "type": "contains",
+    "pattern": "the orchestrator never builds a step itself, however small",
+    "target": "ref:pipeline-wave.md",
+    "why": "The orchestrator never builds: a builder agent builds and commits every step, and the orchestrator-hands-off hook refuses the session's own repository writes during /ship-execute."
+  },
+  {
+    "name": "tdd_order_hook_registered",
+    "type": "contains",
+    "pattern": "\"PostToolUse\"(?:(?!\"PostToolUseFailure\").)*builder-tdd-order.*\"PostToolUseFailure\".*builder-tdd-order",
+    "target": "hooks:hooks.json",
+    "dotall": true,
+    "why": "The full builder proves each step test-first through the project's own runner; the builder-tdd-order hook watches that order."
+  },
+  {
+    "name": "builder_red_run_by_name",
+    "type": "contains",
+    "pattern": "Run the new test\\(s\\) through `shipyard-logcap run` with the project's\\s+own test runner, selected by name",
+    "target": "agent:shipyard-disciplined-builder",
+    "why": "The full builder proves each step test-first through the project's own runner; the builder-tdd-order hook watches that order."
+  },
+  {
+    "name": "builder_two_cases_no_usual_red",
+    "type": "contains",
+    "pattern": "Two cases have no usual red run\\. Handle them this way, never by skipping red\\.",
+    "target": "agent:shipyard-disciplined-builder",
+    "why": "The full builder proves each step test-first through the project's own runner; the builder-tdd-order hook watches that order."
+  },
+  {
+    "name": "builder_stopped_run_is_not_red",
+    "type": "contains",
+    "pattern": "Never call a run red\\s+because you stopped it with `timeout` or a kill",
+    "target": "agent:shipyard-disciplined-builder",
+    "why": "The full builder proves each step test-first through the project's own runner; the builder-tdd-order hook watches that order."
+  },
+  {
+    "name": "builder_hook_watches_order",
+    "type": "contains",
+    "pattern": "A hook\\s+watches this order in every builder session",
+    "target": "agent:shipyard-disciplined-builder",
+    "why": "The full builder proves each step test-first through the project's own runner; the builder-tdd-order hook watches that order."
+  },
+  {
+    "name": "builder_behaviour_never_left_out",
+    "type": "contains",
+    "pattern": "Such an edit is never a tidy-up and is never left out",
+    "target": "agent:shipyard-disciplined-builder",
+    "why": "The tidy-up case covers only edits with no behaviour; an edit that the probe, a criterion, a log or an output can observe gets a failing test first and is never left out."
   }
 ]

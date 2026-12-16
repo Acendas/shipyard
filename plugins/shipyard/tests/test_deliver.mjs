@@ -651,7 +651,8 @@ test("cut: each pick keeps the original committer, so cutting the same commits a
     if (was === undefined) delete process.env.GIT_COMMITTER_DATE; else process.env.GIT_COMMITTER_DATE = was;
     allow(p, "pr"); p.run(["plan"]);
     assert.equal(p.run(["cut"]).code, 0);
-    assert.equal(p.g("log", "-1", "--format=%cI", "story/s012"), "2020-01-02T03:04:05Z");
+    // The raw date is what the commit stores; git versions print the ISO form of UTC differently.
+    assert.equal(p.g("log", "-1", "--format=%cd", "--date=raw", "story/s012"), "1577934245 +0000");
   } finally {
     if (was === undefined) delete process.env.GIT_COMMITTER_DATE; else process.env.GIT_COMMITTER_DATE = was;
     p.cleanup();
