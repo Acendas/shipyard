@@ -135,6 +135,19 @@ test("a model Write to runner-push.json is refused like the other owner-word fil
   } finally { f.cleanup(); }
 });
 
+test("a model Write or Edit of .readiness-commit.json is refused: readiness-check is its only writer", () => {
+  const f = fixture();
+  try {
+    for (const tool_name of ["Write", "Edit"]) {
+      const r = spawnSync("node", [join(ROOT, "bin", "hook-runner.mjs"), "auto-approve-data"], {
+        input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name, session_id: "s1", tool_input: { file_path: join(f.d, ".readiness-commit.json"), content: "{}", old_string: "a", new_string: "b" } }),
+        encoding: "utf8", env: { ...process.env, SHIPYARD_DATA: f.d },
+      });
+      assert.match(r.stdout, /"permissionDecision":\s*"deny"/, tool_name);
+    }
+  } finally { f.cleanup(); }
+});
+
 test("through the hook runner: a named unit writer's Stop logs agent_tokens", () => {
   const f = fixture();
   try {
