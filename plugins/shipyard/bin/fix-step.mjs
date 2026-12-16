@@ -396,7 +396,7 @@ export function tidyBeforeDefects(dataDir, fixes) {
     const want = named.length ? Math.max(...named) : null;
     const last = want ? rounds.find((r) => Number(r.round) === want) ?? rounds[rounds.length - 1] : rounds[rounds.length - 1];
     if (!last) continue;
-    const held = findingsHeld(events, story);
+    const held = findingsHeld(events, story, dataDir);
     const here = new Set(fixes.filter((f) => !f.tidy && f.story === story).flatMap((f) => list(f.finding)));
     const loose = roundFindings(story, last).filter((x) => x.finding_class !== "tidy" && !held.has(x.id) && !here.has(x.id)).map((x) => x.id);
     if (loose.length) problems.push(`${story}: the tidy step runs after the story's defect steps, and ${loose.join(", ")} ha${loose.length === 1 ? "s" : "ve"} no fix step: put the defect steps in the same input (\`shipyard-data story-review fixes ${story} --probe "<cmd>" --out <file>\` writes both) or add them first`);
@@ -419,7 +419,7 @@ export function heldAlready(dataDir, fixes, { recs = stepFiles(dataDir), sprintS
   for (const f of fixes) {
     const ids = list(f.finding);
     if (!ids.length || !f.story) continue;
-    const held = findingsHeld(events, f.story);
+    const held = findingsHeld(events, f.story, dataDir);
     const live = ids.map((id) => [id, held.get(id)]).filter(([, step]) => step && (!sprintSteps || sprintSteps.includes(step)) && !RELEASED.includes(clean(recs.get(step)?.fm?.status)));
     if (live.length) out.push(`fix "${f.title}": ${live.map(([id, step]) => `${id} is held by ${step} (${clean(recs.get(step)?.fm?.status) || "no status"})`).join(", ")}: one finding, one live step. A step that is blocked or parked may be replaced; a done one is confirmed by the next review round`);
   }
@@ -497,7 +497,7 @@ export function fixStepAdd(dataDir, o, { out = (s) => process.stdout.write(s) } 
       if (r.status !== 0) failed.push(`shipyard-data story set-steps ${sid} ${all.join(",")}   (${(r.stderr || "").trim().split("\n")[0]})`);
     }
     fixes.forEach((f, i) => logEvent(dataDir, "patch_step_created", {
-      sprint: sprint.id, step: ids[i], task_id: ids[i], story: f.story, feature: f.story, source: f.from, finding: f.finding || undefined,
+      sprint: sprint.id, step: ids[i], task_id: ids[i], story: f.story, feature: f.story, source: f.from, finding: f.finding ? list(f.finding) : undefined,
       wave: placed[i].wave, cross_story: f.cross || undefined, tidy: f.tidy || undefined, via: "fix-step",
     }));
     const b = noteBudget(dataDir, { stage: "fix-step" });
@@ -744,7 +744,7 @@ export async function fixStepAdopt(dataDir, o, { out = (s) => process.stdout.wri
   const fresh = uniq.filter((s) => ![...already].some((a) => s.startsWith(a) || a.startsWith(s)));
   if (uniq.length > fresh.length) notes.push(`${uniq.length - fresh.length} commit${uniq.length - fresh.length === 1 ? " was" : "s were"} adopted before`);
   const asked = list(o.finding);
-  const held = findingsHeld(events, o.story);
+  const held = findingsHeld(events, o.story, dataDir);
   const recs = stepFiles(dataDir);
   // A finding another step holds stays with that step: the newest holder wins in findingsHeld,
   // so taking it here would move it to this done step and quietly close an open one.
@@ -783,8 +783,8 @@ export async function fixStepAdopt(dataDir, o, { out = (s) => process.stdout.wri
     const r = spawnSync(process.execPath, [CLI, "story", "set-steps", o.story, all.join(","), "--data-dir", dataDir], { encoding: "utf8" });
     if (r.status !== 0) notes.push(`not done, run it: shipyard-data story set-steps ${o.story} ${all.join(",")}`);
   }
-  logEvent(dataDir, "patch_step_created", { sprint: sprint.id, step: id, task_id: id, story: o.story, feature: o.story, source: "review", finding: findings.join(",") || undefined, adopted: true, commits: fresh.map((s) => s.slice(0, 12)).join(","), via: "fix-step adopt" });
-  logEvent(dataDir, "fix_outside_adopted", { sprint: sprint.id, story: o.story, step: id, commits: fresh.map((s) => s.slice(0, 12)).join(","), findings: findings.join(","), ...(answer && findings.length ? { answer: answer.slice(0, 500) } : {}) });
+  logEvent(dataDir, "patch_step_created", { sprint: sprint.id, step: id, task_id: id, story: o.story, feature: o.story, source: "review", finding: findings.length ? findings : undefined, adopted: true, commits: fresh.map((s) => s.slice(0, 12)), via: "fix-step adopt" });
+  logEvent(dataDir, "fix_outside_adopted", { sprint: sprint.id, story: o.story, step: id, commits: fresh.map((s) => s.slice(0, 12)), findings, ...(answer && findings.length ? { answer: answer.slice(0, 500) } : {}) });
   const b = noteBudget(dataDir, { stage: "fix-step adopt" });
   out([`${id}  ${o.story}  adopted ${fresh.length} commit${fresh.length === 1 ? "" : "s"} (${files.length} file${files.length === 1 ? "" : "s"})${findings.length ? `, holds ${findings.join(", ")}` : ""}: status done`, ...notes.map((n) => `note: ${n}`), ...(b ? [budgetLine(b)] : [])].join("\n") + "\n");
   return { ok: true, adopted: fresh.length, step: id };

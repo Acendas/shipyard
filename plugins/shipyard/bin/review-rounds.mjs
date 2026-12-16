@@ -18,9 +18,10 @@
  *    reviewer.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { readBlockScalar } from "./config-read.mjs";
+import { parseFrontmatter } from "./terminal-gate.mjs";
 
 /** One spelling for a path a reviewer or git wrote: forward slashes, no leading `./`. */
 export function normPath(p) {
@@ -215,12 +216,31 @@ export function roundFindings(story, r) {
   return (r?.findings_list ?? []).map((f, i) => ({ ...f, id: `${story}-r${r.round}-${i + 1}`, finding_class: f.finding_class ?? findingClass(f) }));
 }
 
-/** finding id -> the fix step that holds it, from `patch_step_created` events of the story. Pure over the events. */
-export function findingsHeld(events, story) {
+/** The `finding` header of a step file (spec/steps, legacy spec/tasks), or null when the file or the header is missing. */
+function stepFileFinding(dataDir, step) {
+  for (const sub of ["steps", "tasks"]) {
+    let names = [];
+    try { names = readdirSync(join(dataDir, "spec", sub)); } catch { continue; }
+    const n = names.find((x) => x === `${step}.md` || x.startsWith(`${step}-`));
+    if (!n) continue;
+    try { return String(parseFrontmatter(readFileSync(join(dataDir, "spec", sub, n), "utf8")).finding ?? "").trim() || null; } catch { return null; }
+  }
+  return null;
+}
+
+/**
+ * finding id -> the fix step that holds it, from `patch_step_created` events of the story.
+ * A list an older CLI wrote as one string, cut by logEvent at 200 characters, is read from
+ * the step file's `finding:` header when `dataDir` is given; otherwise pure over the events.
+ */
+export function findingsHeld(events, story, dataDir = null) {
   const out = new Map();
   for (const e of events ?? []) {
     if (e?.type !== "patch_step_created" || (e.story || e.feature) !== story || !e.finding) continue;
-    for (const id of String(e.finding).split(",").map((x) => x.trim()).filter(Boolean)) out.set(id, String(e.step ?? e.task_id ?? ""));
+    const step = String(e.step ?? e.task_id ?? "");
+    const cut = typeof e.finding === "string" && e.finding.endsWith("…");
+    const ids = cut && dataDir ? stepFileFinding(dataDir, step) ?? e.finding : e.finding;
+    for (const id of (Array.isArray(ids) ? ids : String(ids).split(",")).map((x) => String(x).trim()).filter(Boolean)) out.set(id, step);
   }
   return out;
 }

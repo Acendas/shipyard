@@ -87,7 +87,7 @@ test("F1: the owner's --answer holds the finding whatever the commit, and is rec
     assert.equal(r.status, 0, r.stderr + r.stdout);
     assert.match(r.stdout, /holds S001-r1-1/);
     const ev = f.events().find((e) => e.type === "fix_outside_adopted");
-    assert.equal(ev.findings, "S001-r1-1");
+    assert.deepEqual(ev.findings, ["S001-r1-1"]);
     assert.equal(ev.answer, "owner: fixed in the other branch, take it");
     f.cli("review-pack", "--write");
     assert.match(readFileSync(join(f.d, "sprints/current/REVIEW-PACK.md"), "utf8"), /owner: fixed in the other branch/);
