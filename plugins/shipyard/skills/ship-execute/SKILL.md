@@ -9,17 +9,34 @@ argument-hint: "[--task ID] [--hotfix ID] [--mode solo|task|track] [--single-tic
 
 # Shipyard: Sprint Execution
 
-Execute sprint tasks following the wave plan. A step that proves itself follows Red → Green → Refactor → Mutate; a code-only step is proven at its milestone (below).
+Execute the sprint's waves. Builder agents build every step; this session orchestrates them and never builds. A step that proves itself follows Red → Green → Refactor → Mutate; a code-only step is proven at its milestone (below).
 
 **Code first, test at milestones (4.1, `execution.verify: milestone`, the default).** Small steps write code only, with no build, test or probe of their own; the build and the suite run at milestones: a wave that holds a `foundation: true` step, and the sprint end. A step with an `acceptance_probe`, a task and a hotfix still prove themselves. `shipyard-data milestone status` is the only thing that says which mode is in force and which waves are milestones; `step` (or no test command configured) restores the old cycle everywhere. A milestone's build and suite are one verb you start yourself, in the background with a wake: `shipyard-data milestone run --wave <n>` or `--sprint-end` (`references/pipeline-sprint-complete.md` § How a milestone runs). Never run the project's build or test tool directly, and never hand a milestone to the operational agent.
 
 **A remote runner (after 4.1).** When `shipyard-data build-gate runner show` reports a go, run the push command it prints (with HEAD's full sha) before `shipyard-data milestone run`, and add the line `Runner: push first` to each builder brief. At the sprint's end, run `shipyard-data build-gate runner cleanup` and run the command it prints.
 
+## You orchestrate, builders build (read this before your first tool call)
+
+**The orchestrator never writes, edits, or fixes code directly. Always delegate.** This holds in every mode and for every size of step: in `solo` mode, for a one-line fix, for the failing test, for a mutation check by hand, for a docs line. The CLI verbs this skill names, such as `shipyard-data milestone run` and `shipyard-data mutation run`, are not writes of yours. While `/ship-execute` runs, this session never:
+
+- uses Edit, Write, MultiEdit or NotebookEdit on a repository file (files under SHIPYARD_DATA are fine);
+- writes a repository file from the shell: a `>`/`>>` redirect, `tee`, `sed -i`/`perl -i`, `cp`/`mv` onto it, or `python`/`node` code (heredoc, `-c`, a script) that opens it for writing;
+- runs `git commit`, `git apply`, `git am` or `patch` on the repository, or records `shipyard-data task-return` for a step (the builder records its own return; you accept it with `shipyard-data step accept-return`).
+
+**Trying is already the violation.** A hook refuses these calls, but a refused call still breaks the rule and stays in the record. Never try one to see what happens.
+
+What this session does instead:
+
+- **Every step is built by a Shipyard builder agent**, dispatched at `wave_<N>_dispatch` by the `dispatching-task-loop` playbook, which picks the agent from the step's `verify` value (§ Which agent): `shipyard:shipyard-disciplined-builder` for a step that proves itself (it reads the code, writes the failing test, makes it pass, runs the acceptance probe and commits), `shipyard:shipyard-unit-writer` for a code-only step (it writes its one unit or the story's tests and commits).
+- **`solo` means one builder at a time, building in place on the working branch** (dispatch it without `isolation`). It never means that you build. A sprint of one small step takes the same path as any other: walk the cursor from where it stands; a fresh start goes `preflight` → `salvage` → `load` → `readiness` → `wave_1_dispatch`.
+- **Every fix goes back to a builder.** A gate miss, a failing test or a review finding goes to the builder that built the step (`SendMessage`, the warm fix in `dispatching-task-loop`) or to a fix step (`shipyard-data sprint fix-step add`) and its own builder: never to you, and never to a `general-purpose` agent.
+- **Leave the source to the builder until it returns.** The step file already names what the step touches, and working out the change is the builder's job; an orchestrator that reads the code to plan the fix ends up writing it. After a return, check the work with `git show`, the stub scan and the tests: reading is fine, changing is not.
+
 ## Context
 
 !`shipyard-context sprint-execution`
 
-**Shell.** Bash is for project test commands, git, and `shipyard-data` CLI calls; use the Write tool only for the non-cursor data-dir files it still owns.
+**Shell.** Bash is for project test commands, git (never `git commit`, `git apply` or `patch` on the repository; see the rule above), and `shipyard-data` CLI calls; use the Write tool only for the non-cursor data-dir files it still owns.
 
 **Render before asking.** Follow SHIPYARD_STARTUP_RULES and SHIPYARD_ONBOARDING_INSTRUCTION from startup.
 
@@ -155,7 +172,7 @@ Fresh start creates the cursor here; run these gates, then advance to `salvage`.
 - **This shell runs on Sonnet and does NO thinking.** Its job is checklist execution: read the cursor, run the stage handler, make CLI calls, read the event log, keep dispatch bookkeeping. It does NOT diagnose, weigh tradeoffs, or interpret ambiguity. EVERY judgment call escalates to the think tier via `escalating-to-thinker` — there is no silent absorption of ambiguity. Recovery-path ambiguity, an exit-3 whose reason has no documented remediation, and a bug-vs-structural deviation call are all escalation triggers (Step 4, `references/task-dispatch.md`), not things this shell decides. User decisions still go to AskUserQuestion; structural gates still always outrank a consult recommendation.
 - **LSP first.** Use LSP (`documentSymbol`, `goToDefinition`, `findReferences`, `hover`) before Grep/Read for all code navigation; fall back silently if unavailable. Pass this to builder subagents. Full strategy: `references/lsp-strategy.md`.
 - **Stay lean as orchestrator** (~10-15% context). Pass file paths to subagents, not contents. State lives in the cursor / PROGRESS.md / the event log, not conversation. Spot-check results before trusting them. Full guide: `references/context-management.md`.
-- **Git strategy.** Work on the user's current branch — no sprint branches, no pushes. Solo commits on the working branch, no isolation. Task mode dispatches one worktree per task, rebased back at wave end. Track mode nests the same per-task worktrees under a wave-scoped track coordinator (own worktree, but it never commits) — every task still gets its own worktree, branch, and commit. Worktrees branch from current local HEAD. Atomic commits per task. Full strategy: `references/git-strategy.md`; forced `track` runs only: `${CLAUDE_PLUGIN_ROOT}/skills/ship-execute/references/track-mode.md`.
+- **Git strategy.** Work on the user's current branch — no sprint branches, no pushes. In solo mode the builder commits on the working branch, no isolation. Task mode dispatches one worktree per task, rebased back at wave end. Track mode nests the same per-task worktrees under a wave-scoped track coordinator (own worktree, but it never commits) — every task still gets its own worktree, branch, and commit. Worktrees branch from current local HEAD. Atomic commits per task. Full strategy: `references/git-strategy.md`; forced `track` runs only: `${CLAUDE_PLUGIN_ROOT}/skills/ship-execute/references/track-mode.md`.
 - **Output capture.** Test/build/E2E verification runs are dispatched via `dispatching-operational-task`, which captures stdout+stderr through `shipyard-logcap run <task_id>-run-<N> --filter ... --exit-file <SHIPYARD_DATA>/captures/<task_id>/run-<N>.exit`. The task's `verify_output:` is the absolute path returned by `shipyard-logcap path <task_id>-run-<N>`. Don't run verification commands directly in this session — delegate.
 - **Communication.** Quiet by default (above). Blocker reports and decisions (at a gate) use the 3-layer pattern (a 15-second summary first, then show it with a table or a real example, detail only if needed); plain words; always recommend a default. Full guide: `${CLAUDE_PLUGIN_ROOT}/skills/ship-discuss/references/communication-design.md`.
 
@@ -247,9 +264,9 @@ When all waves are done. In milestone mode the order is build, suite, then revie
 ## Rules
 
 - NEVER skip TDD, because tests written after code only confirm it. Test *execution* is deferred: to the wave boundary for a step that proves itself, to the next milestone for a deferred step. The test-first discipline is unchanged: a story's tests are written from its spec by its own test step (`Mode: tests`). Hotfix is the one exception (always runs tests at task level).
-- NEVER modify test assertions to pass; they are the spec, so fix the implementation.
+- NEVER modify test assertions to pass; they are the spec, so the builder fixes the implementation.
 - NEVER build beyond acceptance criteria; unspecced work is unreviewed scope.
-- ALWAYS commit atomically per task; update task `status: done` after each. The subject keeps the step id, led by the story's ticket when it has one (`PROJ-123: add cart total (P044)`, `references/git-strategy.md`).
+- ALWAYS one atomic commit per task, made by the builder that built it; `shipyard-data step accept-return` marks the step done. The subject keeps the step id, led by the story's ticket when it has one (`PROJ-123: add cart total (P044)`, `references/git-strategy.md`).
 - Surface blockers and session notes by emitting events (`task_blocked`, `task_status_changed`, …); a deviation that needs work is a step made by `shipyard-data sprint fix-step add`. PROGRESS.md auto-renders. Never Write or Edit PROGRESS.md.
-- NEVER fix test failures, lint errors, or bugs directly in this session (it bypasses the gates) — follow the `dispatching-task-loop` playbook (code) or `dispatching-operational-task` (command-shaped) to delegate.
+- NEVER change a repository file in this session, whatever the reason: not to fix a test failure, lint error or bug, not to add a test, not for a mutation check by hand (it bypasses the gates, and a refused attempt still counts; see "You orchestrate, builders build" at the top) — follow the `dispatching-task-loop` playbook (code) or `dispatching-operational-task` (command-shaped) to delegate.
 - Architectural changes → the Unattended decision ladder (consult → decide, else park); an inline `AskUserQuestion` only when `execution.unattended: false`. Before any other ask, run the confidence gate + kill-list from `${CLAUDE_PLUGIN_ROOT}/skills/ship-discuss/references/question-design.md`: derive what's derivable, decide-and-inform HIGH-tier two-way-door calls (one-line "Going with X — [why]"), and only genuinely MEDIUM/LOW decisions reach `AskUserQuestion`. "If in doubt, ask" is retired — if in doubt, resolve the doubt first.

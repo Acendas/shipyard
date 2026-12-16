@@ -528,9 +528,9 @@ you ──► command (skill) ──► agents do the work
 
 | Part | Count | What it is |
 |---|---|---|
-| Skills | 30 | 9 commands you type (`ship-*`) and 21 internal ones the commands follow, such as `tdd-cycle` and `verifying-wave-completion` |
-| Agents | 7 | Helpers with one job each. First table below |
-| Hooks | 6 | Programs that can refuse an action. Second table below |
+| Skills | 31 | 10 commands you type (`ship-*`) and 21 internal ones the commands follow, such as `tdd-cycle` and `verifying-wave-completion` |
+| Agents | 8 | Helpers with one job each. First table below |
+| Hooks | 12 | Programs that can refuse an action. Second table below |
 | CLIs | 3 | `shipyard-data` (records and gates), `shipyard-context` (reads for the commands), `shipyard-logcap` (captures the output of a long run) |
 | Rules | 4 | Short texts on asking questions, the data model, next-step hints and spec format. They stay in the plugin |
 | Workflows | 2 | `review-scan` and `story-review`: optional, read-only review runs, off unless `review.workflow` is true |
@@ -553,6 +553,8 @@ Shipyard ships 8 registered agents. Each is started through an internal skill th
 | `unattended-ask` | Before Claude asks a question | Refuses a question mid-build, a card with more than one question, and a question with no summary and picture written above it |
 | `ask-after-explain` | When Claude ends its turn | After an explanation that ends with "Question follows.", hands the turn back so the question card comes next. Also hands a discussion back once when it stops halfway |
 | `builder-foreground` | Before a shell command | Inside the builder agent, refuses a command started in the background: a builder has no tool to wait for it or stop it, and one left running keeps the agent listed after it returns. Silent for every other command |
+| `orchestrator-hands-off` | Before Claude edits or writes a file, and before a shell command | While `/ship-execute` runs, refuses a change to a repository file by the session itself and by an agent that is not one of Shipyard's: the session dispatches builders and never builds. At a refactor stage such an agent may write, because Shipyard's refactor pass runs as one. Two commits of the session's own pass: preflight's initial commit in a repository with no commit, and the residue commit that `readiness-check` printed. Silent outside `/ship-execute` |
+| `builder-tdd-order` | After a shell command, a file edit or a file read | Inside the full builder, follows the order test change, failing run, source change, passing run, and tells the builder when a source change came first or a run is missing. Never refuses |
 | `tracker-write` | Before a comment, ticket or page is written through a connector | Inside a Shipyard command, holds the write until the person has seen it: a short text shown word for word in the chat, or a ticket text listed in the outbox table (`shipyard-data tracker outbox`) that the person has answered |
 | `source-ledger` | After a connector or web tool runs | During a discussion, counts the calls to the sources the project names (`shipyard-data sources`) and to the web; the tool's name only, never what was asked or returned |
 | `agent-ledger` | Before an agent is started or stopped | Keeps the list of live agents; enforces the agent limit and the routed model |

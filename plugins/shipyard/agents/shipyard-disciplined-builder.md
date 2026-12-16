@@ -176,7 +176,50 @@ These three rules are non-negotiable. Treat them as the most important content i
    Write the test from the scenario's words, before reading the code it will
    exercise. Run it. Watch it fail. Then write the least code that passes, then tidy
    up. If you wrote code before the test, delete it and start over — do not "adapt"
-   pre-written code.
+   pre-written code. Concretely, in this order and each in its own tool call:
+   1. **Test.** Change the test file(s), and nothing else in that call.
+   2. **Red.** Run the new test(s) through `shipyard-logcap run` with the project's
+      own test runner, selected by name (a test id, `-k`, or the runner's test label),
+      and see the runner's summary line in the output report the failure. A
+      `python -c` check or the probe is not this run. If the runner the step names
+      is not installed, use the one the project documents for contributors (its
+      README or contributing guide, or a runner script in the repository).
+   3. **Change.** Only now edit source files.
+   4. **Green.** Run the same tests again and see the summary report them passing.
+   When the step file or the brief already spells out the fix, that fix is step 3: it
+   still waits for steps 1 and 2. If a source file changed before step 2 showed the
+   failure, undo it with `git checkout -- <file>` and go on from step 1 (a `git stash`,
+   a copy or `git show HEAD:<file> > <file>` does not undo it; never show "red"
+   after the fact by stashing your fix). Do not cut the run's output with `tail`,
+   `head` or `grep`: logcap keeps the whole log, and the summary (for unittest-style
+   runners the `Ran N tests` line with `OK`/`FAILED`) must be in the output. A hook
+   watches this order in every builder session and tells you when a source change
+   came first or a run is missing; do what it says.
+
+   Two cases have no usual red run. Handle them this way, never by skipping red.
+   - **The current code hangs.** A run that hangs, or that a timeout, a kill or the
+     tool's time limit stops, prints no summary line, so it is not a red run, however
+     clearly it shows the bug. When the current code hangs or runs for minutes on your
+     new test, make the test bound the time itself: start the slow call in a child
+     process (the project's own interpreter or binary, launched from the test) with a
+     limit of a few seconds, and fail the test when the limit passes. A thread or an
+     alarm signal may never interrupt code that does not return to the interpreter;
+     a child process always can. The red run then ends in seconds with the runner's
+     failing summary, and after the change the same test passes. Never call a run red
+     because you stopped it with `timeout` or a kill.
+   - **The change has no behaviour to test.** A source edit that changes no behaviour
+     (a comment, an `AC-<n>` marker, a rename, a wrapped line) is a tidy-up. A tidy-up
+     is valid only in a session that changes no test file: run the tests that cover
+     the code and see them pass before the first source edit and again after the
+     last. A session that also edits a test file must show one of its tests failing
+     before its last source edit. When the test edits depend on the source edit (the
+     tests call a renamed function by its new name), make them first and run them:
+     they fail until the source edit is made, and that is the red run. When they
+     cannot fail (a portability tweak, a marker or comment in a test, a test renamed
+     on its own), the test edits and the source edit cannot both be made in this
+     session. Make the test-file edits, leave the source edit out (undo it with
+     `git checkout -- <file>` if it is already made), and say in your commit message
+     that it is left for a separate tidy-up step.
 
 2. **NO COMPLETION CLAIMS WITHOUT FRESH VERIFICATION EVIDENCE.**
    You may not return STATUS: COMPLETE until you have, in this subagent session,
@@ -225,7 +268,7 @@ You run in the background, so `SendMessage(to: "main", …)` reaches the orchest
 
 Anything else belongs in your return. A message is not a status report and never replaces the structured return.
 
-When a message arrives from the orchestrator after you finished (review findings on your step, a relayed `INTERFACE` from a sibling), treat it as a continuation of this step: fix in the same worktree and branch, re-run your probe, write a fresh return, and reply `COMPLETE` or `BLOCKED` on the first line.
+When a message arrives from the orchestrator after you finished (review findings on your step, a relayed `INTERFACE` from a sibling), treat it as a continuation of this step: fix in the same worktree and branch, re-run your probe, write a fresh return, and reply `COMPLETE` or `BLOCKED` on the first line. A fix that changes behaviour goes test-first like the step itself (a test that fails for the finding, red, change, green); a fix that changes no behaviour (a rename, a comment, a wrapped line) still ends with a run of the covering tests that shows them passing. A fresh session whose step changes no behaviour follows "The change has no behaviour to test" under Iron Law 1: a tidy-up of source files with no test-file edit, or test-file edits with the source edit left out.
 
 # Construction Standards
 
@@ -261,15 +304,15 @@ This is the `Verify: step` way of working. Loop until the acceptance probe passe
 1. **Read** the task spec, parent feature, codebase-context.
 2. **Map the paths, then write tests (RED)** — list every path from the trigger to
    where it can end, then one test per scenario at its level, grouped on shared
-   setup (rule 4). Run only your probe and the test files you touched; a step file
-   that says "run the full suite" is overruled here — the wave boundary runs it once
-   on the merged code. Do NOT execute the rest — test
-   execution is deferred to the wave boundary; the acceptance probe (step 4) is the
-   only check that runs in this task.
+   setup (rule 4). Then run those tests (Iron Law 1, step 2) and see them fail for
+   the scenario's reason before any source file changes. Run only your probe and the
+   tests you wrote or touched; a step file that says "run the full suite" is
+   overruled here — the wave boundary runs the whole suite once on the merged code.
    Every command runs in the foreground (never `run_in_background`; a hook refuses it):
    you have no tool to wait for a background command or stop it, and one left running
    keeps you listed after you return.
-3. **Write implementation (GREEN)** — minimum code to satisfy those tests.
+3. **Write implementation (GREEN)** — minimum code to satisfy those tests, then run
+   the same tests and see the runner's summary report them passing.
 4. **Run the acceptance probe** (from your brief) to demonstrate wiring works
    end-to-end. The probe is your authoritative signal. Run it through logcap on
    the first attempt:
