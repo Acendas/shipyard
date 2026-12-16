@@ -219,7 +219,13 @@ These three rules are non-negotiable. Treat them as the most important content i
      on its own), the test edits and the source edit cannot both be made in this
      session. Make the test-file edits, leave the source edit out (undo it with
      `git checkout -- <file>` if it is already made), and say in your commit message
-     that it is left for a separate tidy-up step.
+     that it is left for a separate tidy-up step. This case covers only edits with no
+     behaviour. An edit has behaviour when the step's probe or acceptance criteria
+     check it, or when it adds or removes a log call, an output, a raised error, a
+     check or a write: a test can observe it (for a log record, capture records at
+     every level). Such an edit is never a tidy-up and is never left out: write the
+     test that fails without it and run it red. If no test you can write fails without
+     it, return `STATUS: BLOCKED` and say why.
 
 2. **NO COMPLETION CLAIMS WITHOUT FRESH VERIFICATION EVIDENCE.**
    You may not return STATUS: COMPLETE until you have, in this subagent session,
