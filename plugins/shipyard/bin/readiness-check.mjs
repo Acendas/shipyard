@@ -39,6 +39,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWrite, logEvent } from "./_hook_lib.mjs";
+import { writeReadinessCommit } from "./readiness-commit.mjs";
 import { resolveIsolationValue } from "./config-read.mjs";
 import { planTouches } from "./plan-score.mjs";
 import { covers, spellings } from "./step-touched.mjs";
@@ -426,6 +427,7 @@ export function readinessCheck(projectRoot, dataDir, opts = {}) {
           `Commit ${owned.length} Shipyard-written path(s) (${owned.join(", ")}) as 'chore(shipyard): pre-sprint residue' — ` +
           `worktree agents start from the last commit. Undo: git reset --soft HEAD~1`,
         command: `git add -- ${owned.map((p) => `'${p}'`).join(" ")} && git commit -m 'chore(shipyard): pre-sprint residue'`,
+        paths: owned,
       });
     } else if (foreign.length) {
       askReasons.push({
@@ -519,6 +521,12 @@ export function readinessCheckCmd(projectRoot, dataDir, argv) {
       else atomicWrite(join(dataDir, LEFT_BASENAME), JSON.stringify({ at: new Date().toISOString(), isolation: null, paths: result.untracked_outside_plan }) + "\n");
       if (result.untracked_outside_plan.length) logEvent(dataDir, "readiness_untracked_left", { count: result.untracked_outside_plan.length, first: result.untracked_outside_plan[0] });
     } catch { /* a record that cannot be written leaves the file reported: the safe side */ }
+  }
+  // The hands-off hook lets the session run this printed command, and no other commit
+  // of the session's own, while the repository has commits (readiness-commit.mjs).
+  const commit = result.actions?.find((a) => a.code === "commit_dirty");
+  if (commit) {
+    try { writeReadinessCommit(dataDir, commit); } catch { /* no record: the hook refuses the commit, the safe side */ }
   }
   process.stdout.write(JSON.stringify(result) + "\n");
 }

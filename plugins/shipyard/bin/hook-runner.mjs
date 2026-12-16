@@ -52,6 +52,7 @@ try {
 // builder-foreground also holds a push or pull request in any session: a loose test on the raw JSON (no word
 // boundaries, since a line break there is the two characters `\n`); a false match only costs the lookup.
 if (scriptName === "builder-foreground" && !/shipyard-disciplined-builder|shipyard-unit-writer|push|pull-request|create|\bnew\b/.test(stdin)) process.exit(0);
+if (scriptName === "builder-tdd-order" && !/shipyard-disciplined-builder/.test(stdin)) process.exit(0);
 
 // Compute SHIPYARD_DATA in-process and pass it to the hook via env.
 // In-process import is free relative to a process spawn — the resolver's

@@ -41,13 +41,13 @@ Task IDs are always included in the commit message for traceability.
 ## During Execution
 
 ### Solo Mode
-Work directly on the user's current branch. Each task gets one atomic commit.
+Builders work directly on the user's current branch, one at a time, with no worktree. Each task gets one atomic commit, made by the builder agent that built it (`dispatching-task-loop` § Which agent); the orchestrator dispatches the builders and never commits, edits or writes code itself.
 
 ```bash
 # User is on feature/auth (or main, or whatever they chose)
-# ... work on P001 ...
+# builder-P001 (dispatched without isolation) builds P001 in place, then commits:
 git add -- src/auth/config.ts tests/auth/config.test.ts && git commit -m "feat(P001): implement auth config"
-# ... work on P002 ...
+# builder-P002, dispatched after P001 is accepted, builds P002 in place, then commits:
 git add -- src/pages/login.tsx tests/pages/login.test.tsx && git commit -m "feat(P002): build login page"
 ```
 

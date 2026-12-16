@@ -56,9 +56,9 @@ Most kind-specific gating lives inside the dispatching-* skills (sha verify, PRO
 
 **→ `wave_<N>_waiting`** (queue mode) — see `references/pipeline-wave.md` § Wave waiting handler. In sync mode (`--task`/`--hotfix` only) there is no wave: `--task` all COMPLETE → `terminal_single_task`, `--hotfix` all COMPLETE → `terminal_hotfix`; any BLOCKED or failed gate → stay in `single_task`/`hotfix` (their only edge is the matching terminal stage; `wave_<N>_redispatch_iter_*` is unreachable here), redispatch the builder once from that stage, and if it is still BLOCKED mark the task `needs-attention`, then `cursor escalate execute reason=task_needs_attention` (never success — mode-task.md / mode-hotfix.md § Parked).
 
-## Step 3: Per-Task Execution (implementation only)
+## Step 3: Per-Task Execution (implementation only, inside the builder)
 
-A step runs one of two shapes, named by its brief's `Verify:` line. No step runs the whole suite (a hotfix runs its own regression test): the suite runs at a boundary.
+A step runs one of two shapes, named by its brief's `Verify:` line, inside the builder agent that `dispatching-task-loop` § Which agent names for that line (`shipyard:shipyard-disciplined-builder` for `step`, `shipyard:shipyard-unit-writer` for `deferred`) and never in the orchestrator session. No step runs the whole suite (a hotfix runs its own regression test): the suite runs at a boundary.
 
 | `Verify:` | Inside the step | Proven by |
 |---|---|---|

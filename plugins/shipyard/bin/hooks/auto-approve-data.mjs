@@ -107,6 +107,9 @@ const CLI_OWNED_BASENAMES = new Set([
   "runner-push.json",
   // after 4.1: the ports given to builders (bin/port.mjs); a hand edit could give one port twice.
   ".ports.json",
+  // the residue commit readiness-check printed (bin/readiness-commit.mjs); the
+  // orchestrator-hands-off hook lets the session run exactly that command.
+  ".readiness-commit.json",
 ]);
 
 // After 4.1.1: written only by `rubric accept|add|set|remove|done-rule add|remove --answer`; guarded at the data folder's root only.
