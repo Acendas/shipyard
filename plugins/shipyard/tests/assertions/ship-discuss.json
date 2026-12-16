@@ -3026,6 +3026,46 @@
   "name": "ended_helper_is_recorded_stopped",
   "type": "contains",
   "pattern": "already ended cannot be stopped.*`shipyard-data agents stopped <name>`",
-  "why": "issue 23: TaskStop cannot stop a helper that already ended"
+  "why": "issue 23: TaskStop cannot stop a helper that already ended",
+  "name": "bug_root_cause_pointer",
+  "type": "contains",
+  "pattern": "Root cause and siblings before the other scenarios\\.",
+  "target": "ref:bug-lane.md",
+  "why": "A fix for only the reporter's example leaves the fault in place for every other input that reaches it."
+ },
+ {
+  "name": "bug_root_cause_section",
+  "type": "contains",
+  "pattern": "## Root cause and siblings \\(before the scenarios are written\\)",
+  "target": "ref:bug-lane.md",
+  "why": "A fix for only the reporter's example leaves the fault in place for every other input that reaches it."
+ },
+ {
+  "name": "bug_root_cause_first_wrong_value",
+  "type": "contains",
+  "pattern": "Find where the wrong value is first produced\\.",
+  "target": "ref:bug-lane.md",
+  "why": "A fix for only the reporter's example leaves the fault in place for every other input that reaches it."
+ },
+ {
+  "name": "bug_root_cause_siblings",
+  "type": "contains",
+  "pattern": "List the siblings\\.",
+  "target": "ref:bug-lane.md",
+  "why": "A fix for only the reporter's example leaves the fault in place for every other input that reaches it."
+ },
+ {
+  "name": "bug_root_cause_scope_by_statement",
+  "type": "contains",
+  "pattern": "Decide what is part of this bug by where the wrong result is produced, not by how it looks\\.",
+  "target": "ref:bug-lane.md",
+  "why": "A fix for only the reporter's example leaves the fault in place for every other input that reaches it."
+ },
+ {
+  "name": "bug_root_cause_record_search",
+  "type": "contains",
+  "pattern": "Record the search\\.",
+  "target": "ref:bug-lane.md",
+  "why": "A fix for only the reporter's example leaves the fault in place for every other input that reaches it."
  }
 ]
