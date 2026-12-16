@@ -5884,5 +5884,12 @@
     "pattern": "A hook\\s+watches this order in every builder session",
     "target": "agent:shipyard-disciplined-builder",
     "why": "The full builder proves each step test-first through the project's own runner; the builder-tdd-order hook watches that order."
+  },
+  {
+    "name": "builder_behaviour_never_left_out",
+    "type": "contains",
+    "pattern": "Such an edit is never a tidy-up and is never left out",
+    "target": "agent:shipyard-disciplined-builder",
+    "why": "The tidy-up case covers only edits with no behaviour; an edit that the probe, a criterion, a log or an output can observe gets a failing test first and is never left out."
   }
 ]

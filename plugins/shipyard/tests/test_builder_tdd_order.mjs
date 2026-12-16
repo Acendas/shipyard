@@ -86,12 +86,37 @@ test("a commit with no passing run since the last source change gets a green nud
   assert.equal(b.step({ tool: "Edit", file: "pkg/a.py", write: ["pkg/a.py"] }), null);
 });
 
-test("nudges stop after two of a kind; a stash is neither a change nor an undo", () => {
+test("a second message waits until the builder acted on the first; two of a kind at most", () => {
   const { st, step } = sim();
   step({ command: "git status" });
   assert.equal(step({ tool: "Edit", file: "pkg/a.py", write: ["pkg/a.py"] }).kind, "order");
+  // Sent in the same message as the first edit: it finishes before the builder reads the nudge.
+  assert.equal(step({ tool: "Edit", file: "pkg/b.py", write: ["pkg/b.py"] }), null);
+  assert.equal(st.nudges.order, 1);
+  // An undo acts on the nudge, so a source edit after it is told again.
+  step({ command: "git checkout -- pkg/a.py pkg/b.py", reset: ["pkg/a.py", "pkg/b.py"] });
   assert.equal(step({ tool: "Edit", file: "pkg/a.py", write: ["pkg/a.py"] }).kind, "order");
+  step({ command: "git checkout -- pkg/a.py", reset: ["pkg/a.py"] });
+  assert.equal(step({ tool: "Edit", file: "pkg/a.py", write: ["pkg/a.py"] }), null, "two of a kind at most");
+  assert.equal(st.nudges.order, 2);
+});
+
+test("red: two source edits sent together get one message, and a red run clears the wait", () => {
+  const { st, step } = sim();
+  step({ command: "git status" });
+  step({ tool: "Edit", file: "tests/test_a.py", write: ["tests/test_a.py"] });
+  assert.equal(step({ tool: "Edit", file: "pkg/a.py", write: ["pkg/a.py"] }).kind, "red");
   assert.equal(step({ tool: "Edit", file: "pkg/a.py", write: ["pkg/a.py"] }), null);
+  assert.equal(st.nudges.red, 1);
+  step({ command: "git checkout -- pkg/a.py", reset: ["pkg/a.py"] });
+  assert.equal(step({ command: "shipyard-logcap run r -- pytest tests/test_a.py", out: "1 failed in 0.1s" }), null);
+  assert.equal(step({ tool: "Edit", file: "pkg/a.py", write: ["pkg/a.py"] }), null, "red run seen: in order");
+});
+
+test("a stash is neither a change nor an undo", () => {
+  const { st, step } = sim();
+  step({ command: "git status" });
+  step({ tool: "Edit", file: "pkg/a.py", write: ["pkg/a.py"] });
   step({ command: "git stash push -- pkg/a.py && pytest; git stash pop", out: "1 failed in 0.1s" });
   assert.ok(st.src.every((e) => !e.reset));
 });
@@ -112,10 +137,17 @@ test("the red nudge covers the two cases with no usual red run: a hanging test a
   assert.equal(v.kind, "red");
   assert.match(v.message, /child process/);
   assert.match(v.message, /tidy-up/);
+  // The exception is for edits with no behaviour; a log call, an output or what the probe checks has behaviour.
+  assert.match(v.message, /adds or removes a log call/);
+  assert.match(v.message, /capture records at every level/);
+  assert.match(v.message, /Never leave such an edit out/);
+  assert.match(v.message, /return BLOCKED/);
   // An order nudge says that a tidy-up session changes no test file.
   const o = sim();
   o.step({ command: "git status" });
   const w = o.step({ tool: "Edit", file: "pkg/a.py", write: ["pkg/a.py"] });
   assert.equal(w.kind, "order");
   assert.match(w.message, /change no test file/);
+  assert.match(w.message, /adds or removes a log call/);
+  assert.match(w.message, /takes steps \(1\) to \(4\)/);
 });
