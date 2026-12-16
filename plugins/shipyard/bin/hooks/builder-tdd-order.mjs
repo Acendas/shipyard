@@ -27,6 +27,10 @@
  *          showed it failing: undo, run the test red, change again;
  *   green  a commit or the task return came with no passing run since the last
  *          source change: run the step's tests by name and see them pass.
+ * A second order or red message waits until the builder has acted since the
+ * last one: a run with a summary line, an undo or a commit. Calls sent in one
+ * message all finish before the builder reads the first message, so such a
+ * batch gets one message.
  * A tidy-up with no test change is fine when a passing run came before it.
  * Two cases have no usual red run, and builders who were told to "run it red"
  * could not: a test that hangs on the current code (a run stopped by a timeout
@@ -204,7 +208,7 @@ export function saveState(dataDir, agentId, state) {
 }
 
 export function freshState(root, head) {
-  return { root, head, snap: {}, call: 0, firstTest: null, src: [], fails: [], passes: [], nudges: { order: 0, red: 0, green: 0 } };
+  return { root, head, snap: {}, call: 0, firstTest: null, src: [], fails: [], passes: [], nudges: { order: 0, red: 0, green: 0 }, lastNudge: null, lastAct: 0 };
 }
 
 const RESET_CMD = /\bgit\s+(-C\s+\S+\s+)?(checkout|restore)\b/;
@@ -273,6 +277,7 @@ export function recordCall(state, { tool, command = "", filePath = null, cwd = n
   const s = testSummaries(output);
   if (s.fail) st.fails.push(call);
   if (s.pass) st.passes.push(call);
+  if (s.fail || s.pass || changed.reset.length || commit) st.lastAct = call;
   st.snap = snapNow;
   if (headNow) st.head = headNow;
   return { state: st, changed, commit };
@@ -282,6 +287,9 @@ export function recordCall(state, { tool, command = "", filePath = null, cwd = n
 
 const list = (xs) => [...new Set(xs)].slice(0, 8).join(" ");
 
+const HAS_BEHAVIOUR = "An edit has behaviour when the step's probe or acceptance criteria check it, or when it adds or removes a log call, " +
+  "an output, a raised error, a check or a write: a test can observe it (for a log record, capture records at every level).";
+
 export const ORDER_NUDGE = (files) =>
   `Shipyard test-first check (your call ran): source file(s) ${files} changed before this step's test was written and seen failing. ` +
   `Undo that now with \`git checkout -- ${files}\` (only git checkout or git restore undoes it; a stash, a copy or \`git show HEAD:<file> > <file>\` does not). ` +
@@ -289,7 +297,8 @@ export const ORDER_NUDGE = (files) =>
   "(3) make the source change again (you know it already); (4) run the same tests and see the summary report them passing. " +
   "A probe or a `python -c` check is not a test run; if the runner the step names is not installed, use the one the project documents for contributors. " +
   "Only when the step changes no behaviour at all (a rename, a comment, a wrapped line): skip (1) and (2), and run the tests that cover the code and see them pass before you change it and again after; " +
-  "then change no test file in this session, because a test edit with no failing run makes the session neither test-first nor a tidy-up.";
+  "then change no test file in this session, because a test edit with no failing run makes the session neither test-first nor a tidy-up. " +
+  `${HAS_BEHAVIOUR} Such an edit takes steps (1) to (4).`;
 
 export const RED_NUDGE = (files) =>
   `Shipyard test-first check (your call ran): source file(s) ${files} changed after you wrote the test, but no test run since then has shown it failing. ` +
@@ -299,7 +308,8 @@ export const RED_NUDGE = (files) =>
   "If the run hangs, or a timeout or a kill stops it, it printed no summary and is not red: make the test bound the slow call itself " +
   "(start it in a child process with a limit of a few seconds and fail the test when the limit passes), then run it red. " +
   "If this source edit changes no behaviour (a comment, an AC marker, a rename) and your test edits cannot fail, this session cannot make both: " +
-  "keep the undo, finish the test-file edits, and say in your commit message that the source edit is left for a separate tidy-up step.";
+  "keep the undo, finish the test-file edits, and say in your commit message that the source edit is left for a separate tidy-up step. " +
+  `${HAS_BEHAVIOUR} Never leave such an edit out: write that test and run it red; if no test you can write fails without the edit, return BLOCKED and say why.`;
 
 export const GREEN_NUDGE =
   "Shipyard test-first check (your call ran): no test run since your last source change has shown a passing summary. " +
@@ -317,17 +327,21 @@ export function verdict(state, info, { command = "" } = {}) {
   const touched = info.changed.source.length > 0 || info.changed.test.length > 0;
 
   if (touched && open.length) {
+    // A second order or red message waits until the builder acted on the last one.
+    const waiting = st.lastNudge != null && (st.lastAct ?? 0) <= st.lastNudge;
     const refactorOk = st.firstTest === null && st.passes.some((r) => r < firstSrc);
     const orderOk = st.firstTest !== null ? st.firstTest < firstSrc : refactorOk;
     const firstOpen = live.filter((e) => e.call === firstSrc).every((e) => !e.committed);
-    if (!orderOk && firstOpen && st.nudges.order < MAX_NUDGES) {
+    if (!orderOk && firstOpen && st.nudges.order < MAX_NUDGES && !waiting) {
       st.nudges.order += 1;
+      st.lastNudge = st.call;
       return { kind: "order", files: list(open), message: ORDER_NUDGE(list(open)) };
     }
     if (orderOk && st.firstTest !== null && info.changed.source.length > 0) {
       const redOk = st.fails.some((r) => r >= st.firstTest && r < lastSrc);
-      if (!redOk && st.nudges.red < MAX_NUDGES) {
+      if (!redOk && st.nudges.red < MAX_NUDGES && !waiting) {
         st.nudges.red += 1;
+        st.lastNudge = st.call;
         return { kind: "red", files: list(open), message: RED_NUDGE(list(open)) };
       }
     }
