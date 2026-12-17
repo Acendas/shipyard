@@ -2106,5 +2106,19 @@
     "type": "contains",
     "pattern": "ask\\ it\\ once,\\ and\\ only\\ on\\ a\\ yes\\ run\\ the\\ `config\\ set\\ ac\\-marker\\-patterns`\\ it\\ prints",
     "why": "gapD D1d: the scenario-tag setting is suggested at planning and set only on the owner's answer."
+  },
+  {
+    "name": "plan_ended_helper_is_recorded_stopped",
+    "type": "contains",
+    "pattern": "already ended cannot be stopped, so record it with `shipyard-data agents stopped <name>`",
+    "target": "ref:plan-mode.md",
+    "why": "issue 23: TaskStop cannot stop a helper that already ended"
+  },
+  {
+    "name": "extend_ended_helper_is_recorded_stopped",
+    "type": "contains",
+    "pattern": "already ended: `shipyard-data agents stopped <name>`",
+    "target": "ref:extend-mode.md",
+    "why": "issue 23"
   }
 ]

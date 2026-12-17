@@ -301,6 +301,28 @@ test("the agent ledger keeps itself: a named helper started under a Shipyard loc
   } finally { p.cleanup(); }
 });
 
+test("issue 23: a helper that ended by itself holds the lock release, and the refusal names the command that clears it", () => {
+  const p = project();
+  try {
+    const agent = (name) => ledgerRecord(p.dataDir, { tool_name: "Agent", session_id: "S1", tool_input: { name, description: "critic", prompt: "..." } });
+    assert.equal(p.run(["lock", "acquire", "planning", "--skill", "ship-discuss"]).code, 0);
+    agent("deepdive-x");
+    agent("critic-x");
+    // both ended by themselves: TaskStop fails ("No task found"), and a stop by agent id is not a ledger name
+    assert.equal(ledgerRecord(p.dataDir, { tool_name: "TaskStop", session_id: "S1", tool_input: { task_id: "a1b2c3" } }), null);
+    let r = p.run(["lock", "release", "planning", "--skill", "ship-discuss"]);
+    assert.equal(r.code, 3, r.out + r.err);
+    assert.match(r.err, /already ended cannot be stopped/);
+    assert.doesNotMatch(r.err, /also needs the TaskStop/);
+    const cmd = r.err.match(/`(shipyard-data agents stopped [^`]*deepdive-x[^`]*)`/);
+    assert.ok(cmd, r.err);
+    assert.equal(p.run(cmd[1].split(" ").slice(1)).code, 0, "the named command runs as written");
+    r = p.run(["lock", "release", "planning", "--skill", "ship-discuss"]);
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.equal(JSON.parse(r.out).released, true);
+  } finally { p.cleanup(); }
+});
+
 test("agent-ledger hook is registered for Agent and TaskStop, never blocks, and --force still releases", () => {
   const hooks = JSON.parse(readFileSync(join(ROOT, "hooks", "hooks.json"), "utf8"));
   assert.ok(hooks.hooks.PreToolUse.some((h) => h.matcher === "Agent|TaskStop" && /agent-ledger/.test(h.hooks[0].command)));

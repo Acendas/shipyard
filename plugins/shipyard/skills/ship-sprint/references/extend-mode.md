@@ -54,4 +54,4 @@ Then show:
   (tip: /clear first for a fresh context window)
 ```
 
-**Then release the planning lock**, the same as PLAN mode: stop every named helper this run started (`TaskStop`), commit by path any project file this run changed, and run `shipyard-data lock release planning --skill ship-sprint`. A live extension ended without it and the lock stayed held by an idle session.
+**Then release the planning lock**, the same as PLAN mode: stop every named helper this run started (`TaskStop`; one that already ended: `shipyard-data agents stopped <name>`), commit by path any project file this run changed, and run `shipyard-data lock release planning --skill ship-sprint`. A live extension ended without it and the lock stayed held by an idle session.

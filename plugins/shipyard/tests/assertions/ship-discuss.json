@@ -3021,5 +3021,11 @@
   "pattern": "In a repository with no commit yet\\*\\* \\(`git log -1` fails\\), commit nothing and stage nothing",
   "target": "ref:phase-finalize.md",
   "why": "#18: in a repository with no commit the decision-record commit became the first commit, the project's code stayed untracked, and /ship-execute Pre-flight no longer made its initial commit"
+ },
+ {
+  "name": "ended_helper_is_recorded_stopped",
+  "type": "contains",
+  "pattern": "already ended cannot be stopped.*`shipyard-data agents stopped <name>`",
+  "why": "issue 23: TaskStop cannot stop a helper that already ended"
  }
 ]

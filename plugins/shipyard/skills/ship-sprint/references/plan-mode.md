@@ -277,7 +277,7 @@ If approved:
 
 **Tell the tracker, when stories are linked to tickets.** Run `shipyard-data tracker plan --since <when this planning began>`. When it prints rows, **Read and follow** `${CLAUDE_PLUGIN_ROOT}/skills/ship-discuss/references/tracker-sync.md` § 3: the tickets learn that their stories are in this sprint (status, sprint, points, fix version). Show the plan and ask (or, with `tracker_sync: auto`, send and report), then `shipyard-data tracker decided --sync applied|later|none`. The lock release below is refused until that is recorded.
 
-**Stop your helpers, then clean up the mutex:** `TaskStop` every named analyst or critic this run started (a hook records it; `lock release` refuses, exit 3, while one is still listed), then run `shipyard-data lock release planning --skill ship-sprint` (soft-delete sentinel — CLI-owned, never a hand Write). Planning is complete.
+**Stop your helpers, then clean up the mutex:** `TaskStop` every named analyst or critic this run started (a hook records it; one that already ended cannot be stopped, so record it with `shipyard-data agents stopped <name>`; `lock release` refuses, exit 3, while one is still listed), then run `shipyard-data lock release planning --skill ship-sprint` (soft-delete sentinel — CLI-owned, never a hand Write). Planning is complete.
 
 Then show:
 ```

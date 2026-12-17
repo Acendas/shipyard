@@ -447,7 +447,9 @@ export function releaseLock(dataDir, kind, opts = {}) {
         if (lingering.length) {
           result = {
             ok: false, code: 3,
-            message: `shipyard-data lock release: ${lingering.length} agent(s) this command started are still listed: ${lingering.map((a) => a.name).join(", ")}.\n  Stop each one (TaskStop <name>; the ledger records it by itself), then release again. An agent that already ended also needs the TaskStop: it only removes the listing.\n`,
+            // An agent that ended by itself cannot be stopped: TaskStop answers "not running" or
+            // "No task found" and the hook records nothing (issue #23), so name the command that clears it.
+            message: `shipyard-data lock release: ${lingering.length} agent(s) this command started are still listed: ${lingering.map((a) => a.name).join(", ")}.\n  Stop each one still running (TaskStop <name>; the ledger records it by itself). One that already ended cannot be stopped (TaskStop answers "not running" or "No task found"): record it with \`shipyard-data agents stopped <name>\`, here \`shipyard-data agents stopped ${lingering.map((a) => a.name).join(" ")}\` once none of them runs. Then release again.\n`,
             json: { released: false, reason: "agents_live", agents: lingering.map((a) => a.name) },
           };
           return;
