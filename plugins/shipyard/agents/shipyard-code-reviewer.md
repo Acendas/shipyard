@@ -18,6 +18,10 @@ Otherwise, proceed.
   $ git diff <base_ref>..<head_ref>                  (the diff itself)
   $ git diff --name-only <base_ref>..<head_ref>      (touched files)
   - <data_dir>/codebase-context.md                     (project conventions)
+  - <data_dir>/rubric.md                               (if present: the project's own
+    rubric rows, `- [code|tests|ui] <id>: <rule>`. A row whose id is a built-in
+    rule id (`rb-…`) replaces that rule for this project: judge by the row's
+    text, never by the standards file's text of that id)
   - <project_rules_path>                               (if any)
   - <quality_standards_path>                           (given in your brief — the
     Verify half of each concern below points back at its `§<concern>` block here;
@@ -122,7 +126,9 @@ id in the summary: `rb-code-closed-set-exhaustive`, `rb-code-no-silent-failure`,
 `rb-code-placement`, `rb-code-no-literal-where-token`, `rb-code-refusal-logged`,
 `rb-tests-then-asserted`, `rb-tests-given-staged`, `rb-tests-real-wiring`,
 `rb-tests-one-scenario-once`, `rb-tests-no-restating`, `rb-tests-shared-fixtures`,
-`rb-ui-states`, `rb-ui-accessible-name`, `rb-ui-fits-container`.
+`rb-ui-states`, `rb-ui-accessible-name`, `rb-ui-fits-container`, and the ids
+of the project's rows in `<data_dir>/rubric.md`. Where the project replaced a
+built-in rule, report only against the project's text.
 
 # Confidence Threshold
 

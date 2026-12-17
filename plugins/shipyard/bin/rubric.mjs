@@ -18,7 +18,9 @@
  * `- [code|tests|ui] <id>: <rule>`, `(draft)` at the end for a warning; the
  * file is CLI-owned: `rubric add --kind <k> --rule "<text>" --answer "<the
  * owner's words>"`, `rubric done-rule add "<rule line>" --answer`, and
- * `rubric accept <rp-id> --answer` write it) and
+ * `rubric accept <rp-id> --answer` write it; a row with a built-in id, `rubric
+ * add --id <rb-id>`, replaces that rule for the project, for the builders and
+ * the code reviewer alike) and
  * name its own rule files per kind (`rubric:` block in config.md, keys `code`,
  * `tests`, `ui`, comma lists of paths). Both are bounded: PROJECT_RULE_CAP
  * rows per kind, PROJECT_FILE_CAP files per kind, RUBRIC_CAP rules in all.
@@ -498,10 +500,11 @@ const ownSlug = (t) => `own-${String(t).toLowerCase().replace(/[^a-z0-9]+/g, "-"
 /**
  * `rubric add --kind <code|tests|ui> --rule "<text>" --answer "<the owner's words>" [--id <id>] [--must]`:
  * a rule of the owner's own, written to `<data>/rubric.md` (a draft unless --must). Only with --answer.
+ * With `--id` set to a built-in id (`rb-…`), the row replaces that plugin rule for this project.
  */
 function addOwn(dataDir, args) {
   const kind = opt(args, "--kind"), rule = String(opt(args, "--rule") ?? "").replace(/\s+/g, " ").trim(), answer = String(opt(args, "--answer") ?? "").trim();
-  if (!KINDS.includes(kind ?? "") || !rule || !answer) { process.stderr.write(`shipyard-data rubric add --kind <${KINDS.join("|")}> --rule "<the rule>" --answer "<the owner's words>" [--id <id>] [--must]: nothing is added without the owner's recorded word\n`); process.exit(2); }
+  if (!KINDS.includes(kind ?? "") || !rule || !answer) { process.stderr.write(`shipyard-data rubric add --kind <${KINDS.join("|")}> --rule "<the rule>" --answer "<the owner's words>" [--id <id>] [--must]: nothing is added without the owner's recorded word. --id <built-in id> (rb-…) replaces that plugin rule for this project\n`); process.exit(2); }
   const id = opt(args, "--id") ?? ownSlug(rule);
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)) { process.stderr.write(`shipyard-data rubric add: --id ${id}: letters, digits, dot, dash and underscore only\n`); process.exit(2); }
   const path = join(dataDir, "rubric.md");
@@ -512,6 +515,9 @@ function addOwn(dataDir, args) {
   atomicWrite(path, `${text.replace(/\s*$/, "\n")}${row}\n`);
   try { logEvent(dataDir, "rubric_rule_added", { id, kind, rule: rule.slice(0, 300), answer: answer.slice(0, 500) }); } catch { /* best-effort */ }
   const L = [`${id}: added to ${path}: ${row}`];
+  const builtIn = readRubric().find((b) => b.id === id);
+  if (builtIn?.kind === kind) L.push(`${id} is a built-in rule: this row replaces it for this project (the builders' rubric and the code reviewer read this text)`);
+  else if (builtIn) L.push(`note: ${id} is a built-in ${builtIn.kind} rule; a ${kind} row does not replace it (--kind ${builtIn.kind} does)`);
   const own = projectRows(dataDir).filter((r) => r.kind === kind && !readRubric().some((b) => b.id === r.id));
   if (own.length > PROJECT_RULE_CAP) L.push(`note: ${own.length} project rows of kind ${kind}, over the cap of ${PROJECT_RULE_CAP}: the last ones are left out of the brief until a row goes`);
   process.stdout.write(L.join("\n") + "\n");

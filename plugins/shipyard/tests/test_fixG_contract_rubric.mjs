@@ -71,6 +71,25 @@ test("(i) the owner's own rule: rubric add and rubric done-rule add, each only w
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
 
+test("#29 rubric add --id <built-in id> replaces the plugin rule for the project, and the usage and the deny text say so", () => {
+  const f = fixture();
+  try {
+    let r = f.cli("rubric", "add", "--kind", "code", "--id", "rb-code-refusal-logged");
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /--id <built-in id> \(rb-…\) replaces that plugin rule for this project/);
+    const text = "A library refuses with an exception and writes no log record.";
+    r = f.cli("rubric", "add", "--kind", "code", "--id", "rb-code-refusal-logged", "--rule", text, "--answer", "invoicekit is a library", "--must");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /rb-code-refusal-logged is a built-in rule: this row replaces it for this project/);
+    const rules = JSON.parse(f.cli("rubric", "--for", "code", "--json").stdout).rules.filter((x) => x.id === "rb-code-refusal-logged");
+    assert.deepEqual(rules.map((x) => [x.rule, x.source]), [[text, "project"]], "the builders get the project's text, once");
+    r = f.cli("rubric", "add", "--kind", "tests", "--id", "rb-code-placement", "--rule", "x", "--answer", "y");
+    assert.match(r.stdout, /rb-code-placement is a built-in code rule; a tests row does not replace it/);
+    const hook = readFileSync(join(import.meta.dirname, "..", "bin", "hooks", "auto-approve-data.mjs"), "utf8");
+    assert.match(hook, /replace a plugin rule for this project: shipyard-data rubric add --kind <code\|tests\|ui> --id <rb-id>/);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+});
+
 test("(j) rubric open --json reads the flag as a flag", () => {
   const f = fixture();
   try {

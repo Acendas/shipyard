@@ -83,7 +83,7 @@ The reviewer's return always carries `STATUS:`, `SCOPE:`, and `TARGETS:`; a `FIN
 2. **`STATUS: FINDINGS`** — parse the per-finding block. Two sub-rules:
 
    - **Any MISSING or critical PARTIAL** (test asserts a stub) → re-dispatch the corresponding task via `dispatching-task-loop` with the findings inlined: *"Spec review found gaps: <list>; please re-implement and re-probe."* Single redispatch per task per wave (consistent with `dispatching-task-loop`'s rule). If a second pass still has findings → `shipyard-data step set-status <id> needs-attention --reason "spec_review_findings_persist"`, log to PROGRESS.md, continue.
-   - **Only OVER-BUILT findings** → flag in PROGRESS.md deviations table; do NOT auto-revert (the user may want to keep extras). `/ship-review` surfaces these for explicit user decision.
+   - **Only OVER-BUILT findings** → flag in PROGRESS.md deviations table; do NOT auto-revert (the user may want to keep extras). `/ship-review` surfaces these for explicit user decision. When the extra is what a rubric rule asked for and the owner answers that the rule does not fit this project, the rule can be replaced for this project with their words: `shipyard-data rubric add --kind <the rule's kind> --id <the rule's rb- id> --rule "<the project's rule>" --answer "<their words>" [--must]`. The builders' rubric and the code reviewer then read the project's text. Only on the owner's word, never on your own.
 
 3. **`STATUS: BLOCKED`** — quote the subagent's `REASON:` paragraph verbatim as chat text before the ask (it lives only in the Agent return; return content and question/option strings do not count as rendered), then AskUserQuestion. Do not retry: spec missing, invalid target IDs, or a malformed diff range are not recoverable that way.
 

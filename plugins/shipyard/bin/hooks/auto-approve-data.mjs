@@ -491,6 +491,7 @@ export async function run(hookInput, _env) {
             "  - the proposals:  shipyard-data rubric propose\n" +
             '  - accept one:     shipyard-data rubric accept <rp-id> --answer "<the owner\'s words>" [--done-rule] [--must]\n' +
             '  - a rule of the owner\'s own: shipyard-data rubric add --kind <code|tests|ui> --rule "<rule>" --answer "<the owner\'s words>" [--must]\n' +
+            '  - replace a plugin rule for this project: shipyard-data rubric add --kind <code|tests|ui> --id <rb-id> --rule "<the project\'s rule>" --answer "<the owner\'s words>" [--must]\n' +
             '  - a done rule:     shipyard-data rubric done-rule add "<line>" --answer "<the owner\'s words>"',
         },
       }));
