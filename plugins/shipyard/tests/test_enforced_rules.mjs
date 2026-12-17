@@ -159,6 +159,26 @@ test("a finding captured in the sprint is decided before the wave closes: untria
   } finally { p.cleanup(); }
 });
 
+test("sprint findings: an idea captured before the sprint's first event, the same day, is not this sprint's finding (#25)", () => {
+  const p = project();
+  try {
+    // split off in /ship-discuss before the sprint's first event: its file has only today's date, its capture event the time
+    assert.equal(p.run(["idea", "capture", "--title", "negative amounts lose their sign", "--source", "split from the bug discussion, Q2"]).code, 0);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100); // the log keeps whole seconds
+    toGate(p);
+    // found in the sprint: still its finding
+    assert.equal(p.run(["idea", "capture", "--title", "cue follows the wrong hero", "--source", "builder P001"]).code, 0);
+    const r = p.adv("wave_2_waiting", "wave_number=2");
+    assert.equal(r.code, 3, r.out + r.err);
+    assert.match(r.err + r.out, /IDEA-002 was captured during this sprint and is not triaged/);
+    assert.doesNotMatch(r.err + r.out, /IDEA-001/, "captured before the sprint began");
+    assert.equal(p.run(["idea", "triage", "IDEA-001", "--kind", "defect", "--severity", "medium"]).code, 0);
+    assert.equal(p.run(["idea", "triage", "IDEA-002", "--kind", "improvement"]).code, 0);
+    assert.equal(p.adv("wave_2_waiting", "wave_number=2").code, 0, "the discussion's medium defect asks for no fix step in this sprint");
+    assert.doesNotMatch(evaluateExecuteTerminal({ dataDir: p.dataDir }).reasons.join("\n"), /IDEA-00[12]/);
+  } finally { p.cleanup(); }
+});
+
 test("sprint findings: an improvement and a reasoned low defect settle with no fix; the check can be turned off", () => {
   const p = project();
   try {
