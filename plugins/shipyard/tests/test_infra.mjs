@@ -94,7 +94,27 @@ test("the test command itself names the tool when the project's files do not", (
   const p = project({ "README.md": "x\n" }, { unit: "python3 -m pytest tests/ -q" });
   try {
     const r = p.run("infra", "apply");
-    assert.match(p.config(), /rerun_failed: "?python3 -m pytest -q --lf"?/);
+    assert.match(p.config(), /rerun_failed: "?python3 -m pytest tests\/ -q --lf"?/);
     assert.match(r.out, /\(pytest\)/);
   } finally { p.cleanup(); }
+});
+
+test("pytest's failed-only run is the configured test command with --lf, never another interpreter (#32)", () => {
+  const p = project({ "pyproject.toml": "[tool.pytest.ini_options]\n", "tests/test_a.py": "def test_a():\n    pass\n" }, { unit: "pytest -q" });
+  try {
+    const r = p.run("infra", "apply");
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.match(p.config(), /rerun_failed: "?pytest -q --lf"?/);
+    assert.doesNotMatch(p.config(), /python3 -m pytest/);
+    assert.match(r.out, /set test-commands-rerun-failed: pytest -q --lf/);
+  } finally { p.cleanup(); }
+  // a chain: a flag appended to it would land on its last command, so nothing is set and the way to set it is said
+  const chain = project({ "README.md": "x\n" }, { unit: "cd py && pytest -q" });
+  try {
+    const r = chain.run("infra", "apply");
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.match(chain.config(), /rerun_failed: ""/);
+    assert.match(r.out, /✗ After a fix, only the tests that failed run again — not set; pytest has it: your test command with `--lf`/);
+    assert.equal(tasks(chain.d).length, 0, "the tool has the mode: no task is filed for it");
+  } finally { chain.cleanup(); }
 });

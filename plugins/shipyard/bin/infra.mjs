@@ -65,13 +65,25 @@ function runnerPrefix(folder) {
   return has("pnpm-lock.yaml") ? "pnpm exec" : has("yarn.lock") ? "yarn" : has("bun.lockb") || has("bun.lock") ? "bunx" : "npx";
 }
 
+/**
+ * pytest's failed-only run is the project's own test command with `--lf`, so it
+ * runs under the same interpreter (#32: a fixed `python3 -m pytest` named an
+ * interpreter that had no pytest). "" when the command is not one plain pytest
+ * call (a chain or a pipe): appending a flag there would land on the wrong command.
+ */
+function pytestFailedOnly(unit) {
+  const cmd = String(unit ?? "").trim();
+  if (!/\bpytest\b/.test(cmd) || /[;&|<>`]|\$\(/.test(cmd)) return "";
+  return /(^|\s)(--lf|--last-failed)(\s|$)/.test(cmd) ? cmd : `${cmd} --lf`;
+}
+
 /** What the project's own test tool can already do. Only flags the tool really has. */
-function knownTool(framework, folder) {
+function knownTool(framework, folder, unit = "") {
   const x = runnerPrefix(folder);
   switch (framework) {
     case "jest": return { failed: `${x} jest --onlyFailures`, affected: `${x} jest --changedSince={base}`, stopsEarly: /(^|\s)(--bail|-b)(\s|=|$)/ };
     case "vitest": return { affected: `${x} vitest related {files} --run`, stopsEarly: /(^|\s)--bail(\s|=|$)/ };
-    case "pytest": return { failed: "python3 -m pytest -q --lf", stopsEarly: /(^|\s)(-x|--exitfirst|--maxfail[= ]1)(\s|$)/, hint: "For affected tests: the pytest-testmon plugin (`pytest --testmon`) runs only the tests a change can reach." };
+    case "pytest": return { failed: pytestFailedOnly(unit), failedByHand: "pytest has it: your test command with `--lf`; set it with `shipyard-data config set test-commands-rerun-failed \"<command> --lf\"`", stopsEarly: /(^|\s)(-x|--exitfirst|--maxfail[= ]1)(\s|$)/, hint: "For affected tests: the pytest-testmon plugin (`pytest --testmon`) runs only the tests a change can reach." };
     case "go test": return { native: "go caches the result of every package whose inputs did not change" };
     case "junit": return { native: "the build tool skips test tasks whose inputs did not change" };
     case "make test": return { needsKeepGoing: /(^|\s)(-k|--keep-going)(\s|$)/, hint: "For make: give each test a stamp file that depends on its binary (the rule runs the test, then touches the stamp), and one target that depends on every stamp. make then skips every test whose binary was not rebuilt, and a failed test leaves no stamp, so the same target is also the failed-only run. Builders compile in their own copy of the code, from nothing: when a compiler cache (ccache) is installed, compile through it so a file that did not change is not compiled again." };
@@ -118,7 +130,7 @@ export function infraReport(dataDir, { projectDir = null } = {}) {
       : /\bgo test\b/.test(unit) ? "go test" : /\bcargo test\b/.test(unit) ? "cargo test" : /\bgradlew?\b.*\btest\b/.test(unit) ? "junit"
       : /(^|\s|\/)make\b/.test(unit) ? "make test" : "";
   }
-  const tool = knownTool(stack.testing_framework, folder);
+  const tool = knownTool(stack.testing_framework, folder, unit);
   const suite = { command: unit, ...measured(dataDir, unit) };
   const items = [];
 
@@ -133,12 +145,13 @@ export function infraReport(dataDir, { projectDir = null } = {}) {
       items.push({ id: "all-failures", title: "One run lists every failure", state: "missing", detail: "the command stops at the first failure; remove that flag so one run shows them all" });
     } else items.push({ id: "all-failures", title: "One run lists every failure", state: "ok", detail: "" });
 
-    for (const [id, title, value, own] of [
-      ["failed-only", "After a fix, only the tests that failed run again", failed, tool.failed],
-      ["affected-tests", "After a change, only the tests it can affect run", affected, tool.affected],
+    for (const [id, title, value, own, byHand] of [
+      ["failed-only", "After a fix, only the tests that failed run again", failed, tool.failed, tool.failedByHand],
+      ["affected-tests", "After a change, only the tests it can affect run", affected, tool.affected, ""],
     ]) {
       if (value) items.push({ id, title, state: "ok", detail: value });
       else if (tool.native) items.push({ id, title, state: "native", detail: tool.native });
+      else if (!own && byHand) items.push({ id, title, state: "missing", detail: `not set; ${byHand}` });
       else if (own) items.push({ id, title, state: "missing", detail: `not set; ${stack.testing_framework} has it`, fix: { type: "config", key: id === "failed-only" ? "test-commands-rerun-failed" : "test-commands-scoped", value: own } });
       else items.push({ id, title, state: "missing", detail: "not set, and the test tool has no such mode: it has to be built once", fix: { type: "task" } });
     }
