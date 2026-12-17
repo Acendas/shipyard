@@ -27,7 +27,10 @@ const SETTLED_STATUS = new Set(["rejected"]);
 export const FINDING_KINDS = ["defect", "improvement", "question"];
 export const FINDING_SEVERITIES = ["low", "medium", "high"];
 
-/** Earliest event of the sprint, as the two calendar dates it can be written as (UTC and local). */
+/**
+ * Earliest event of the sprint: its time, and the earlier of the two calendar dates it can be written as (UTC and
+ * local), for an idea file that has only its `created:` date.
+ */
 function sprintSince(events, sprintId) {
   let lo = Infinity;
   for (const e of events) {
@@ -39,7 +42,7 @@ function sprintSince(events, sprintId) {
   const d = new Date(lo);
   const local = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const utc = d.toISOString().slice(0, 10);
-  return local < utc ? local : utc;
+  return { date: local < utc ? local : utc, ms: lo };
 }
 
 /**
@@ -47,8 +50,17 @@ function sprintSince(events, sprintId) {
  *   state: "untriaged" | "needs-fix" | "fix-open" | "settled"
  */
 export function sprintFindings({ dataDir, events, sprintId, sprintStoryIds = [], stepStatus = () => null }) {
-  const since = sprintId ? sprintSince(events, sprintId) : null;
-  if (!since) return [];
+  const start = sprintId ? sprintSince(events, sprintId) : null;
+  if (!start) return [];
+  const since = start.date;
+  // When each idea was captured, where the log says: a date alone cannot tell an idea split off in a discussion
+  // that morning from one found in the sprint planned that afternoon (#25).
+  const capturedAt = new Map();
+  for (const e of events) {
+    if (e.type !== "idea_captured" || !e.idea) continue;
+    const t = Date.parse(e.ts);
+    if (Number.isFinite(t) && !(capturedAt.get(e.idea) <= t)) capturedAt.set(e.idea, t);
+  }
   const dir = join(dataDir, "spec", "ideas");
   let names = [];
   try { names = readdirSync(dir).filter((n) => n.endsWith(".md")).sort(); } catch { return []; }
@@ -68,8 +80,10 @@ export function sprintFindings({ dataDir, events, sprintId, sprintStoryIds = [],
     // owns where it goes. Counting it made a running sprint triage ten ideas
     // the owner had just typed into another session before its gates would pass.
     if (/^inline capture/i.test(scalar(b, "source"))) continue;
+    const id = scalar(b, "id") || n.split("-").slice(0, 2).join("-");
+    if (capturedAt.get(id) < start.ms) continue; // captured before the sprint's first event: not its finding
     const f = {
-      id: scalar(b, "id") || n.split("-").slice(0, 2).join("-"),
+      id,
       title: scalar(b, "title"),
       kind: scalar(b, "kind"),
       severity: scalar(b, "severity"),
