@@ -97,7 +97,9 @@ const VERDICTS = ["approve", "changes"];
 const VIAS = ["patch_steps", "bug_story", "needs_attention", "accepted", "no_change"];
 /** A fix step in one of these states no longer runs: a confirming round does not wait for it as open (it waits for it as not done). */
 const STEP_CLOSED = ["done", "blocked", "needs-attention", "parked", "cancelled"];
-const idsOf = (v) => String(v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+const idsOf = (v) => (Array.isArray(v) ? v : String(v ?? "").split(",")).map((x) => String(x).trim()).filter(Boolean);
+/** An id list an older CLI wrote as one string and logEvent cut at 200 characters: its ids are unknown. */
+const cutList = (v) => typeof v === "string" && v.endsWith("…");
 const short = (sha) => String(sha ?? "").slice(0, 12);
 const sameSha = (a, b) => !!a && !!b && (a.startsWith(b) || b.startsWith(a));
 
@@ -198,7 +200,11 @@ function awaitedRound(events, story, sprintId, rounds) {
   const d = [...events].reverse().find((e) => e?.type === "story_review_dispositioned" && (e.story || e.feature) === story && (!sprintId || !e.sprint || e.sprint === sprintId) && e.confirm === "round");
   if (!d) return null;
   const r = rounds.find((x) => x.round === Number(d.round)) ?? rounds[rounds.length - 1] ?? null;
-  return { round: r?.round ?? (Number(d.round) || 1), head: r?.head ?? null, findings: rounds.flatMap((x) => roundFindings(story, x)), defects: d.defects !== undefined ? idsOf(d.defects) : roundDefectIds(story, r), stepIds: idsOf(d.ids).filter((x) => new RegExp(`^(?:${WAVE_UNIT_ID_SRC})$`).test(x) && !isStoryId(x)), outsideCheck: d.outside === "steps" };
+  // A cut list is worked out again from the ledger, as the disposition worked it out: what the rounds up to its own owed.
+  const owedThen = () => { const o = owedDefects(story, rounds.slice(0, Number(d.round) || rounds.length)); return o.rounds.length ? o.ids : roundDefectIds(story, r); };
+  const defects = d.defects === undefined ? roundDefectIds(story, r) : cutList(d.defects) ? owedThen() : idsOf(d.defects);
+  const stepIds = idsOf(cutList(d.ids) ? r?.disposition?.ids : d.ids);
+  return { round: r?.round ?? (Number(d.round) || 1), head: r?.head ?? null, findings: rounds.flatMap((x) => roundFindings(story, x)), defects, stepIds: stepIds.filter((x) => new RegExp(`^(?:${WAVE_UNIT_ID_SRC})$`).test(x) && !isStoryId(x)), outsideCheck: d.outside === "steps" };
 }
 
 /**
@@ -221,7 +227,7 @@ function confirmStamp(dataDir, { story, repo, head, events, aw, outside = null }
     not_descendant: `${short(head)} does not descend from round ${aw.round}'s head ${short(aw.head)}: review the branch that holds the fix. If the working branch was rebased, record this head as a changes round (\`story-review record ${story} --verdict changes …\`) and route it with \`--via patch_steps\`. That alone settles nothing: the next approve needs a commit after this head (a fix step's), or a round whose return says \`NOT_REPRODUCED: <id>\` and then \`story-review disposition ${story} --via no_change --finding <id> --reason "<why>"\` for each finding`,
     moved: "",
   }[state];
-  const held = heldByMutant(findingsHeld(events, story), aw.findings);
+  const held = heldByMutant(findingsHeld(events, story, dataDir), aw.findings);
   // A survivor a recheck killed is held whether or not a fix step holds it (fixE N6).
   const killed = resolvedMutants(dataDir, story);
   for (const f of aw.findings ?? []) if (f.mutant && killed.has(f.mutant) && !held.has(f.id)) held.set(f.id, KILLED_BY_RECHECK);
@@ -646,7 +652,7 @@ export async function main(dataDir, args = []) {
     }
     ledger.stories[story] = { ...entry, round: thisRound.round, rounds: [...prior, thisRound] };
     atomicWrite(ledgerPath(dataDir), JSON.stringify(ledger, null, 2) + "\n");
-    try { logEvent(dataDir, "story_reviewed", { story, sprint: sprintId, verdict: o.verdict, spec: entry.spec ?? "", gaps: gaps ?? "", code: entry.code ?? "", code_findings: codeFindings ?? "", design: entry.design ?? "", design_findings: designFindings ?? "", head: entry.head ?? "", round: thisRound.round, coverage: thisRound.coverage, unread: thisRound.unread.length, findings: thisRound.findings === null ? "" : thisRound.findings, ...(thisRound.findings_unparsed ? { findings_unparsed: thisRound.findings_unparsed } : {}), ...(thisRound.not_reproduced?.length ? { not_reproduced: thisRound.not_reproduced.join(",") } : {}), ...(thisRound.approve_overruled ? { approve_overruled: true, overruled_by: thisRound.overruled_by } : {}), ...(stamp ? { confirm_head: stamp.confirm_head, confirm_waits: stamp.confirm_waits, confirm_note: stamp.confirm_note, ...(stamp.confirm_unknown ? { confirm_unknown: true } : {}) } : {}), missed_earlier: thisRound.missed_earlier ?? "", in_fix: thisRound.in_fix ?? "", findings_file: thisRound.findings_file ?? "", defects: thisRound.defects ?? "", tidy: thisRound.tidy ?? "", ...(thisRound.done ? { done_failed: thisRound.done.fail, done_checked: thisRound.done.checked, done_by_eye: thisRound.done.by_eye } : {}), ...(thisRound.open_steps?.length ? { open_steps: thisRound.open_steps.join(",") } : {}), ...(thisRound.outside_commits ? { outside_commits: thisRound.outside_commits, outside_files: thisRound.outside_files, outside: thisRound.outside.join(",") } : {}) }); } catch { /* best-effort */ }
+    try { logEvent(dataDir, "story_reviewed", { story, sprint: sprintId, verdict: o.verdict, spec: entry.spec ?? "", gaps: gaps ?? "", code: entry.code ?? "", code_findings: codeFindings ?? "", design: entry.design ?? "", design_findings: designFindings ?? "", head: entry.head ?? "", round: thisRound.round, coverage: thisRound.coverage, unread: thisRound.unread.length, findings: thisRound.findings === null ? "" : thisRound.findings, ...(thisRound.findings_unparsed ? { findings_unparsed: thisRound.findings_unparsed } : {}), ...(thisRound.not_reproduced?.length ? { not_reproduced: thisRound.not_reproduced } : {}), ...(thisRound.approve_overruled ? { approve_overruled: true, overruled_by: thisRound.overruled_by } : {}), ...(stamp ? { confirm_head: stamp.confirm_head, confirm_waits: idsOf(stamp.confirm_waits), confirm_note: stamp.confirm_note, ...(stamp.confirm_unknown ? { confirm_unknown: true } : {}) } : {}), missed_earlier: thisRound.missed_earlier ?? "", in_fix: thisRound.in_fix ?? "", findings_file: thisRound.findings_file ?? "", defects: thisRound.defects ?? "", tidy: thisRound.tidy ?? "", ...(thisRound.done ? { done_failed: thisRound.done.fail, done_checked: thisRound.done.checked, done_by_eye: thisRound.done.by_eye } : {}), ...(thisRound.open_steps?.length ? { open_steps: thisRound.open_steps } : {}), ...(thisRound.outside_commits ? { outside_commits: thisRound.outside_commits, outside_files: thisRound.outside_files, outside: thisRound.outside } : {}) }); } catch { /* best-effort */ }
     process.stdout.write(`${story}: reviewed, round ${thisRound.round}: ${o.verdict}${round.summary ? `; ${round.summary}` : ""}${o.verdict === "changes" ? " (settle it with `story-review disposition` after the findings are routed)" : ""}\n`);
     // fixE N11: with mutation on, a story with no pass, or mutants not run, says "not done" on its round.
     let shown = null;
@@ -702,7 +708,7 @@ export async function main(dataDir, args = []) {
     if (rounds.length) rounds[rounds.length - 1] = { ...rounds[rounds.length - 1], disposition };
     ledger.stories[story] = { ...prior, disposition, rounds };
     atomicWrite(ledgerPath(dataDir), JSON.stringify(ledger, null, 2) + "\n");
-    try { logEvent(dataDir, "story_review_dispositioned", { story, sprint: sprintId, via: o.via, ids: o.ids ?? "", round: rounds.length || 1, ...(confirm ? { confirm, outside: "steps" } : {}), ...(defects !== null && confirm ? { defects: defects.join(",") } : {}), ...(answer ? { answer: answer.slice(0, 500) } : {}) }); } catch { /* best-effort */ }
+    try { logEvent(dataDir, "story_review_dispositioned", { story, sprint: sprintId, via: o.via, ids: idsOf(o.ids), round: rounds.length || 1, ...(confirm ? { confirm, outside: "steps" } : {}), ...(defects !== null && confirm ? { defects } : {}), ...(answer ? { answer: answer.slice(0, 500) } : {}) }); } catch { /* best-effort */ }
     process.stdout.write(`${story}: findings dispositioned via ${o.via}${confirm ? `. When the fix steps are done, review the fix diff as round ${rounds.length + 1} (\`shipyard-data story-review files ${story}\` prints its brief lines); the story is settled by that round` : ""}\n`);
     if (confirm && rounds.length) {
       const loose = uncoveredFindings(dataDir, story, last);
@@ -927,7 +933,7 @@ function liveHeld(dataDir, story, info, findings = []) {
 function stepsHolding(dataDir, story, findings = []) {
   let evs = [];
   try { evs = readSprintEvents(dataDir, sprintInfo(dataDir)?.id ?? null); } catch { evs = []; }
-  return heldByMutant(findingsHeld(evs, story), findings);
+  return heldByMutant(findingsHeld(evs, story, dataDir), findings);
 }
 
 /** Findings of a round that no fix step holds yet: their ids. */

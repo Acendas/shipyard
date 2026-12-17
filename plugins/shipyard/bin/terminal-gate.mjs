@@ -292,7 +292,9 @@ export function storySettled(events, storyId, sprintId = null) {
   let overruled = false;
   let unconfirmed = false;
   const same = (a, b) => !!a && !!b && (a.startsWith(b) || b.startsWith(a));
-  const ids = (v) => String(v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  const ids = (v) => (Array.isArray(v) ? v : String(v ?? "").split(",")).map((x) => String(x).trim()).filter(Boolean);
+  // A list an older CLI wrote as one string, cut by logEvent at 200 characters: its ids are unknown.
+  const cut = (v) => typeof v === "string" && v.endsWith("…");
   const yes = (v) => v === true || v === "true";
   const allExcused = (a) => Array.isArray(a.defects) && a.defects.length > 0 && a.defects.every((id) => a.excused.has(id));
   // gapD D2: an adoption covers a wait only when the round read it: every adopted commit is one of
@@ -361,7 +363,7 @@ export function storySettled(events, storyId, sprintId = null) {
         continue;
       }
       unconfirmed = false;
-      if (e.confirm === "round") { settled = false; awaiting = { head, defects: e.defects !== undefined ? ids(e.defects) : null, excused: awaiting?.excused ?? new Set(), adopted: awaiting?.adopted ?? [], cand: null }; }
+      if (e.confirm === "round") { settled = false; awaiting = { head, defects: e.defects !== undefined && !cut(e.defects) ? ids(e.defects) : null, excused: awaiting?.excused ?? new Set(), adopted: awaiting?.adopted ?? [], cand: null }; }
       else { settled = true; awaiting = null; } // the owner's later disposition ends the wait
     }
   }

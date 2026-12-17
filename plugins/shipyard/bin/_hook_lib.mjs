@@ -300,8 +300,9 @@ export function logBreadcrumb(
  * @param {string} dataDir  Absolute path to the Shipyard data dir. Falsy → no-op.
  * @param {string} type     Event type identifier. Falsy → no-op.
  * @param {object} fields   Extra fields to merge into the event object.
- *                          Numbers and booleans pass through; everything
- *                          else is coerced via sanitizeForLog.
+ *                          Numbers and booleans pass through; an array
+ *                          stays an array, each item sanitized on its own;
+ *                          everything else is coerced via sanitizeForLog.
  * @param {object} opts     `{maxLines, maxBytes}` overrides for tests.
  */
 export function logEvent(dataDir, type, fields = {}, opts = {}) {
@@ -320,15 +321,18 @@ export function logEvent(dataDir, type, fields = {}, opts = {}) {
   // so counts, durations, and flags stay machine-readable. Strings and
   // everything else get scrubbed of control chars and capped at 200 chars
   // — long enough for file paths, short enough that a single malicious
-  // input cannot blow up the log line.
+  // input cannot blow up the log line. An array (a list of ids the CLI reads
+  // back) keeps every item, each scrubbed and capped on its own: a list
+  // written as one string would lose every item past the cap.
+  const keep = (v) => (typeof v === "number" && Number.isFinite(v)) || typeof v === "boolean";
   const sanitized = {};
   if (fields && typeof fields === "object") {
     for (const [k, v] of Object.entries(fields)) {
       if (v === null || v === undefined) continue;
-      if (typeof v === "number" && Number.isFinite(v)) {
+      if (keep(v)) {
         sanitized[k] = v;
-      } else if (typeof v === "boolean") {
-        sanitized[k] = v;
+      } else if (Array.isArray(v)) {
+        sanitized[k] = v.filter((x) => x !== null && x !== undefined).map((x) => (keep(x) ? x : sanitizeForLog(x, 200)));
       } else {
         sanitized[k] = sanitizeForLog(v, 200);
       }

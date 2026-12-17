@@ -64,7 +64,7 @@ test("D2a/b: a fix made outside the steps is counted on the round, and the round
     const text = readFileSync(join(f.d, "spec/steps", file), "utf8");
     assert.match(text, /^status: done$/m);
     assert.match(text, /^adopted: true$/m);
-    assert.ok(f.events().some((e) => e.type === "patch_step_created" && e.step === id && e.adopted === true && e.finding === "S001-r1-1"));
+    assert.ok(f.events().some((e) => e.type === "patch_step_created" && e.step === id && e.adopted === true && JSON.stringify(e.finding) === JSON.stringify(["S001-r1-1"])));
     assert.equal(settled(f).settled, true, "adopted: the round that read the fixed head confirms");
     // the review pack's line stays true at review time
     assert.match(f.cli("review-pack", "--json").stdout, /fix work outside steps: 1 commit, 1 file \(round 2, adopted since\)/);
