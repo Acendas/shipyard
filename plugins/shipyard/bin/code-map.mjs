@@ -383,7 +383,9 @@ function lastLine(m) {
  */
 export function codeMap(root, opts = {}) {
   const budget = opts.budget ?? DEFAULT_BUDGET;
-  const git = spawnSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 30_000 });
+  // Untracked files too (#28): before the first commit nothing is tracked, and
+  // the map read 0 files with no reason given. Ignored files stay out.
+  const git = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 30_000 });
   if (git.status !== 0 || typeof git.stdout !== "string") {
     return { error: `git could not list the files of ${root} (${git.error?.code ?? `exit ${git.status}`}): fix git there, or search the code with Grep before writing each \`gives:\`` };
   }
