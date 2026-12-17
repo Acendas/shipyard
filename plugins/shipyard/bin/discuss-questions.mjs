@@ -615,7 +615,9 @@ export function main(dataDir, args = []) {
     const r = withTopic((t) => {
       const q = t.questions.find((x) => x.id === id);
       if (!q) return { error: `${id} is not in topic ${t.topic}` };
-      if (q.kind === "gate") return { error: `${id} is an approval: it is answered, never dropped` };
+      // A draft approval was never on the person's screen and cannot be put there: one kept by an `add` run only to
+      // read its error blocked every approval while it waited (#31). An approval that is shown or can be is answered.
+      if (q.kind === "gate" && (q.status !== "draft" || q.shown_at)) return { error: `${id} is an approval: it is answered, never dropped` };
       if (q.status === "asked") return { error: `${id} is on the person's screen: let them answer it` };
       if (!isOpen(q)) return { error: `${id} is already ${q.status}` };
       Object.assign(q, { status: "dropped", drop_reason: String(o.reason).trim(), answered_at: now(), answer_seq: ++t.answer_seq });
