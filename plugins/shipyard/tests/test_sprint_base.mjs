@@ -57,3 +57,30 @@ test("no repository behind the data folder: the sprint still starts, with no bas
     assert.doesNotMatch(f.sprint(), /base_sha/);
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
+
+test("sprint set started_at / completed_at: `now` is stamped in UTC by the CLI; a time keeps its zone; text is refused (#30)", () => {
+  const f = fixture();
+  try {
+    const before = Date.now();
+    let r = f.run("sprint", "set", "started_at", "now");
+    assert.equal(r.status, 0, r.stderr);
+    const stamped = (f.sprint().match(/^started_at: (.*)$/m) ?? [])[1];
+    assert.match(stamped, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    assert.ok(Math.abs(Date.parse(stamped) - before) < 60_000, `${stamped} is the time of the call`);
+    // an offset is kept as the same moment, written in UTC like every event's ts
+    r = f.run("sprint", "set", "started_at", "2026-12-16T00:04:17-07:00");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(f.sprint(), /^started_at: 2026-12-16T07:04:17Z$/m);
+    for (const bad of ["next tuesday", "2026-12-16", "2026-12-16T00:04:17", "2026-13-16T00:04:17Z"]) {
+      r = f.run("sprint", "set", "started_at", bad);
+      assert.equal(r.status, 2, `${bad} is refused`);
+      assert.match(r.stderr, /is not a time\. Use `sprint set started_at now`/);
+    }
+    assert.match(f.sprint(), /^started_at: 2026-12-16T07:04:17Z$/m, "a refused value writes nothing");
+    r = f.run("sprint", "set", "completed_at", "now");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(f.sprint(), /^completed_at: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/m);
+    r = f.run("sprint", "set", "completed_at", "null");
+    assert.equal(r.status, 0, "clearing a time still works");
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+});

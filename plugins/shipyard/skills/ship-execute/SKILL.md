@@ -209,7 +209,7 @@ When all waves are done. In milestone mode the order is build, suite, then revie
 
 0-4. **Read and follow** `${CLAUDE_PLUGIN_ROOT}/skills/ship-execute/references/pipeline-sprint-complete.md` § Step 5 items 0-4; item 4 hands to item 5.
 
-5. **Finalize and emit terminal signal (stage_id: terminal_handoff_to_review)** — `shipyard-data sprint set status completed` then `shipyard-data sprint set completed_at <ISO>` (features stay `in-progress`; only `/ship-review` transitions them to `done`). Then, in this exact order:
+5. **Finalize and emit terminal signal (stage_id: terminal_handoff_to_review)** — `shipyard-data sprint set status completed` then `shipyard-data sprint set completed_at now` (features stay `in-progress`; only `/ship-review` transitions them to `done`). Then, in this exact order:
 
    a. **Print the narrative line first** (free-form; MUST precede the CLI banner so the stop marker stays last):
 
