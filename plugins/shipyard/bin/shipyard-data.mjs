@@ -78,7 +78,7 @@ import { basename, dirname, isAbsolute, join, resolve as pathResolve, resolve } 
 import { loadMetricsState, sortSprintRecords, updateMetricAggregate, roundMetric, writeMetricsState } from "./metrics-state.mjs";
 import { capacityMain } from "./capacity.mjs";
 import { migrateMain } from "./migrate-v4.mjs";
-import { ENTITIES, entityForNextIdKind, STEP_ID_RE, eventMatches, eventTypeAliases, canonicalEventType, gateEventVerb, GATE_EVENTS, WAVE_UNIT_ID_RE, inSprintWindow, isStepSpawn } from "./vocab.mjs";
+import { ENTITIES, entityForNextIdKind, STEP_ID_RE, eventMatches, eventTypeAliases, canonicalEventType, gateEventVerb, GATE_EVENTS, WAVE_UNIT_ID_RE, inSprintWindow, isStepSpawn, SHA_RE, FULL_SHA_RE } from "./vocab.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { EVENTS_LOG_NAME, logEvent, withLockfile } from "./_hook_lib.mjs";
 import { readEvents as readEventsWithArchive, activeTime } from "./event-report.mjs";
@@ -2368,9 +2368,9 @@ function anchorCommit(taskId, sha, opts = {}) {
     );
     process.exit(1);
   }
-  if (!sha || !/^[0-9a-fA-F]{7,40}$/.test(sha)) {
+  if (!sha || !SHA_RE.test(sha)) {
     process.stderr.write(
-      `shipyard-data anchor-commit: invalid sha ${JSON.stringify(sha)} — expected 7-40 hex chars\n`,
+      `shipyard-data anchor-commit: invalid sha ${JSON.stringify(sha)} — expected 7-64 hex chars\n`,
     );
     process.exit(1);
   }
@@ -2466,7 +2466,7 @@ function verifyWaveIntegrated() {
         returns.push({
           task,
           status: String(rec.status || "").toUpperCase(),
-          sha: /^[0-9a-fA-F]{7,40}$/.test(rec.commit_sha || "") ? rec.commit_sha : "",
+          sha: SHA_RE.test(rec.commit_sha || "") ? rec.commit_sha : "",
         });
       }
     }
@@ -2486,7 +2486,7 @@ function verifyWaveIntegrated() {
         continue;
       }
       const status = (content.match(/^STATUS:\s*(\S+)/m) || [])[1] || "";
-      const sha = (content.match(/^COMMIT:\s*([0-9a-fA-F]{7,40})/m) || [])[1] || "";
+      const sha = (content.match(/^COMMIT:\s*([0-9a-fA-F]{7,64})/m) || [])[1] || "";
       returns.push({ task, status: status.toUpperCase(), sha });
     }
   }
@@ -2693,7 +2693,7 @@ function sprintSet(key, value) {
     try {
       const repo = repoFor(dataDir);
       const head = repo ? execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() : "";
-      if (/^[0-9a-f]{40}$/.test(head)) newBlock = newBlock.replace(/^base_sha:.*\r?\n?/m, "").replace(/\s*$/, "") + `\nbase_sha: ${head}`;
+      if (FULL_SHA_RE.test(head)) newBlock = newBlock.replace(/^base_sha:.*\r?\n?/m, "").replace(/\s*$/, "") + `\nbase_sha: ${head}`;
     } catch { /* no repository or no commit yet: delivery asks for --base */ }
   }
   const newContent = open + newBlock + close + content.slice(fmMatch[0].length);
@@ -3078,8 +3078,8 @@ function taskReturn(args, opts = {}) {
     process.exit(2);
   }
   const sha = kv.commit || "";
-  if (status === "COMPLETE" && !/^[0-9a-fA-F]{7,40}$/.test(sha)) {
-    process.stderr.write("shipyard-data task-return: status=COMPLETE requires commit=<7-40 hex sha>\n");
+  if (status === "COMPLETE" && !SHA_RE.test(sha)) {
+    process.stderr.write("shipyard-data task-return: status=COMPLETE requires commit=<7-64 hex sha>\n");
     process.exit(2);
   }
   const probeExit = kv["probe-exit"] !== undefined ? parseInt(kv["probe-exit"], 10) : null;
@@ -3235,7 +3235,7 @@ function taskAcceptReturn(args, opts = {}) {
   if (!taskId || !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(taskId)) problems.push(`invalid task id ${JSON.stringify(taskId)} — expected [A-Za-z][A-Za-z0-9_-]{0,63}`);
   if (!sprint) problems.push("sprint=<id> is required");
   if (!wave || !/^[0-9]+$/.test(wave)) problems.push("wave=<number> is required");
-  if (!/^[0-9a-fA-F]{7,40}$/.test(sha)) problems.push("commit=<7-40 hex sha> is required");
+  if (!SHA_RE.test(sha)) problems.push("commit=<7-64 hex sha> is required");
   if (problems.length) {
     process.stderr.write(
       `shipyard-data task accept-return: ${problems.join("; ")}\n` +
@@ -3271,7 +3271,7 @@ function taskAcceptReturn(args, opts = {}) {
   process.stdout.write(`task ${taskId} accepted complete return ${sha}\n`);
   // 4.0: did the builder stay inside the files its step declared? A note and
   // an event, never a refusal (see step-touched.mjs).
-  const accBase = /^[0-9a-fA-F]{7,40}$/.test(kv.base || "") ? kv.base : "";
+  const accBase = SHA_RE.test(kv.base || "") ? kv.base : "";
   import("./step-touched.mjs")
     .then((m) => m.reportOutsideTouches(dataDir, taskId, sha, { cwd: getProjectRoot(), sprint, base: accBase }))
     .catch(() => {})
@@ -3325,7 +3325,7 @@ function taskAcceptOperational(args, opts = {}) {
   }
   const projectRoot = getProjectRoot();
   const sha = gitCapture(["rev-parse", "HEAD"], projectRoot);
-  if (!sha || !/^[0-9a-fA-F]{7,40}$/.test(sha)) {
+  if (!sha || !SHA_RE.test(sha)) {
     process.stderr.write("shipyard-data task accept-operational: cannot resolve current HEAD commit\n");
     process.exit(1);
   }

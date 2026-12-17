@@ -51,7 +51,7 @@ import { atomicWrite, logEvent } from "./_hook_lib.mjs";
 import { parseFrontmatter, parseWaves, readEvents, readSprintEvents, sprintStoryIds } from "./terminal-gate.mjs";
 import { parseFrontmatterList } from "./frontmatter-list.mjs";
 import { touchesOverlap } from "./plan-score.mjs";
-import { inSprintWindow, isStoryId, WAVE_UNIT_ID_SRC, WAVE_UNIT_ID_RE } from "./vocab.mjs";
+import { inSprintWindow, isStoryId, SHA_RE, WAVE_UNIT_ID_SRC, WAVE_UNIT_ID_RE } from "./vocab.mjs";
 import { readMaxAgents, readBlockScalar } from "./config-read.mjs";
 import { noteBudget, budgetLine } from "./patch-budget.mjs";
 import { slug } from "./record-add.mjs";
@@ -646,7 +646,7 @@ export async function outsideFixWork(dataDir, story, { from, head = "HEAD", repo
   const adopted = adoptedShas(events);
   const isAdopted = (sha) => [...adopted].some((a) => a && (sha.startsWith(a) || a.startsWith(sha)));
   // Commits a step anchor reaches inside the range.
-  const anchors = [...new Set(events.filter((e) => e.type === "task_commit_anchored" && /^[0-9a-f]{7,40}$/i.test(String(e.sha ?? ""))).map((e) => String(e.sha)))]
+  const anchors = [...new Set(events.filter((e) => e.type === "task_commit_anchored" && SHA_RE.test(String(e.sha ?? ""))).map((e) => String(e.sha)))]
     .filter((sha) => gitOut(r0, ["cat-file", "-e", `${sha}^{commit}`]) !== null);
   const reached = new Set(anchors.length ? (gitOut(r0, ["rev-list", ...anchors, "--not", from]) ?? "").split("\n").filter(Boolean) : []);
   // The story's files.

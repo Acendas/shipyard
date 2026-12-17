@@ -35,6 +35,7 @@ import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "n
 import { join, resolve } from "node:path";
 import { logEvent } from "./_hook_lib.mjs";
 import { parseFrontmatter } from "./terminal-gate.mjs";
+import { SHA_RE } from "./vocab.mjs";
 
 export const RUNNER_PUSH_BASENAME = "runner-push.json";
 export const DEFAULT_REF_PREFIX = "refs/shipyard-build/";
@@ -42,7 +43,6 @@ export const DEFAULT_REF_PREFIX = "refs/shipyard-build/";
 const DELIVER_DEFAULT_PREFIX = "story/";
 
 const REMOTE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const SHA_RE = /^[0-9a-f]{7,40}$/i;
 
 /**
  * The prefix as a full ref prefix ending in "/", or { problem }.

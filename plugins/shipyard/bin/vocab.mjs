@@ -32,6 +32,11 @@ export const QUICK_ID_RE = /^Q-\d+$/;
 export const IDEA_ID_RE = /^IDEA-\d{3,}$/;
 export const EPIC_ID_RE = /^E\d{3,}$/;
 
+/** A git commit hash, whole or abbreviated. SHA-1 names are 40 hex characters, SHA-256 names 64 (#16). */
+export const SHA_RE = /^[0-9a-f]{7,64}$/i;
+/** A whole commit hash: 40 (SHA-1) or 64 (SHA-256) hex characters. */
+export const FULL_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+
 /** Kinds a NEW task (enabling work) may carry. Anything else on a `type: task` record is a legacy builder unit. */
 export const TASK_KINDS = Object.freeze(["spike", "unblocker", "study", "debug", "chore"]);
 /** Kinds a builder unit (step, or legacy builder task) carries. */

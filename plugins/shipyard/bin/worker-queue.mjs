@@ -14,6 +14,7 @@ import { atomicWrite, EVENTS_LOG_NAME, logEvent, withLockfile } from "./_hook_li
 import { readExecutionIsolation, normalizeIsolationToken, readDispatchOrder } from "./config-read.mjs";
 import { stepVerify } from "./milestone.mjs";
 import { noteIsolation } from "./readiness-check.mjs";
+import { SHA_RE } from "./vocab.mjs";
 
 const QUEUE_BASENAME = ".worker-queue.json";
 const DEFAULT_TTL_SECONDS = 30 * 60;
@@ -190,7 +191,7 @@ function taskFromItem(item, { pipeline, stage, idx = 0 }) {
     effort: item.effort ? String(item.effort).toUpperCase() : null,
     // The wave base this task's branch is cut from. Informational only — the
     // reuse guards derive everything from the queue's completion records.
-    base_sha: /^[0-9a-fA-F]{7,40}$/.test(String(item.base_sha ?? "")) ? String(item.base_sha) : null,
+    base_sha: SHA_RE.test(String(item.base_sha ?? "")) ? String(item.base_sha) : null,
     idempotent: item.idempotent !== false,
     attempt: Number.isInteger(item.attempt) ? item.attempt : 0,
     claimed_by: null,
