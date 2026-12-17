@@ -210,3 +210,17 @@ test("kts is Kotlin; a source type with no patterns, known or not, is never sile
   assert.match(out, /^\.\/: build\.gradle\.kts helper\n/);
   assert.match(out, /not covered, so search these with Grep: \.gd \(1\); 1 file of other types not read \(\.raku\)\n$/);
 }));
+
+test("a repository with no commit and nothing added: the map reads the untracked files, never the ignored ones (#28)", () => {
+  const base = mkdtempSync(join(tmpdir(), "codemap-"));
+  try {
+    const repo = join(base, "proj");
+    mkdirSync(join(repo, "src"), { recursive: true });
+    writeFileSync(join(repo, "src", "cart.ts"), "export function cartTotal() {}\n");
+    writeFileSync(join(repo, "src", "local.ts"), "export function scratch() {}\n");
+    writeFileSync(join(repo, ".gitignore"), "src/local.ts\n");
+    assert.equal(spawnSync("git", ["init", "-q"], { cwd: repo }).status, 0);
+    const out = renderMap(codeMap(repo));
+    assert.match(out, /^src\/: cart\.ts cartTotal\nmap: read 1 file\n$/);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
