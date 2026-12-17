@@ -1120,6 +1120,24 @@ test("archive-terminal seam: terminal advance with NO cursor emits + markers, wr
   }
 });
 
+test("archive-terminal seam: with no sprint= the terminal event names the sprint the cycle's own ticks named (#36)", () => {
+  const p = makeProject();
+  try {
+    seedSprint(p);
+    p.run(["events", "emit", "pipeline_tick_completed", "pipeline=ship-execute", "sprint=sprint-000", "stage=load"]);
+    p.run(["events", "emit", "pipeline_tick_completed", "pipeline=ship-review", "sprint=sprint-001", "stage=demo_user", "outcome=advanced", "next_stage=process_approved"]);
+    p.run(["events", "emit", "pipeline_tick_completed", "pipeline=ship-execute", "sprint=sprint-002", "stage=preflight"]);
+    rmSync(join(p.dataDir, "sprints", "current", "SPRINT.md"), { force: true });
+    const r = p.run(["cursor", "advance", "review", "terminal", "outcome=success", "reason=cycle_complete"], { expectFail: false });
+    assert.match(r.stdout, /no cursor written/);
+    const terminal = readFileSync(join(p.dataDir, ".shipyard-events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((e) => e.type === "pipeline_terminal").pop();
+    assert.equal(terminal.sprint, "sprint-001", "the review's own sprint, never another pipeline's");
+    assert.equal(terminal.pipeline, "ship-review");
+  } finally {
+    p.cleanup();
+  }
+});
+
 test("wave_waiting tick marker carries a bounded goal re-entry hint", () => {
   const p = makeProject();
   try {

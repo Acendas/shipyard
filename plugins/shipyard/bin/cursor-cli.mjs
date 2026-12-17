@@ -522,6 +522,20 @@ function sprintIdOf(fields, prior) {
 }
 
 /**
+ * The sprint the pipeline's own latest event names, or "" when none does.
+ * After the release archives the sprint there is no cursor to read it from;
+ * the cycle's ticks, written just before, still name it (#36).
+ */
+export function lastPipelineSprint(events, pipeline) {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    const sprint = String(e?.sprint ?? "").trim();
+    if (e?.pipeline === pipeline && sprint && sprint !== "unknown") return sprint;
+  }
+  return "";
+}
+
+/**
  * IDEA-009 helper: the type of the last wave_integration_verified /
  * wave_integration_failed event emitted after the tick that entered
  * `boundaryStage` for `sprint` (integration events carry no sprint field, so
@@ -662,7 +676,7 @@ export function cursorAdvance(dataDir, pipelineArg, stage, rest, { now = new Dat
     }
     logEvent(dataDir, "pipeline_terminal", {
       pipeline,
-      sprint: cursorFields.sprint || "unknown",
+      sprint: cursorFields.sprint || lastPipelineSprint(readEvents(dataDir, 5000), pipeline) || "unknown",
       outcome: outcome || terminalDefaultOutcome(stage),
       reason: reason || stage,
     });
