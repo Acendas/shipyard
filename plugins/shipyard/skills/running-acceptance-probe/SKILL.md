@@ -13,7 +13,7 @@ A probe is the smoke-test command that demonstrates a task's wiring works end-to
 A valid probe is a **single shell command** that:
 
 1. **Exits 0 on success.** Non-zero exit means the wiring failed.
-2. **Produces observable output** that demonstrates the change worked end-to-end. Empty output passing is rare and suspicious.
+2. **Produces observable output** that demonstrates the change worked end-to-end. Empty output passing is rare and suspicious (a `user_flow_probe` of `kind: auto` is the exception: its exit code is the verdict, see Verdict mapping).
 3. **Runs from a clean state** — no prerequisite session-only setup.
 4. **Completes in a bounded time** — typically <60s, hard cap 5m.
 5. **Is deterministic enough to run twice and get the same exit code.**
@@ -81,6 +81,7 @@ After running, return this structure to the caller:
 Verdict mapping:
 
 - **PASS** — `exit_code == 0` and `output_tail` is non-empty.
+- **Exit 0 with empty output** — for a feature's `user_flow_probe` of `kind: auto`, **PASS**: its exit code is the verdict (story template: "exit 0 == the user flow works"), and a probe that checks with `assert` prints nothing when the flow works. For any other probe, **ERROR** `reason=empty_output`: it shows no evidence, so fix the probe to print what it checked.
 - **FAIL** — `exit_code != 0`.
 - **TIMEOUT** — Bash tool reported the timeout. Treated as FAIL but distinguished so the caller can re-author the probe (a probe that times out is poorly authored).
 - **ERROR** — couldn't even run (command not found, etc.). Distinguished from FAIL so the caller knows to fix the probe definition rather than the implementation.

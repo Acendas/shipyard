@@ -2726,5 +2726,12 @@
     "type": "contains",
     "pattern": "\"perspective\":\\ \"tester\"",
     "why": "After 4.1.1 (reviewB): one tester reading only the test files caught 4 of 10 late finds that three code-reviewer shapes missed; a second run of the same reviewer caught 0"
+  },
+  {
+    "name": "stage_4_8_auto_probe_exit_code_is_verdict",
+    "type": "contains",
+    "pattern": "the exit code is an `auto` probe.s verdict, so exit 0 with no output is PASS",
+    "target": "ref:review-stages-approval.md",
+    "why": "issue 40"
   }
 ]
