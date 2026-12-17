@@ -149,6 +149,28 @@ test("an approval is shown last: after every decision, and not while research is
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
 
+test("a draft approval never shown can be dropped with its reason; one shown again as a draft cannot (#31)", () => {
+  const { base, d } = fixture();
+  try {
+    run(d, "start", "--topic", "t", "--budget", "8");
+    let r = run(d, "add", "--kind", "gate", "--topic", "t", "--by", "main", "--summary", "x", "--question", "x", "--option", "a::b");
+    assert.equal(r.status, 3); assert.match(r.stderr, /Q1 is kept as a DRAFT/);
+    r = run(d, "drop", "Q1", "--reason", "added by mistake while reading an error message");
+    assert.equal(r.status, 0, r.stderr);
+    const s = JSON.parse(run(d, "status", "--json").stdout);
+    assert.deepEqual([s.draft, s.dropped, s.questions[0].drop_reason], [0, 1, "added by mistake while reading an error message"]);
+    assert.equal(run(d, "next", "--json").status, 0, "the dropped draft no longer blocks the list");
+    // an approval the person saw stays theirs to answer, even when asking it again made it a draft
+    r = run(d, "add", "--kind", "gate", "--summary", "The story is written: four scenarios, one open risk.", "--question", "Approve S040 as written?", "--option", "Approve::Ready for a sprint", "--option", "Edit::Say what to change", "--by", "main");
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(JSON.parse(run(d, "next", "--json").stdout).question.id, "Q2");
+    assert.equal(run(d, "ask-again", "Q2", "--their-words", "what risk?", "--option", "a::b").status, 3);
+    assert.equal(JSON.parse(run(d, "status", "--json").stdout).questions[1].status, "draft");
+    r = run(d, "drop", "Q2", "--reason", "x");
+    assert.equal(r.status, 3); assert.match(r.stderr, /Q2 is an approval: it is answered, never dropped/);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
 test("past the budget, the smaller questions that are left become one table and one card", () => {
   const { base, d } = fixture();
   try {
