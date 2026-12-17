@@ -258,6 +258,17 @@ test("#22 the ledger keeps the round's disposition to fix steps beside the accep
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
 
+test("#22 storySettled: accepting named ids of a round whose defects are unknown keeps the wait", () => {
+  const ev = (o) => ({ story: "S001", sprint: "sprint-001", ...o });
+  const events = [
+    ev({ type: "story_reviewed", verdict: "changes", head: "aaaaaaa", round: 1 }),
+    ev({ type: "story_review_dispositioned", via: "patch_steps", ids: ["P001"], round: 1, confirm: "round" }),
+    ev({ type: "story_review_dispositioned", via: "accepted", ids: ["S001-r1-2"], round: 1, answer: "keep it" }),
+  ];
+  const s = storySettled(events, "S001", "sprint-001");
+  assert.equal(s.settled, false, JSON.stringify(s));
+});
+
 test("#22 storySettled: a round that waited only on findings the owner then accepted settles as approve", () => {
   const ev = (o) => ({ story: "S001", sprint: "sprint-001", ...o });
   const events = [

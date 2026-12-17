@@ -367,9 +367,10 @@ export function storySettled(events, storyId, sprintId = null) {
       if (e.confirm === "round") { settled = false; awaiting = { head, defects: e.defects !== undefined && !cut(e.defects) ? ids(e.defects) : null, excused: new Set([...(awaiting?.excused ?? []), ...accepted]), adopted: awaiting?.adopted ?? [], cand: null }; continue; }
       // #22: the owner's word on some findings of a round whose other findings went to fix steps
       // takes those findings out of the wait; the fix steps still wait for their confirming round.
+      // When the round's defects are unknown, naming some ids cannot show the rest were named: it keeps waiting.
       const named = cut(e.ids) ? [] : ids(e.ids);
       for (const id of named) accepted.add(id);
-      if (awaiting && named.length && Array.isArray(awaiting.defects) && awaiting.defects.some((id) => !awaiting.excused.has(id) && !named.includes(id))) {
+      if (awaiting && named.length && (!Array.isArray(awaiting.defects) || awaiting.defects.some((id) => !awaiting.excused.has(id) && !named.includes(id)))) {
         for (const id of named) awaiting.excused.add(id);
         if (confirmed(awaiting)) { verdict = "approve"; settled = true; awaiting = null; overruled = false; }
         continue;
