@@ -62,7 +62,7 @@ import { join } from "node:path";
 import { atomicWrite, logEvent } from "./_hook_lib.mjs";
 import { parseFrontmatter, parseWaves, readEvents, readSprintEvents, storySettled, sprintStoryIds } from "./terminal-gate.mjs";
 export { storySettled };
-import { eventMatches, inSprintWindow, isBuilderRecord, isStoryId, WAVE_UNIT_ID_SRC } from "./vocab.mjs";
+import { eventMatches, inSprintWindow, isBuilderRecord, isStoryId, SHA_RE, WAVE_UNIT_ID_SRC } from "./vocab.mjs";
 import { parseFlags } from "./cli-flags.mjs";
 import { readExecuteCodeReview, readExecuteDesignReview, readMutantsPerStory } from "./config-read.mjs";
 import { readDesign } from "./design.mjs";
@@ -308,7 +308,7 @@ async function storyFiles(dataDir, story, { head = null } = {}) {
   // A step anchor git cannot read drops that step's files from the story's own list: then the
   // list is not attributed, and the whole sprint range is swept instead (say how many).
   const anchors = new Map();
-  for (const e of readEvents(dataDir, 20000)) if (e?.type === "task_commit_anchored" && /^[0-9a-f]{7,40}$/i.test(String(e.sha ?? ""))) anchors.set(String(e.task ?? e.step ?? ""), String(e.sha));
+  for (const e of readEvents(dataDir, 20000)) if (e?.type === "task_commit_anchored" && SHA_RE.test(String(e.sha ?? ""))) anchors.set(String(e.task ?? e.step ?? ""), String(e.sha));
   const owners = stepOwners(dataDir, [...anchors.keys()]);
   const mine = [...anchors].filter(([id]) => owners.get(id)?.story === story);
   const unreadable = mine.filter(([, sha]) => !isCommit(repo, sha)).length;
@@ -541,7 +541,7 @@ export async function main(dataDir, args = []) {
     if (o.spec !== undefined && !["PASS", "FINDINGS"].includes(o.spec)) usage("--spec must be PASS or FINDINGS");
     const gaps = o.gaps === undefined ? null : Number(o.gaps);
     if (gaps !== null && (!Number.isInteger(gaps) || gaps < 0)) usage("--gaps must be a non-negative integer");
-    if (o.head !== undefined && !/^[0-9a-fA-F]{7,40}$/.test(o.head)) usage("--head must be a 7-40 hex sha");
+    if (o.head !== undefined && !SHA_RE.test(o.head)) usage("--head must be a 7-64 hex sha");
     // 4.1: review after green. A deferred story's code was written without a
     // build or a test; reviewing it before a milestone ran its tests would
     // approve code nobody has seen work.

@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { parseFrontmatter, parseWaves, sprintStoryIds } from "./terminal-gate.mjs";
 import { readEvents as readEventsWithArchive, activeTime } from "./event-report.mjs";
-import { eventMatches, inSprintWindow, isStepSpawn } from "./vocab.mjs";
+import { eventMatches, inSprintWindow, isStepSpawn, SHA_RE } from "./vocab.mjs";
 import { atomicWrite } from "./_hook_lib.mjs";
 import { getProjectRoot } from "./shipyard-resolver.mjs";
 import { readDesign } from "./design.mjs";
@@ -387,7 +387,7 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
   // A new shortcut is listed for the owner; it is not a finding to triage.
   const shortcuts = (() => {
     const baseSha = String(fm.base_sha ?? "").replace(/^["']|["']$/g, "").trim();
-    if (!/^[0-9a-fA-F]{7,40}$/.test(baseSha)) return { counted: false, reason: "the sprint has no recorded start", rows: [] };
+    if (!SHA_RE.test(baseSha)) return { counted: false, reason: "the sprint has no recorded start", rows: [] };
     let r;
     try { r = findShortcuts(cwd ?? projectFolder(dataDir), { base: baseSha, head: head ?? "HEAD" }); } catch (err) { r = { rows: [], error: String(err?.message ?? err).slice(0, 120) }; }
     return r.error ? { counted: false, reason: r.error, rows: [] } : { counted: true, base: baseSha, rows: r.rows };

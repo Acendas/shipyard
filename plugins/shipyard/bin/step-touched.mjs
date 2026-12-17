@@ -17,6 +17,7 @@ import { logEvent } from "./_hook_lib.mjs";
 import { readEvents } from "./terminal-gate.mjs";
 import { globToRe } from "./risk.mjs";
 import { planTouches } from "./plan-score.mjs";
+import { SHA_RE } from "./vocab.mjs";
 
 const git = (args, cwd) => {
   const r = spawnSync("git", args, { maxBuffer: 256 * 1024 * 1024, cwd, encoding: "utf8" });
@@ -62,7 +63,7 @@ export function ownFiles(dataDir, stepId, sha, cwd, base) {
   if (!full) return null;
   const others = [];
   for (const e of readEvents(dataDir, 20000)) {
-    if (e.type !== "task_commit_anchored" || !/^[0-9a-f]{7,40}$/i.test(String(e.sha ?? ""))) continue;
+    if (e.type !== "task_commit_anchored" || !SHA_RE.test(String(e.sha ?? ""))) continue;
     const id = String(e.task ?? e.step ?? "");
     if (id === stepId) break; // only commits recorded before this step's
     const o = git(["rev-parse", `${e.sha}^{commit}`], cwd);

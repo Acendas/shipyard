@@ -28,6 +28,7 @@ import { getProjectRoot } from "./shipyard-resolver.mjs";
 import { readEvents, currentSprintId } from "./terminal-gate.mjs";
 import { stepOwners } from "./story-review.mjs";
 import { readRiskMaxCriticalPerSprint } from "./config-read.mjs";
+import { SHA_RE } from "./vocab.mjs";
 import { readMarkerConfig, refsIn } from "./ac-markers.mjs";
 
 export const PROFILE_BASENAME = "risk-profile.json";
@@ -141,7 +142,7 @@ export function storyOwnFiles(dataDir, story, { base, head, cwd }) {
   if (!story) return null;
   const anchors = new Map(); // step id -> latest anchored sha
   for (const e of readEvents(dataDir)) {
-    if (e.type !== "task_commit_anchored" || !/^[0-9a-f]{7,40}$/i.test(String(e.sha ?? ""))) continue;
+    if (e.type !== "task_commit_anchored" || !SHA_RE.test(String(e.sha ?? ""))) continue;
     anchors.set(String(e.task ?? e.step ?? ""), String(e.sha));
   }
   anchors.delete("");

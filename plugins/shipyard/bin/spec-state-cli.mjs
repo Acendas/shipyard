@@ -89,6 +89,7 @@ import {
   isBuilderRecord,
   canonicalEventType,
   TASK_KINDS,
+  SHA_RE,
 } from "./vocab.mjs";
 
 // v4 (F022): every mutating subcommand emits through the vocabulary table so
@@ -1173,7 +1174,7 @@ export function readUserFlowProbe(block) {
 }
 
 const PROOF_VERDICTS = ["pass", "fail"];
-const COMMIT_RE = /^[0-9a-f]{7,40}$/i;
+const COMMIT_RE = SHA_RE;
 
 /**
  * `feature record-proof <FID> verdict= confirmed-by= commit= [note=] [at=]`
@@ -1221,7 +1222,7 @@ function featureRecordProof(dataDir, args) {
   }
   const commit = kv.commit.trim();
   if (!COMMIT_RE.test(commit)) {
-    fail(3, `spec-state: commit must be a git sha (7-40 hex chars, got "${commit}")`);
+    fail(3, `spec-state: commit must be a git sha (7-64 hex chars, got "${commit}")`);
   }
   const at = kv.at || new Date().toISOString();
 
