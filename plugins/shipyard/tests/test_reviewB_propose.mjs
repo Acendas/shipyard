@@ -39,6 +39,26 @@ test("proposeRules: no shared literal, no done rule; a test file's class is a te
   assert.equal(p[0].accepted, true);
 });
 
+test("proposeRules: a done rule's literal lies inside one code line of every snippet, and every finding must give one (#33)", () => {
+  const cls = "touched-feature-unmigrated";
+  const fm = 'def test_format_cents():  /  assert format_cents(1250) == "$12.50"  /  assert format_cents(0) == "$0.00"';
+  const pa = 'def test_parse_amount():  /  assert parse_amount("-0.50") == -50';
+  const T = (file, summary, snippet) => ({ class: cls, concern: "tests", file, summary, snippet });
+  // Two snippets joined with "  /  " share "():  /  assert" only across the joiner: no file line holds it.
+  let p = proposeRules({ ledger: ledger([{ round: 1, findings_list: [T("tests/test_money.py:11", "old tests repeat rows", fm), T("tests/test_invoice.py", "no scenario marker", undefined), T("tests/test_money.py", "re-proves a row", pa)] }]) })[0];
+  assert.ok(p, "the class is still proposed as a rule");
+  assert.equal(p.done_rule, null, "a finding gave no snippet: no done rule");
+  p = proposeRules({ ledger: ledger([{ round: 1, findings_list: [T("tests/a.py", "a", fm), T("tests/b.py", "b", pa), T("tests/c.py", "c", 'def test_c():  /  assert c("x") == 1')] }]) })[0];
+  if (p.done_rule) {
+    const re = new RegExp(p.done_rule.slice("absent:".length));
+    for (const l of [fm, pa]) assert.ok(l.split("  /  ").some((x) => re.test(x)), `${p.done_rule} matches a line of ${l}`);
+  }
+  assert.doesNotMatch(String(p.done_rule), / \/ /, "never a literal across the joiner");
+  // A literal inside one line of each joined snippet is kept.
+  p = proposeRules({ ledger: ledger([{ round: 1, findings_list: [T("tests/a.py", "a", "def test_a():  /  caplog.set_level(logging.WARNING)"), T("tests/b.py", "b", "x = 1  /  caplog.set_level(logging.WARNING)  /  y = 2"), T("tests/c.py", "c", "caplog.set_level(logging.WARNING)")] }]) })[0];
+  assert.equal(p.done_rule, "absent:caplog\\.set_level\\(logging\\.WARNING\\)");
+});
+
 function seeded() {
   const f = fixture();
   const led = ledger([{ round: 1, findings_list: [F("src/a.ts", 3, "comment cites TICKET-1", "comment-cites-ticket", "// TICKET-1"), F("src/b.ts", 9, "comment cites TICKET-2", "comment-cites-ticket", "// TICKET-2"), F("src/d.ts", 4, "comment cites TICKET-3", "comment-cites-ticket", "// TICKET-3")] }]);

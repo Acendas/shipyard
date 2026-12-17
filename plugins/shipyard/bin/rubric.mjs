@@ -363,16 +363,26 @@ export function storyClaims({ returns = [], findings = [] }) {
 export const PROPOSE_AT = 3;
 const MIN_LITERAL = 4;
 
-/** The longest literal every snippet holds (at least MIN_LITERAL characters, not only spaces), or null. Bounded: 20 snippets of 200 characters. */
+/**
+ * A snippet's code lines. A reviewer may join several lines into one snippet (`a():  /  assert b`);
+ * a done rule is checked one file line at a time, so a literal must lie inside one of these.
+ */
+const snippetLines = (x) => String(x).split(/\r?\n|\s+\/\s+/).map((l) => l.trim()).filter(Boolean);
+
+/**
+ * The longest literal one line of every snippet holds (at least MIN_LITERAL characters, not only
+ * spaces), or null. Every snippet must be given: a finding with none says nothing of its code.
+ * Bounded: 20 snippets of 200 characters.
+ */
 function sharedLiteral(snips) {
-  const s = snips.filter(Boolean).slice(0, 20).map((x) => String(x).slice(0, 200));
-  if (s.length < 2) return null;
-  const [a, ...rest] = [...s].sort((x, y) => x.length - y.length);
-  for (let len = a.length; len >= MIN_LITERAL; len--) {
-    for (let i = 0; i + len <= a.length; i++) {
-      const sub = a.slice(i, i + len);
+  if (snips.length < 2 || snips.some((x) => !String(x ?? "").trim())) return null;
+  const s = snips.slice(0, 20).map((x) => snippetLines(String(x).slice(0, 200)));
+  const [a, ...rest] = [...s].sort((x, y) => Math.max(...x.map((l) => l.length)) - Math.max(...y.map((l) => l.length)));
+  for (let len = Math.max(...a.map((l) => l.length)); len >= MIN_LITERAL; len--) {
+    for (const line of a) for (let i = 0; i + len <= line.length; i++) {
+      const sub = line.slice(i, i + len);
       if (!sub.trim() || sub !== sub.trimStart()) continue;
-      if (rest.every((x) => x.includes(sub))) return sub.trimEnd().length >= MIN_LITERAL ? sub.trimEnd() : null;
+      if (rest.every((x) => x.some((l) => l.includes(sub)))) return sub.trimEnd().length >= MIN_LITERAL ? sub.trimEnd() : null;
     }
   }
   return null;
@@ -381,7 +391,8 @@ function sharedLiteral(snips) {
 /**
  * Proposals from a sprint's review ledger: [{id, class, count, stories, kind,
  * rule, row, done_rule, accepted}]. A finding re-reported in a later round
- * (same story, class, file and summary) counts once. Pure.
+ * (same story, class, file and summary) counts once. A done rule only when
+ * every finding gave a snippet and one code line of each holds the literal. Pure.
  */
 export function proposeRules({ ledger, accepted = new Set() }) {
   const seen = new Map();
@@ -457,7 +468,7 @@ async function accept(dataDir, args) {
   if (own.length > PROJECT_RULE_CAP) L.push(`note: ${own.length} project rows of kind ${p.kind}, over the cap of ${PROJECT_RULE_CAP}: the last ones are left out of the brief until a row goes`);
   let doneRule = "";
   if (args.includes("--done-rule")) {
-    if (!p.done_rule) L.push("no done rule: the findings of this class share no literal that a done rule can hold (none, or one with a backtick or a line break)");
+    if (!p.done_rule) L.push("no done rule: the findings of this class share no literal that a done rule can hold (a finding gave no snippet, no one line of every snippet holds one, or it has a backtick or a line break)");
     else {
       const dp = join(dataDir, "done.md");
       let dt = "";
