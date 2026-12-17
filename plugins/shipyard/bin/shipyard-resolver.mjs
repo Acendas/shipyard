@@ -205,14 +205,39 @@ function configPluginsDirFromSelf(sourceUrl = import.meta.url) {
   return deriveInstallInfoFromResolverPath(sourcePath)?.configPluginsDir ?? null;
 }
 
+/**
+ * The plugin root of a dev/linked install (a `--plugin-dir` checkout), or
+ * null for a marketplace install (its resolver sits under `plugins/cache/`).
+ */
+function devInstallRootFromSelf(sourceUrl = import.meta.url) {
+  const sourcePath = resolverPathFromUrl(sourceUrl);
+  if (!sourcePath || deriveInstallInfoFromResolverPath(sourcePath)) return null;
+  return dirname(dirname(sourcePath));
+}
+
+/**
+ * The breadcrumb tag of an install. A marketplace install is tagged by its
+ * config's plugins dir alone (unchanged). A dev checkout also mixes in its own
+ * plugin root: a `--plugin-dir` checkout and a marketplace install enabled on
+ * the same machine share `<configDir>/plugins` but have different data folders
+ * (`shipyard-inline` and `shipyard-acendas`), and with one tag the last
+ * SessionStart to write the breadcrumb decided where the checkout's CLI calls
+ * went (issue #24). The checkout's hook and its CLI load this same file, so
+ * they derive the same root.
+ */
+export function breadcrumbTagFor(configPluginsDir, devRoot = devInstallRootFromSelf()) {
+  if (!configPluginsDir) return null;
+  return configTagForPluginsDir(devRoot ? `${configPluginsDir}\n${devRoot}` : configPluginsDir);
+}
+
 function currentBreadcrumbTag(opts = {}) {
   if (opts.legacy) return null;
   if (Object.prototype.hasOwnProperty.call(opts, "configTag")) return opts.configTag || null;
-  if (opts.configPluginsDir) return configTagForPluginsDir(opts.configPluginsDir);
+  if (opts.configPluginsDir) return breadcrumbTagFor(opts.configPluginsDir);
   const selfDir = configPluginsDirFromSelf();
   if (selfDir) return configTagForPluginsDir(selfDir);
   const envDir = configPluginsDirFromPluginData(process.env.CLAUDE_PLUGIN_DATA);
-  if (envDir) return configTagForPluginsDir(envDir);
+  if (envDir) return breadcrumbTagFor(envDir);
   // A dev checkout loaded with `--plugin-dir` has no cache path, and a skill's
   // `!` backtick subprocess has no CLAUDE_PLUGIN_DATA — but the SessionStart
   // hook (which does) tagged the breadcrumb with the install's plugins dir.
@@ -222,7 +247,7 @@ function currentBreadcrumbTag(opts = {}) {
   // (Observed 2026-11-13: every `shipyard-context` preamble in a --plugin-dir
   // session failed with "cannot resolve plugin data directory".)
   const cfgDir = configPluginsDirFromConfigDir(process.env.CLAUDE_CONFIG_DIR);
-  if (cfgDir) return configTagForPluginsDir(cfgDir);
+  if (cfgDir) return breadcrumbTagFor(cfgDir);
   return null;
 }
 

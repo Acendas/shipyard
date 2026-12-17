@@ -15,6 +15,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  copyFileSync,
   mkdtempSync,
   mkdirSync,
   rmSync,
@@ -25,14 +26,17 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir, homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
 
 import { run } from "../bin/hooks/plugin-data-breadcrumb.mjs";
 import {
+  getDataDir,
   getProjectRoot,
   getProjectHash,
   breadcrumbCandidates,
+  breadcrumbTagFor,
   configTagForPluginsDir,
   configPluginsDirFromConfigDir,
   configPluginsDirFromPluginData,
@@ -119,7 +123,7 @@ test("writes install-tagged breadcrumbs and removes the legacy breadcrumb", () =
     const rc = run({}, { CLAUDE_PLUGIN_DATA: pluginData });
     assert.equal(rc, 0);
 
-    const tag = configTagForPluginsDir(configPluginsDir);
+    const tag = breadcrumbTagFor(configPluginsDir);
     taggedCandidates = breadcrumbCandidates(t.hash, { configTag: tag });
     for (const p of taggedCandidates) {
       assert.equal(readFileSync(p, "utf8").trim(), pluginData);
@@ -222,7 +226,7 @@ test("--plugin-dir session: the reader derives the install tag from CLAUDE_CONFI
     markInitialized(join(pluginData, "projects", t.hash));
     // writer: the SessionStart hook has CLAUDE_PLUGIN_DATA
     assert.equal(run({}, { CLAUDE_PLUGIN_DATA: pluginData }), 0);
-    taggedCandidates = breadcrumbCandidates(t.hash, { configTag: configTagForPluginsDir(configPluginsDir) });
+    taggedCandidates = breadcrumbCandidates(t.hash, { configTag: breadcrumbTagFor(configPluginsDir) });
     // reader: a skill `!` subprocess has no CLAUDE_PLUGIN_DATA, only CLAUDE_CONFIG_DIR
     delete process.env.CLAUDE_PLUGIN_DATA;
     process.env.CLAUDE_CONFIG_DIR = configDir;
@@ -236,6 +240,48 @@ test("--plugin-dir session: the reader derives the install tag from CLAUDE_CONFI
     if (saved.data !== undefined) process.env.CLAUDE_PLUGIN_DATA = saved.data; else delete process.env.CLAUDE_PLUGIN_DATA;
     if (saved.cfg !== undefined) process.env.CLAUDE_CONFIG_DIR = saved.cfg; else delete process.env.CLAUDE_CONFIG_DIR;
     for (const p of taggedCandidates) { try { rmSync(p); } catch { /* ignore */ } }
+    t.cleanup();
+  }
+});
+
+test("issue 24: a --plugin-dir checkout and a marketplace install of one config write different breadcrumbs, and the checkout's CLI reaches its own data folder", async () => {
+  const t = setup();
+  const written = [];
+  const saved = { data: process.env.CLAUDE_PLUGIN_DATA, cfg: process.env.CLAUDE_CONFIG_DIR };
+  try {
+    const configDir = join(t.root, ".claude");
+    const configPluginsDir = join(configDir, "plugins");
+    const inline = join(configPluginsDir, "data", "shipyard-inline");
+    const acendas = join(configPluginsDir, "data", "shipyard-acendas");
+    markInitialized(join(inline, "projects", t.hash));
+    markInitialized(join(acendas, "projects", t.hash));
+
+    // A marketplace install of the same config: its own copy of the resolver and the hook under plugins/cache.
+    const mktBin = join(configPluginsDir, "cache", "acendas", "shipyard", "4.0.8", "bin");
+    mkdirSync(join(mktBin, "hooks"), { recursive: true });
+    const here = dirname(fileURLToPath(import.meta.url));
+    copyFileSync(join(here, "..", "bin", "shipyard-resolver.mjs"), join(mktBin, "shipyard-resolver.mjs"));
+    copyFileSync(join(here, "..", "bin", "hooks", "plugin-data-breadcrumb.mjs"), join(mktBin, "hooks", "plugin-data-breadcrumb.mjs"));
+    const mkt = await import(pathToFileURL(join(mktBin, "hooks", "plugin-data-breadcrumb.mjs")).href);
+    const mktResolver = await import(pathToFileURL(join(mktBin, "shipyard-resolver.mjs")).href);
+
+    const devNames = breadcrumbCandidates(t.hash, { configPluginsDir });
+    const mktNames = mktResolver.breadcrumbCandidates(t.hash, { configPluginsDir });
+    written.push(...devNames, ...mktNames);
+    assert.notDeepEqual(devNames, mktNames, "the two installs must not share a breadcrumb name");
+
+    // Both SessionStart hooks run; the marketplace one writes last.
+    assert.equal(run({}, { CLAUDE_PLUGIN_DATA: inline }), 0);
+    assert.equal(mkt.run({}, { CLAUDE_PLUGIN_DATA: acendas }), 0);
+
+    // The checkout's CLI in a skill `!` subprocess: no CLAUDE_PLUGIN_DATA, only CLAUDE_CONFIG_DIR.
+    delete process.env.CLAUDE_PLUGIN_DATA;
+    process.env.CLAUDE_CONFIG_DIR = configDir;
+    assert.equal(getDataDir({ silent: true }), join(inline, "projects", t.hash));
+  } finally {
+    if (saved.data !== undefined) process.env.CLAUDE_PLUGIN_DATA = saved.data; else delete process.env.CLAUDE_PLUGIN_DATA;
+    if (saved.cfg !== undefined) process.env.CLAUDE_CONFIG_DIR = saved.cfg; else delete process.env.CLAUDE_CONFIG_DIR;
+    for (const p of written) { try { rmSync(p); } catch { /* ignore */ } }
     t.cleanup();
   }
 });

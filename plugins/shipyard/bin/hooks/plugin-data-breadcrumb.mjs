@@ -24,8 +24,9 @@
  * POSIX `/tmp` candidate as well closes the gap. The resolver reads from the
  * same candidate list (single source of truth in shipyard-resolver.mjs).
  *
- * Breadcrumb name: shipyard-<projectHash>-<installTag>.plugindata for
- * marketplace installs, falling back to the legacy untagged name for dev paths.
+ * Breadcrumb name: shipyard-<projectHash>-<installTag>.plugindata. The tag of
+ * a `--plugin-dir` checkout also covers the checkout's own path, so it never
+ * shares a name with a marketplace install of the same config (issue #24).
  * Content: the raw CLAUDE_PLUGIN_DATA path (no newline, no JSON)
  */
 
