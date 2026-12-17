@@ -406,7 +406,8 @@ function readFeatureRice(dataDir, fid) {
   if (!Number.isFinite(confidence)) missing.push("rice_confidence");
   if (!Number.isFinite(effort) || effort <= 0) missing.push("rice_effort");
   if (missing.length > 0) return { score: null, missing };
-  return { score: (reach * impact * confidence) / effort, missing: [] };
+  // the same confidence rule as the stored rice_score, or a story given as 0.9 sorts below one given as 50
+  return { score: (reach * impact * riceConfidence(confidence)) / effort, missing: [] };
 }
 
 function formatRiceScore(score) {
