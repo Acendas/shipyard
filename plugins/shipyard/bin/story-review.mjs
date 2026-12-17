@@ -180,7 +180,7 @@ export function owedDefects(story, rounds) {
     if (r.approve_overruled === true || Number(r.defects) > 0 || Number(r.findings_unparsed) > 0) owing.push(r);
     if (r.disposition && ["bug_story", "needs_attention", "accepted"].includes(r.disposition.via)) owing = [];
   }
-  const excused = new Set((rounds ?? []).flatMap((r) => (r.no_change ?? []).map((x) => x.finding)));
+  const excused = new Set((rounds ?? []).flatMap((r) => [...(r.no_change ?? []).map((x) => x.finding), ...(r.accepted ?? []).flatMap((x) => idsOf(x.ids))]));
   let ids = [];
   for (const r of owing) {
     const d = roundDefectIds(story, r);
@@ -202,7 +202,10 @@ function awaitedRound(events, story, sprintId, rounds) {
   const r = rounds.find((x) => x.round === Number(d.round)) ?? rounds[rounds.length - 1] ?? null;
   // A cut list is worked out again from the ledger, as the disposition worked it out: what the rounds up to its own owed.
   const owedThen = () => { const o = owedDefects(story, rounds.slice(0, Number(d.round) || rounds.length)); return o.rounds.length ? o.ids : roundDefectIds(story, r); };
-  const defects = d.defects === undefined ? roundDefectIds(story, r) : cutList(d.defects) ? owedThen() : idsOf(d.defects);
+  const all = d.defects === undefined ? roundDefectIds(story, r) : cutList(d.defects) ? owedThen() : idsOf(d.defects);
+  // #22: a finding the owner accepted (or took out of the sprint) by id waits for no fix step.
+  const taken = new Set(events.filter((e) => e?.type === "story_review_dispositioned" && (e.story || e.feature) === story && (!sprintId || !e.sprint || e.sprint === sprintId) && e.confirm !== "round" && e.via !== "no_change" && !cutList(e.ids)).flatMap((e) => idsOf(e.ids)));
+  const defects = all === null ? null : all.filter((id) => !taken.has(id));
   const stepIds = idsOf(cutList(d.ids) ? r?.disposition?.ids : d.ids);
   return { round: r?.round ?? (Number(d.round) || 1), head: r?.head ?? null, findings: rounds.flatMap((x) => roundFindings(story, x)), defects, stepIds: stepIds.filter((x) => new RegExp(`^(?:${WAVE_UNIT_ID_SRC})$`).test(x) && !isStoryId(x)), outsideCheck: d.outside === "steps" };
 }
@@ -705,11 +708,30 @@ export async function main(dataDir, args = []) {
       }
     }
     const disposition = { via: o.via, ids: o.ids ?? "", at: new Date().toISOString(), ...(confirm ? { confirm } : {}), ...(answer ? { answer: answer.slice(0, 500) } : {}) };
-    if (rounds.length) rounds[rounds.length - 1] = { ...rounds[rounds.length - 1], disposition };
-    ledger.stories[story] = { ...prior, disposition, rounds };
+    // #22: the owner's word on some findings while the others wait for their fix steps' confirming
+    // round. The round keeps its disposition to fix steps; the named findings are noted beside it.
+    let part = null;
+    if (!confirm && idsOf(o.ids).length && rounds.length) {
+      const evs = readSprintEvents(dataDir, sprintId);
+      const aw = storySettled(evs, story, sprintId).awaiting ? awaitedRound(evs, story, sprintId, rounds) : null;
+      const named = idsOf(o.ids);
+      if (aw?.defects?.some((id) => !named.includes(id))) part = { aw, left: aw.defects.filter((id) => !named.includes(id)) };
+    }
+    // Findings named by the owner's word stay named on their round, so a later disposition to fix
+    // steps (which replaces the round's disposition) does not owe them again.
+    if (!confirm && idsOf(o.ids).length && rounds.length) {
+      const r = rounds[rounds.length - 1];
+      rounds[rounds.length - 1] = { ...r, accepted: [...(r.accepted ?? []), { via: o.via, ids: idsOf(o.ids).join(","), at: disposition.at, ...(answer ? { answer: answer.slice(0, 500) } : {}) }] };
+    }
+    if (part) ledger.stories[story] = { ...prior, rounds };
+    else {
+      if (rounds.length) rounds[rounds.length - 1] = { ...rounds[rounds.length - 1], disposition };
+      ledger.stories[story] = { ...prior, disposition, rounds };
+    }
     atomicWrite(ledgerPath(dataDir), JSON.stringify(ledger, null, 2) + "\n");
     try { logEvent(dataDir, "story_review_dispositioned", { story, sprint: sprintId, via: o.via, ids: idsOf(o.ids), round: rounds.length || 1, ...(confirm ? { confirm, outside: "steps" } : {}), ...(defects !== null && confirm ? { defects } : {}), ...(answer ? { answer: answer.slice(0, 500) } : {}) }); } catch { /* best-effort */ }
     process.stdout.write(`${story}: findings dispositioned via ${o.via}${confirm ? `. When the fix steps are done, review the fix diff as round ${rounds.length + 1} (\`shipyard-data story-review files ${story}\` prints its brief lines); the story is settled by that round` : ""}\n`);
+    if (part) process.stdout.write(`${story}: ${idsOf(o.ids).join(", ")} no longer wait${idsOf(o.ids).length === 1 ? "s" : ""}; the story still waits for the confirming round of its fix steps (${part.left.join(", ")})\n`);
     if (confirm && rounds.length) {
       const loose = uncoveredFindings(dataDir, story, last);
       if (loose.length) process.stdout.write(`${story}: ${loose.length} finding${loose.length === 1 ? "" : "s"} of round ${last.round} ha${loose.length === 1 ? "s" : "ve"} no fix step yet: ${loose.join(", ")} (tidy ones: \`shipyard-data story-review fixes ${story} --tidy --probe "<cmd>" --out <file>\`, then \`sprint fix-step add --input <file>\`)\n`);

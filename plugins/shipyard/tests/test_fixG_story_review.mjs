@@ -220,3 +220,55 @@ test("(j) the sweep list says how many step anchors cannot be read, and is then 
     assert.match(t.stdout, /1 of 1 step anchor/);
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
+
+// #22: a round split between fix steps and the owner's acceptance.
+const BUG_B = ["[bugs][confidence:90]", "src/b.ts", 5, "null deref", ["  kind: defect"]];
+function splitRound(f, order) {
+  let r = f.cli("story-review", "record", "S001", "--verdict", "changes", "--code", "FINDINGS", "--returns", f.ret("r1.md", RET(["src/a.ts", "src/b.ts"], [BUG, BUG_B])));
+  assert.equal(r.status, 0, r.stderr);
+  const fix = () => { const x = f.cli("story-review", "disposition", "S001", "--via", "patch_steps", "--ids", "S001-r1-1"); assert.equal(x.status, 0, x.stderr); };
+  const accept = () => { const x = f.cli("story-review", "disposition", "S001", "--via", "accepted", "--ids", "S001-r1-2", "--answer", "the owner keeps the null check as it is"); assert.equal(x.status, 0, x.stderr); return x; };
+  if (order === "fix-first") { fix(); accept(); } else { accept(); fix(); }
+}
+
+for (const order of ["fix-first", "accept-first"]) {
+  test(`#22 (${order}) accepting part of a round keeps the wait for the fix steps, and the confirming round waits only on them`, () => {
+    const f = fixture();
+    try {
+      splitRound(f, order);
+      const id = fixStep(f, "approved"); // not built yet
+      assert.deepEqual(settledOf(f), { verdict: "changes", settled: false, awaiting: true });
+      f.setStatus(id, "done");
+      const r = approve(f, "r2.md", [], ["src/a.ts", "src/b.ts"]);
+      assert.equal(r.status, 0, r.stderr);
+      const ev = f.events().filter((e) => e.type === "story_reviewed").at(-1);
+      assert.deepEqual(ev.confirm_waits ?? [], [], JSON.stringify(ev));
+      assert.deepEqual(settledOf(f), { verdict: "approve", settled: true });
+    } finally { rmSync(f.base, { recursive: true, force: true }); }
+  });
+}
+
+test("#22 the ledger keeps the round's disposition to fix steps beside the accepted ids", () => {
+  const f = fixture();
+  try {
+    splitRound(f, "fix-first");
+    const r = JSON.parse(f.cli("story-review", "rounds", "S001", "--json").stdout).rounds[0];
+    assert.equal(r.disposition.via, "patch_steps");
+    assert.deepEqual(r.accepted.map((a) => a.ids), ["S001-r1-2"]);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+});
+
+test("#22 storySettled: a round that waited only on findings the owner then accepted settles as approve", () => {
+  const ev = (o) => ({ story: "S001", sprint: "sprint-001", ...o });
+  const events = [
+    ev({ type: "story_reviewed", verdict: "changes", head: "aaaaaaa", round: 1 }),
+    ev({ type: "story_review_dispositioned", via: "patch_steps", ids: ["S001-r1-1"], round: 1, confirm: "round", defects: ["S001-r1-1", "S001-r1-2"] }),
+    ev({ type: "story_reviewed", verdict: "approve", head: "bbbbbbb", round: 2, confirm_head: "moved", confirm_waits: ["S001-r1-2"], confirm_note: "S001-r1-2 has no fix step" }),
+  ];
+  assert.equal(storySettled(events, "S001", "sprint-001").settled, false);
+  events.push(ev({ type: "story_review_dispositioned", via: "accepted", ids: ["S001-r1-2"], round: 2, answer: "keep it" }));
+  assert.deepEqual(storySettled(events, "S001", "sprint-001"), { verdict: "approve", settled: true });
+  // the owner's word with no ids still ends the wait, as before
+  const plain = events.slice(0, 2).concat([ev({ type: "story_review_dispositioned", via: "accepted", round: 1, answer: "keep all" })]);
+  assert.deepEqual(storySettled(plain, "S001", "sprint-001"), { verdict: "changes", settled: true });
+});
