@@ -2986,5 +2986,33 @@
   "pattern": "one sentence per requirement",
   "target": "ref:phase-finalize.md",
   "why": "review 413 #7"
+ },
+ {
+  "name": "rice_score_written_by_story_set",
+  "type": "contains",
+  "pattern": "Never compute `rice_score` by hand",
+  "target": "ref:phase-3-write-spec.md",
+  "why": "#38: a story written by hand got the 0-100 confidence multiplied as written, a score 100 times the CLI's; story set writes rice_score with the confidence as a share of 1"
+ },
+ {
+  "name": "rice_score_story_set_in_new_mode",
+  "type": "contains",
+  "pattern": "never compute `rice_score` by hand",
+  "target": "ref:new-mode.md",
+  "why": "#38: new-mode's Phase 3 summary gave the formula without the division by 100"
+ },
+ {
+  "name": "rice_no_percentage_formula_phase3",
+  "type": "not_contains",
+  "pattern": "\\(reach × impact × confidence\\) / effort",
+  "target": "ref:phase-3-write-spec.md",
+  "why": "#38: the formula with the confidence as a percentage must not come back"
+ },
+ {
+  "name": "rice_no_percentage_formula_new_mode",
+  "type": "not_contains",
+  "pattern": "\\(reach × impact × confidence\\) / effort",
+  "target": "ref:new-mode.md",
+  "why": "#38: the formula with the confidence as a percentage must not come back"
  }
 ]

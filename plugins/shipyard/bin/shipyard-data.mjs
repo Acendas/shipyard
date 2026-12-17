@@ -88,7 +88,7 @@ import { parseFrontmatter, parseWaves, readEvents, sprintStoryIds, sprintStoryLi
 import { readRunnerAllow, cleanupCommand, refsPushed } from "./runner-push.mjs";
 import { owed as deliverOwed } from "./deliver.mjs";
 import { parseFrontmatterList } from "./frontmatter-list.mjs";
-import { specStateCmd } from "./spec-state-cli.mjs";
+import { riceConfidence, specStateCmd } from "./spec-state-cli.mjs";
 import { FEATURE_TRANSITIONS } from "./spec-lifecycle.mjs";
 import { skillLockCmd, resolveSessionIdentity, runningBeside } from "./skill-lock.mjs";
 import { scanStubsCmd } from "./scan-stubs.mjs";
@@ -3435,7 +3435,7 @@ const findStoryFile = findFeatureFile;
  * fully clean scan — advancing it on a dirty scan would let an unfixed
  * file silently age out of every future incremental scan.
  */
-const REGISTRY_SCHEMA_VERSION = 1;
+const REGISTRY_SCHEMA_VERSION = 2; // 2: a stored rice_score that does not match its four inputs (#38)
 const DOCTOR_WATERMARK_BASENAME = ".doctor-watermark.json";
 
 // What every gate and board reads from a story, and nothing more (after 4.0.1). The list used to demand the
@@ -3542,7 +3542,22 @@ function validateRegistryFile(rules, filePath) {
   if (rules.idRe && fm.id && !rules.idRe.test(fm.id)) {
     problems.push(`id "${fm.id}" does not match the expected pattern`);
   }
+  const rice = riceScoreMismatch(fm);
+  if (rice) problems.push(rice);
   return problems;
+}
+
+/**
+ * A stored rice_score that its four inputs do not give (#38). A story written by hand multiplied a 0-100 confidence
+ * as written, 1080 where `story set` writes 10.8, and the board ranked by it. Hand rounding is not a mismatch.
+ */
+function riceScoreMismatch(fm) {
+  const [reach, impact, confidence, effort, stored] = ["rice_reach", "rice_impact", "rice_confidence", "rice_effort", "rice_score"].map((k) => (fm[k] === undefined || fm[k] === "" ? NaN : Number(fm[k])));
+  if (![reach, impact, confidence, effort, stored].every(Number.isFinite) || effort <= 0) return null;
+  const want = (reach * impact * riceConfidence(confidence)) / effort;
+  if (Math.abs(stored - want) <= Math.max(0.05, Math.abs(want) * 0.01)) return null;
+  const shown = Math.round(want * 100) / 100;
+  return `rice_score ${fm.rice_score} does not match its inputs, which give ${shown} (confidence as a share of 1): set them again with 'shipyard-data story set ${fm.id ?? "<id>"} rice_confidence=${fm.rice_confidence}', which writes rice_score`;
 }
 
 /**

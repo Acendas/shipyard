@@ -1289,6 +1289,20 @@ class TestShipyardDataDoctor(unittest.TestCase):
         self.assertEqual(code, 1, f'missing required field must fail; out={out!r}')
         self.assertIn('missing/empty field: rice_score', out)
 
+    def test_doctor_flags_a_rice_score_its_inputs_do_not_give(self):
+        """#38: a story written by hand multiplied a 0-100 confidence as written; story set writes 10.8."""
+        inputs = dict(rice_reach='3', rice_impact='1', rice_confidence='90', rice_effort='0.25')
+        self._write_feature(**inputs, rice_score='10.8')
+        self._write_feature(fid='F002', **inputs, rice_score='10.83')  # hand rounding is not a mismatch
+        out, _, code = run_cli(['doctor', '--full'], env_extra=self.env)
+        self.assertEqual(code, 0, f'a matching score must pass; out={out!r}')
+        self._write_feature(fid='F003', **inputs, rice_score='1080')
+        out, _, code = run_cli(['doctor', '--full'], env_extra=self.env)
+        self.assertEqual(code, 1, f'a score 100 times its inputs must fail; out={out!r}')
+        self.assertIn('rice_score 1080 does not match its inputs, which give 10.8', out)
+        self.assertIn('F003-doctor.md', out)
+        self.assertNotIn('F001-doctor.md', out)
+
     def test_doctor_accepts_empty_epic_as_the_no_epic_state(self):
         """`epic: ""` is the template default and the backlog's "(no epic)" group, not a defect."""
         self._write_feature(epic='""')
@@ -1305,7 +1319,7 @@ class TestShipyardDataDoctor(unittest.TestCase):
         out, _, code = run_cli(['doctor', '--full'], env_extra=self.env)
         self.assertEqual(code, 0, f'clean full doctor should pass; out={out!r}')
         first = self._watermark()
-        self.assertEqual(first['schemaVersion'], 1)
+        self.assertEqual(first['schemaVersion'], 2)
         self._write_feature(fid='F002', status='cancelled')
         out, _, code = run_cli(['doctor', '--full'], env_extra=self.env)
         self.assertEqual(code, 1, f'dirty doctor should fail; out={out!r}')
