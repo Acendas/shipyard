@@ -251,7 +251,7 @@ export async function main(dataDir, args) {
     say(`milestone run: ${s.kind === "build" ? "build" : `tests (${s.tier})`} → shipyard-logcap run ${name}\n`);
     const r = await runOne(cwd, name, s, o.json);
     const meta = logPath ? readRunMeta(logPath) : null;
-    const rec = { name, tier: s.tier, command: s.command, exit: r.code, seconds: r.seconds, capture: logPath, reused: meta?.reused === true };
+    const rec = { name, tier: s.tier, command: s.command, exit: r.code, seconds: r.seconds, capture: logPath, reused: meta?.reused === true, ...(meta?.not_proved ? { not_proved: meta.not_proved } : {}) };
     if (s.kind === "build") results.build = rec; else results.tests.push(rec);
     // 75 is "queued / still running" only when logcap says the command did not finish; a test tool that itself
     // exits 75 (EX_TEMPFAIL) ran and failed, and "run again" would loop on it forever.
@@ -277,13 +277,16 @@ export async function main(dataDir, args) {
   const exit = { green: 0, red: 1, queued: QUEUED, runner_down: RUNNER_DOWN }[outcome];
   const testsExit = results.tests.length ? (results.tests.find((t) => t.exit !== 0)?.exit ?? 0) : null;
   const reused = results.tests.length > 0 && results.tests.every((t) => t.reused);
+  // A green run the proof ledger refused (a tracked file changed) is green here but releases no story
+  // held for its milestone, which reads only the ledger's events (issue #39): say so and why.
+  const notProved = outcome === "green" ? results.tests.find((t) => t.not_proved) : null;
   logEvent(dataDir, RUN_EVENT, {
     sprint, label, wave: o.wave, sprint_end: o.sprintEnd, only: o.only, failed_only: o.failedOnly || undefined,
     result: outcome, exit,
     build_exit: results.build?.exit, build_seconds: results.build?.seconds, build_capture: results.build?.name, build_capture_path: results.build?.capture,
     tests_exit: testsExit ?? undefined, tests_seconds: results.tests.length ? results.tests.reduce((a, t) => a + t.seconds, 0) : undefined,
     tests_capture: results.tests.map((t) => t.name).join(",") || undefined, tests_capture_path: results.tests[0]?.capture,
-    reused, exit_file: exitFile, journeys: p.journeys,
+    reused, exit_file: exitFile, journeys: p.journeys, ...(notProved ? { not_proved: notProved.not_proved } : {}),
   });
 
   // Run again: the same verb; after a green build only the tests are left.
@@ -295,6 +298,7 @@ export async function main(dataDir, args) {
     process.stdout.write(JSON.stringify({ result: outcome, exit, label, exit_file: exitFile, build: results.build, tests: results.tests.length ? results.tests : null, reused, map, again: exit === QUEUED || exit === RUNNER_DOWN ? again : null }) + "\n");
   } else if (outcome === "green") {
     say(`MILESTONE GREEN · ${label}${results.build ? ` · build ${results.build.seconds} s` : ""}${results.tests.length ? ` · tests ${reused ? "proven earlier, not run again" : `${results.tests.reduce((a, t) => a + t.seconds, 0)} s`}` : ""}\n`);
+    if (notProved) say(`  NOT RECORDED AS PROOF: ${notProved.name}: ${notProved.not_proved}\n  A story held for this milestone stays held (story-review check) until a green run is recorded: commit or restore the changed files, then run again: shipyard-data milestone run ${o.wave !== null ? `--wave ${o.wave}` : "--sprint-end"} --only tests\n`);
   } else if (outcome === "queued") {
     say(`MILESTONE NOT FINISHED · ${redStep.name} is queued at the build gate or still running on the runner. This is not a failure. Run again: ${again}\n`);
   } else if (outcome === "runner_down") {
