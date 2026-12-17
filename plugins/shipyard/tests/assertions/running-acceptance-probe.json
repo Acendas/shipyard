@@ -63,5 +63,17 @@
     "name": "no_dead_reference_links",
     "type": "not_contains",
     "pattern": "references/(refactor-loop|context-pressure|live-capture|test-delegation|tdd-cycle|operational-tasks|research-tasks)\\.md"
+  },
+  {
+    "name": "auto_user_flow_probe_exit0_empty_is_pass",
+    "type": "contains",
+    "pattern": "\\*\\*Exit 0 with empty output\\*\\* — for a feature.s `user_flow_probe` of `kind: auto`, \\*\\*PASS\\*\\*: its exit code is the verdict",
+    "why": "issue 40: exit 0 with empty output had no verdict; the story template makes the exit code an auto probe's verdict"
+  },
+  {
+    "name": "other_probe_exit0_empty_is_error",
+    "type": "contains",
+    "pattern": "For any other probe, \\*\\*ERROR\\*\\* `reason=empty_output`",
+    "why": "issue 40"
   }
 ]
