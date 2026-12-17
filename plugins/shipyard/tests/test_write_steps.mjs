@@ -226,6 +226,21 @@ test("revise-steps: change, add and drop in one patch; waves re-derived; story l
   assert.deepEqual(ps.problems.filter((p) => /no step file|order:|late:/.test(p)), []);
 }));
 
+test("revise-steps: notes that carry their own ## Test Strategy replace the old one; no copy is kept (#19)", () => withFixture((f) => {
+  f.story("S001");
+  const notes = (n) => `Fix in src/money.ts.\n\n### Implementation Context\n\nv${n}\n\n## Test Strategy\n\nVersion ${n}: ${n + 1} tests.`;
+  assert.equal(f.ws({ goal: "g", steps: [{ key: "a", story: "S001", title: "Money", kind: "feature", effort: "S", touches: ["src/money.ts"], what: "w", notes: notes(1) }] }).code, 0);
+  for (const n of [2, 3]) { const r = f.rs({ steps: [{ id: "P001", notes: notes(n) }] }); assert.equal(r.code, 0, r.err); }
+  let t = f.stepText("P001");
+  assert.equal(t.match(/^## Test Strategy$/gm).length, 1);
+  assert.match(t, /## Technical Notes\n\nFix in src\/money\.ts\.\n\n### Implementation Context\n\nv3\n\n## Test Strategy\n\nVersion 3: 4 tests\.\n$/);
+  // a change to What alone keeps the notes and their Test Strategy whole
+  assert.equal(f.rs({ steps: [{ id: "P001", what: "new what" }] }).code, 0);
+  t = f.stepText("P001");
+  assert.match(t, /## What\n\nnew what\n\n## Acceptance Criteria\n/);
+  assert.match(t, /## Test Strategy\n\nVersion 3: 4 tests\.\n$/);
+}));
+
 test("revise-steps refuses a started step and a drop something still waits for, and writes nothing", () => withFixture((f) => {
   f.story("S001"); f.story("S002");
   assert.equal(f.ws(TWO_STORIES).code, 0);

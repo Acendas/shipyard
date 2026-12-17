@@ -639,6 +639,9 @@ function segments(block) {
   return out;
 }
 
+/** The `##` sections `renderStep` writes; nothing else ends one of them. */
+const STEP_SECTION_RE = /^##\s+(What|Acceptance Criteria|Technical Notes)\s*$/i;
+
 /** One step file with the given fields replaced (null removes); every other line kept. */
 function reviseText(text, fields, { title, what, notes }) {
   const m = text.match(FM_RE);
@@ -658,8 +661,10 @@ function reviseText(text, fields, { title, what, notes }) {
     const at = lines.findIndex((l) => new RegExp(`^##\\s+${heading}\\s*$`, "i").test(l));
     const sec = section(content) ? ["", section(content).replace(/\n$/, ""), ""] : [""];
     if (at === -1) return `${b.replace(/\n*$/, "\n")}\n## ${heading}\n${sec.join("\n")}\n`;
+    // A section ends at the title or at the next of the step file's own sections. Text may hold
+    // `##` headings of its own (the notes template carries `## Test Strategy`), and those belong to it.
     let end = at + 1;
-    while (end < lines.length && !/^#{1,2}\s/.test(lines[end])) end++;
+    while (end < lines.length && !/^#\s/.test(lines[end]) && !STEP_SECTION_RE.test(lines[end])) end++;
     lines.splice(at + 1, end - at - 1, ...sec);
     return lines.join("\n");
   };
