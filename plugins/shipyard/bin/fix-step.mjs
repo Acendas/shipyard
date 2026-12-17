@@ -43,7 +43,7 @@
  * verbs of this change (fix-step, numbers, branch).
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as WS from "./write-steps.mjs";
@@ -146,6 +146,38 @@ function storySteps(text) {
 
 const touchesOf = (f) => parseFrontmatterList(f?.block ?? "", "touches").items.map((t) => t.replace(/\\/g, "/").replace(/^\.\//, ""));
 const storyOf = (f) => clean(f?.fm?.story || f?.fm?.feature);
+
+/**
+ * `touches:` are written relative to the project's folder; a reviewer's return may name a file by
+ * its absolute path (#20), and an absolute entry matches no path git prints. The mapper makes an
+ * absolute entry inside the project folder (or its repository) relative, and keeps one outside both
+ * as written, with `outside: true` so the caller can name it. Relative entries only lose `./`.
+ */
+export function touchesMapper(dataDir) {
+  const norm = (p) => String(p).replace(/\\/g, "/").replace(/\/+$/, "");
+  const real = (p) => { try { return norm(realpathSync(p)); } catch { return null; } };
+  const project = norm((readIf(join(dataDir, ".project-root")) ?? "").trim());
+  let ctx = {};
+  try { ctx = pathContext(dataDir) ?? {}; } catch { ctx = {}; }
+  const prefix = ctx.prefix ? `${norm(ctx.prefix)}/` : "";
+  const folders = [...new Set([project, project && real(project)].filter(Boolean))];
+  const repos = [...new Set([ctx.root, ...(ctx.roots ?? [])].filter(Boolean).flatMap((r) => [norm(r), real(r)]).filter(Boolean))];
+  const isAbs = (p) => p.startsWith("/") || /^[A-Za-z]:\//.test(p);
+  const under = (p, dir) => (p.startsWith(`${dir}/`) ? p.slice(dir.length + 1) : null);
+  const relOf = (p) => {
+    for (const f of folders) { const r = under(p, f); if (r) return r; }
+    for (const root of repos) { const r = under(p, root); if (r) return prefix && r.startsWith(prefix) ? r.slice(prefix.length) : r; }
+    return null;
+  };
+  return (entry) => {
+    const t = String(entry).trim().replace(/\\/g, "/").replace(/^\.\//, "");
+    const hash = t.indexOf("#");
+    const path = hash === -1 ? t : t.slice(0, hash), part = hash === -1 ? "" : t.slice(hash);
+    if (!isAbs(path)) return { entry: t, outside: false };
+    const rel = relOf(path) ?? (real(path) ? relOf(real(path)) : null);
+    return rel ? { entry: `${rel}${part}`, outside: false } : { entry: t, outside: true };
+  };
+}
 
 // ---------------------------------------------------------------- input
 
@@ -433,6 +465,14 @@ export function fixStepAdd(dataDir, o, { out = (s) => process.stdout.write(s) } 
   const problems = [];
   const raws = readInput(dataDir, o);
   const fixes = raws.map((r, i) => checkFix(r, i, raws.length > 1 ? `fixes[${i}]` : "fix", problems)).filter(Boolean);
+  const rel = touchesMapper(dataDir);
+  const outsideNotes = [];
+  for (const f of fixes) {
+    const m = f.touches.map(rel);
+    f.touches = [...new Set(m.map((x) => x.entry))];
+    const away = m.filter((x) => x.outside).map((x) => x.entry);
+    if (away.length) outsideNotes.push(`note: fix "${f.title}": ${away.join(", ")} ${away.length === 1 ? "is" : "are"} outside the project folder: \`touches:\` name the project's files, so no overlap or outside-touches check can match ${away.length === 1 ? "it" : "them"}`);
+  }
   const recs = stepFiles(dataDir);
   const inSprint = new Set(sprintStoryIds(sprint.text));
   const waves = parseWaves(sprint.text);
@@ -483,6 +523,7 @@ export function fixStepAdd(dataDir, o, { out = (s) => process.stdout.write(s) } 
   const result = {
     ok: true, dry_run: Boolean(o["dry-run"]), sprint: sprint.id,
     steps: fixes.map((f, i) => ({ id: o["dry-run"] ? null : ids[i], story: f.story, title: f.title, from: f.from, finding: f.finding || null, wave: placed[i].wave, new_wave: placed[i].new_wave, milestone_wave: marks.has(placed[i].wave), cross_story: f.cross, cross_with: f.crossWith ?? null })),
+    ...(outsideNotes.length ? { notes: outsideNotes } : {}),
   };
   if (!o["dry-run"]) {
     const writes = fixes.map((f, i) => ({ path: join(dataDir, "spec", "steps", `${ids[i]}-${slug(f.title)}.md`), text: renderFix(withIds(f), ids[i], created).text }));
@@ -509,6 +550,7 @@ export function fixStepAdd(dataDir, o, { out = (s) => process.stdout.write(s) } 
   if (result.dry_run) L.push("dry run: nothing written, no id allocated");
   for (const s of result.steps) L.push(`${s.id ?? "(no id yet)"}  ${s.story}  wave ${s.wave}${s.milestone_wave ? " (milestone: its build and tests run, so the story's review can follow)" : s.new_wave ? " (new, fix steps only)" : ""}${s.cross_story ? `  crosses stories${s.cross_with ? ` (${s.cross_with.join(", ")})` : ""}` : ""}  ${s.title}`);
   L.push(...probeWarnings(dataDir, fixes, result.steps));
+  L.push(...outsideNotes);
   if (result.budget) L.push(result.budget);
   for (const f of result.story_lists_failed ?? []) L.push(`not done, run it: ${f}`);
   if (!result.dry_run) L.push(`next: shipyard-data sprint check, then dispatch ${result.steps.map((s) => `${s.id} as ${builderName(s)}`).join(", ")} when its wave opens`);

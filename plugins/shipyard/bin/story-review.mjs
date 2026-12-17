@@ -74,7 +74,7 @@ import { mkdirSync } from "node:fs";
 import { stepKind } from "./rubric.mjs";
 import { isTestFile } from "./test-files.mjs";
 import { doneCounts, doneRules, runDoneList } from "./done-list.mjs";
-import { outsideFixWork, outsideLine } from "./fix-step.mjs";
+import { outsideFixWork, outsideLine, touchesMapper } from "./fix-step.mjs";
 import { mutationLine, mutationRunning, mutationShown, readMutation, readMutationState, survivorLine, unresolved, waitCode, waitLine } from "./mutation-record.mjs";
 
 export const LEDGER_BASENAME = ".story-reviews.json";
@@ -824,7 +824,9 @@ export async function main(dataDir, args = []) {
     const batchTidy = readBatchTidy(dataDir);
     const defects = batchTidy ? found.filter((f) => f.finding_class !== "tidy") : found;
     const tidy = batchTidy ? found.filter((f) => f.finding_class === "tidy") : [];
+    const rel = touchesMapper(dataDir);
     const write = (fixes, tail = "") => {
+      for (const x of fixes) x.touches = [...new Set(x.touches.map((t) => rel(t).entry))];
       const text = JSON.stringify({ fixes }, null, 2) + "\n";
       if (o.out) { atomicWrite(o.out, text); process.stdout.write(`${fixes.length} fix step${fixes.length === 1 ? "" : "s"} for ${fixes.reduce((n, x) => n + x.finding.split(",").length, 0)} finding${found.length === 1 ? "" : "s"} written to ${o.out}; next: shipyard-data sprint fix-step add --input ${o.out}\n${tail}`); }
       else process.stdout.write(text + tail);
