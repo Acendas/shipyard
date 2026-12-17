@@ -1,7 +1,7 @@
 /** fixG: fix steps are never written twice, depend only on planned steps, and tidy has its own count. Run: node --test tests/test_fixG_fix_step.mjs */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rmSync, writeFileSync, readFileSync } from "node:fs";
+import { readdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixture, RET } from "./fixG_fixture.mjs";
 
@@ -107,5 +107,31 @@ test("(j) the probe hint can be pasted: no double quotes inside double quotes", 
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /--probe '\.\/gradlew test --tests "\*Band\*"'/);
     assert.doesNotMatch(r.stdout, /--probe "[^"]*"\*Band/);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+});
+
+test("#20 an absolute path inside the project becomes relative in `fixes` and `fix-step add`; the overlap check then sees it", () => {
+  const f = fixture();
+  try {
+    let r = f.cli("story-review", "record", "S001", "--verdict", "changes", "--code", "FINDINGS", "--returns", f.ret("r1.md", RET(["src/a.ts"], [["[bugs][confidence:90]", join(f.repo, "src/a.ts"), 4, "off by one", ["  kind: defect"]]])));
+    assert.equal(r.status, 0, r.stderr);
+    const out1 = join(f.base, "fx1.json");
+    r = f.cli("story-review", "fixes", "S001", "--probe", "npm test", "--out", out1);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(JSON.parse(readFileSync(out1, "utf8")).fixes[0].touches, ["src/a.ts"]);
+    // one step names src/a.ts; a second names it by absolute path: one file, so not one wave
+    r = f.cli("sprint", "fix-step", "add", "--story", "S001", "--title", "fix a", "--from", "review", "--touches", "src/a.ts", "--probe", "npm test", "--json");
+    assert.equal(r.status, 0, r.stderr);
+    const w1 = JSON.parse(r.stdout).steps[0].wave;
+    r = f.cli("sprint", "fix-step", "add", "--story", "S001", "--title", "fix a again", "--from", "review", "--touches", join(f.repo, "src/a.ts"), "--probe", "npm test", "--json");
+    assert.equal(r.status, 0, r.stderr);
+    const s2 = JSON.parse(r.stdout).steps[0];
+    assert.ok(s2.wave > w1, `same file, later wave (got ${s2.wave} after ${w1})`);
+    const p = readFileSync(join(f.d, "spec/steps", readdirSync(join(f.d, "spec/steps")).find((n) => n.startsWith(`${s2.id}-`))), "utf8");
+    assert.match(p, /touches: \["src\/a\.ts"\]/);
+    // a path outside the project is kept as written, and named
+    r = f.cli("sprint", "fix-step", "add", "--story", "S001", "--title", "fix the step file", "--from", "review", "--touches", join(f.d, "spec/steps/P001-x.md"), "--probe", "npm test", "--dry-run");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /P001-x\.md is outside the project folder/);
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
