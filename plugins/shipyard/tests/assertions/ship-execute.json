@@ -5714,5 +5714,19 @@
     "pattern": "default\\ 6,\\ 0\\ off",
     "target": "ref:pipeline-wave.md",
     "why": "fixE: mutation is off by default and experimental until a clean run on a real project; the skill must not tell the session to run it when the project did not turn it on"
+  },
+  {
+    "name": "sprint_full_tests_second_run_no_reuse_flag",
+    "type": "not_contains",
+    "pattern": "run each tier with `--reuse`",
+    "target": "ref:pipeline-sprint-complete.md",
+    "why": "#27: milestone run has no --reuse flag (it exits 2 on it) and already passes --reuse to logcap for each test tier; item 0a must name the command as it runs"
+  },
+  {
+    "name": "sprint_full_tests_second_run_names_milestone_command",
+    "type": "contains",
+    "pattern": "once more: run `shipyard-data milestone run --sprint-end --only tests` again \\(it takes no `--reuse`",
+    "target": "ref:pipeline-sprint-complete.md",
+    "why": "#27: the second sprint_full_tests run is the milestone verb as it runs, with no flag it refuses"
   }
 ]
