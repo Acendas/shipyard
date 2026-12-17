@@ -175,20 +175,28 @@ export function planScore(dataDir, opts = {}) {
       floor = open === undefined ? order.length + 1 : rank.get(open);
     } catch { floor = 1; }
   }
+  // #26: a wave already dispatched was built as planned: its steps cannot move, so neither their order
+  // nor their place is judged. A step of an open wave can go no earlier than the first open wave, nor
+  // than the wave after the last wave its dependencies are in (they may be built already).
+  const sent = (w) => rank.get(w) < floor;
   for (const [id, w] of waveOf) {
-    const r = rank.get(w), e = Math.max(earliest.get(id), r >= floor ? floor : 1);
+    if (sent(w)) continue;
+    const r = rank.get(w);
+    const after = floor > 1 ? Math.max(0, ...deps(id).map((d) => rank.get(waveOf.get(d)))) : 0;
+    const e = floor > 1 ? Math.max(floor, after + 1) : earliest.get(id);
     for (const d of deps(id)) if (rank.get(waveOf.get(d)) >= r) orderBad.push({ id, dep: d, wave: w });
-    if (r > e && recs.get(id)?.needs_person !== "after") late.push({ id, wave: w, earliest: order[e - 1] ?? order[order.length - 1] });
+    if (r > e && recs.get(id)?.needs_person !== "after") late.push({ id, wave: w, earliest: order[e - 1] ?? order[order.length - 1], by: floor > 1 ? (after ? order[after - 1] : null) : order[earliest.get(id) - 2] });
   }
   for (const o of orderBad) problems.push(`order: ${o.id} (wave ${o.wave}) depends on ${o.dep}, which is in wave ${waveOf.get(o.dep)}: a step waits for an earlier wave, never its own or a later one`);
   for (const l of late) {
     const held = deps(l.id);
-    problems.push(`late: ${l.id} is in wave ${l.wave} but ${held.length ? `the steps it waits for (${held.join(", ")}) finish by wave ${order[earliest.get(l.id) - 2]}` : "it waits for nothing in this sprint"}: move it to wave ${l.earliest}, or add the step it really waits for to its \`dependencies:\``);
+    problems.push(`late: ${l.id} is in wave ${l.wave} but ${held.length ? `the steps it waits for (${held.join(", ")}) finish by wave ${l.by}` : "it waits for nothing in this sprint"}: move it to wave ${l.earliest}, or add the step it really waits for to its \`dependencies:\``);
   }
 
   // steps of one wave must not change the same file
   const overlaps = [], undeclared = [];
   for (const w of waves) {
+    if (sent(w.wave)) continue;
     const here = w.steps.map((id) => recs.get(id)).filter(Boolean);
     if (here.length > cap) problems.push(`too wide: wave ${w.wave} has ${here.length} steps and at most ${cap} agents may be alive at once (execution.max_agents): split it`);
     if (here.length < 2) continue;
@@ -224,7 +232,8 @@ export function planScore(dataDir, opts = {}) {
   const recommended = widest >= 2 ? "task" : "solo";
   let isolation = "worktree";
   try { isolation = readExecutionIsolation(dataDir); } catch { /* default */ }
-  if (mode === "solo" && widest >= 2 && isolation !== "none") problems.push(`solo: execution_mode is solo, which builds one step at a time, but a wave has ${widest} steps that can run together: \`shipyard-data sprint set execution_mode task\` (solo is for a plan with one step per wave, or a project set to \`execution.isolation: none\`)`);
+  const openWidest = Math.max(0, ...waves.filter((w) => !sent(w.wave)).map((w) => w.steps.length));
+  if (mode === "solo" && openWidest >= 2 && isolation !== "none") problems.push(`solo: execution_mode is solo, which builds one step at a time, but a wave has ${openWidest} steps that can run together: \`shipyard-data sprint set execution_mode task\` (solo is for a plan with one step per wave, or a project set to \`execution.isolation: none\`)`);
 
   // the longest chain of steps that must run one after another (heaviest by size when lengths tie)
   const depth = Math.max(...[...earliest.values()]);

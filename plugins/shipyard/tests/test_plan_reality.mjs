@@ -234,3 +234,20 @@ test("late: a step added to a started sprint after the dispatched waves is not l
   rmSync(join(f.d, "sprints/current/EXECUTE-CURSOR.md"));
   assert.equal(lines(planScore(f.d).problems, "late:").length, 1, "before the sprint starts it belongs in wave 1");
 }));
+
+test("#26 a started sprint: dispatched waves are not judged; late: names the wave its dependency is in and a wave after it", () => withFixture({ projectRoot: "/nonexistent" }, (f) => {
+  for (const id of ["P001", "P002", "P003", "P004", "P005", "P006"]) f.step(id);
+  f.step("P007", { deps: ["P006"] });
+  f.sprint([["P001"], ["P002", "P003", "P004", "P005"], ["P006"], ["P007"]], { started: true });
+  writeFileSync(join(f.d, "sprints/current/SPRINT.md"), readFileSync(join(f.d, "sprints/current/SPRINT.md"), "utf8").replace("execution_mode: task", "execution_mode: solo"));
+  writeFileSync(join(f.d, "sprints/current/EXECUTE-CURSOR.md"), "---\nstage: wave_2_build\n---\n");
+  const s = planScore(f.d);
+  assert.deepEqual(lines(s.problems, "late:"), [], "P002..P005 were built in wave 2; P007 waits for P006 in wave 3");
+  assert.deepEqual(lines(s.problems, "solo:"), [], "the wide wave was dispatched");
+  // a step of an open wave placed after where it could go: named with its dependency's real wave
+  f.step("P008", { deps: ["P001"] });
+  f.sprint([["P001"], ["P002", "P003", "P004", "P005"], ["P006"], ["P007"], ["P008"]], { started: true });
+  const late = lines(planScore(f.d).problems, "late:");
+  assert.equal(late.length, 1, late.join("\n"));
+  assert.match(late[0], /^late: P008 is in wave 5 but the steps it waits for \(P001\) finish by wave 1: move it to wave 3,/);
+}));

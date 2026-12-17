@@ -95,3 +95,18 @@ test("a step with no probe, or a step that is not a feature, is not this check's
     assert.ok(!existsSync(join(f.d, "sprints/current", RECORD_BASENAME)));
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
+
+test("#26 a done step's probe is not run and not judged: it passes because the step was built", () => {
+  const f = fixture();
+  try {
+    f.step("P001", "test -f done.txt"); f.step("P002", "test -f new-feature.txt");
+    const p = join(f.d, "spec/steps", "P001-x.md");
+    writeFileSync(p, readFileSync(p, "utf8").replace("status: approved", "status: done"));
+    f.sprint(["P001", "P002"]);
+    const r = run(f, "sprint", "probes-at-base");
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /probes on today's code: 1 of 1 fail first/);
+    assert.doesNotMatch(r.stdout, /P001/);
+    assert.deepEqual(probeProblems(f.d), []);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+});

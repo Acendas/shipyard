@@ -36,7 +36,7 @@ export const probeHash = (cmd) => createHash("sha256").update(String(cmd).trim()
 export { readStepProbe } from "./step-probe.mjs";
 import { readStepProbe } from "./step-probe.mjs";
 
-/** The feature steps of the plan that carry a probe. */
+/** The feature steps of the plan that carry a probe and are not done. */
 export function planProbes(dataDir, opts = {}) {
   const path = planFile(dataDir, opts);
   const text = readIf(path);
@@ -53,6 +53,8 @@ export function planProbes(dataDir, opts = {}) {
       if (!body) continue;
       const fm = parseFrontmatter(body);
       if (String(fm.kind || "feature").trim() !== "feature") continue;
+      // #26: a done step's probe passes because the step was built; it no longer says anything about today's code.
+      if (String(fm.status ?? "").replace(/^["']|["']$/g, "").trim() === "done") continue;
       const probe = readStepProbe(body);
       if (!probe) continue;
       steps.push({ id, probe, hash: probeHash(probe), allowed_pass: String(fm.probe_passes_at_base ?? "").replace(/^["']|["']$/g, "").trim() });
