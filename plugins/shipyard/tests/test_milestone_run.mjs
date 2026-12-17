@@ -301,3 +301,29 @@ test("a test tool's own exit 75 is red, never queued", () => {
     assert.equal(p.events("milestone_run").pop().result, "red");
   } finally { p.cleanup(); }
 });
+
+test("issue 39: a green run with a changed tracked file says it was not recorded as proof, and why", () => {
+  const p = project({ build: false });
+  try {
+    writeFileSync(join(p.repo, "src", "cart.ts"), "export const total = 2; // edited, not committed\n");
+    // logcap alone: green, but the refusal is printed and logged, never silent
+    const l = spawnSync("node", [join(BIN, "shipyard-logcap.mjs"), "run", "dirty-run", "--", "sh", "-c", "echo ok"], { cwd: p.repo, env: p.env, encoding: "utf8" });
+    assert.equal(l.status, 0, l.stderr);
+    assert.match(l.stderr, /logcap: passed, but not recorded as proof: a tracked file is changed \(src\/cart\.ts\)/);
+    assert.equal(p.events("verification_recorded").length, 0);
+    assert.match(p.events("verification_not_recorded").pop()?.reason ?? "", /src\/cart\.ts/);
+    // milestone run: still green (the tests passed), but it says the run releases no held story
+    const r = p.data("milestone", "run", "--sprint-end", "--only", "tests");
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.match(r.out, /MILESTONE GREEN/);
+    assert.match(r.out, /NOT RECORDED AS PROOF: SPRINT-tests-1: a tracked file is changed \(src\/cart\.ts\)/);
+    assert.match(r.out, /stays held/);
+    assert.match(p.events("milestone_run").pop().not_proved ?? "", /src\/cart\.ts/);
+    // committed: the same run is a proof, and nothing is said
+    spawnSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qam", "edit"], { cwd: p.repo });
+    const g = p.data("milestone", "run", "--sprint-end", "--only", "tests");
+    assert.equal(g.code, 0, g.out + g.err);
+    assert.doesNotMatch(g.out + g.err, /not recorded as proof|NOT RECORDED AS PROOF/i);
+    assert.ok(p.events("verification_recorded").length > 0);
+  } finally { p.cleanup(); }
+});

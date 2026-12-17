@@ -124,8 +124,31 @@ function deferredFixture({ foundation = false } = {}) {
     tick(30, "sprint_full_tests", "sprint_code_review"));
   const green = () => fullSuite(0);
   const red = () => fullSuite(1);
-  return { base, d, green, red };
+  /** Issue #39: the suite passed, but the proof ledger refused it (a tracked file changed), as logcap records it. */
+  const unproved = () => append(
+    tick(50, "sprint_full_build", "sprint_full_tests") +
+    event(40, "command_run", { name: "SPRINT-tests-3", exit: 0, seconds: 3, command: "npm test" }) +
+    event(39, "verification_not_recorded", { name: "SPRINT-tests-3", command: "npm test", reason: "a tracked file is changed (CHANGELOG.md) — refusing to record" }) +
+    tick(30, "sprint_full_tests", "sprint_code_review"));
+  return { base, d, green, red, unproved };
 }
+
+test("issue 39: check names why a story is held when its green run was not recorded as proof", () => {
+  const { base, d, unproved, green } = deferredFixture();
+  try {
+    let r = run(d, "check");
+    assert.match(r.stdout, /S001: [^\n]*\(held until the next milestone\)/, "nothing ran yet: held, with no reason to give");
+    unproved();
+    r = run(d, "check");
+    assert.match(r.stdout, /S001: [^\n]*held until the next milestone; SPRINT-tests-3 passed but was not recorded as proof: a tracked file is changed \(CHANGELOG\.md\)/, r.stdout);
+    assert.equal(JSON.parse(run(d, "check", "--json").stdout).stories.find((s) => s.story === "S001").held_why.includes("CHANGELOG.md"), true);
+    green();
+    r = run(d, "check");
+    assert.doesNotMatch(r.stdout, /not recorded as proof/, "a recorded green run after it: the reason is gone with the hold");
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
 
 test("record is refused while a deferred story's code has not been built and tested, and accepted after the milestone is green", () => {
   const { base, d, green } = deferredFixture();

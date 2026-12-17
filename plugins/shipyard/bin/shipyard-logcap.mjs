@@ -537,15 +537,23 @@ async function reuseEarlierProof(opts, text, logPath) {
 }
 
 /** After a green run: record it as proof of this command on this code (the ledger decides whether it can be one). */
-async function recordProof(text, logPath, cmdArgs) {
-  // Returns true when the ledger took it. Only a real `sh -c <script>` argv hands the ledger a script to split
+async function recordProof(name, text, logPath, cmdArgs) {
+  // Returns `{ recorded, reason }`. Only a real `sh -c <script>` argv hands the ledger a script to split
   // into `&&` parts (review 412 #1): a plain argv holding the word `&&` ran one program with it as an argument.
+  // A refusal with a reason (a tracked file changed) is logged, so the run that was not a proof is on record.
   try {
     const dataDir = getDataDir({ silent: true });
-    if (!dataDir || !existsSync(dataDir)) return false;
-    const { recordByCommand } = await import("./verify-ledger.mjs");
-    return recordByCommand(dataDir, { command: text, capturePath: logPath, script: shellScriptOf(cmdArgs) });
-  } catch { return false; }
+    if (!dataDir || !existsSync(dataDir)) return { recorded: false, reason: null };
+    const { proveByCommand } = await import("./verify-ledger.mjs");
+    const r = proveByCommand(dataDir, { command: text, capturePath: logPath, script: shellScriptOf(cmdArgs) });
+    if (!r.recorded && r.reason) {
+      try {
+        const { logEvent } = await import("./_hook_lib.mjs");
+        logEvent(dataDir, "verification_not_recorded", { name, command: text.slice(0, 160), reason: r.reason.slice(0, 300) });
+      } catch { /* best effort */ }
+    }
+    return r;
+  } catch { return { recorded: false, reason: null }; }
 }
 
 /**
@@ -1083,8 +1091,14 @@ async function cmdRun(args) {
   const done = { ...meta, exit: exitCode, ...(durationElapsed ? { cut_by_duration: true } : {}) };
   writeRunMeta(logPath, done);
   await recordRun(opts.name, exitCode, startedAt, proofText);
-  if (exitCode === 0 && !durationElapsed && (await recordProof(proofText, logPath, cmdArgs))) {
-    writeRunMeta(logPath, { ...done, proved: proofText });
+  if (exitCode === 0 && !durationElapsed) {
+    const proof = await recordProof(opts.name, proofText, logPath, cmdArgs);
+    if (proof.recorded) writeRunMeta(logPath, { ...done, proved: proofText });
+    else if (proof.reason) {
+      // Issue #39: a green run the ledger refused looked exactly like one it took.
+      writeRunMeta(logPath, { ...done, not_proved: proof.reason });
+      process.stderr.write(`logcap: passed, but not recorded as proof: ${proof.reason}\n  A story held for its milestone stays held until a green run is recorded: commit or restore the changed files, then run again.\n`);
+    }
   }
 
   if (opts.keep !== null) {

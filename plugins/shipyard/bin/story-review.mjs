@@ -462,6 +462,20 @@ function nextMilestone(dataDir, info, story) {
   return "the sprint's full suite (sprint_full_tests), with a green test run on record";
 }
 
+/**
+ * Why the last green run released nothing (issue #39): the reason of the last
+ * `verification_not_recorded` (logcap: a green run the proof ledger refused,
+ * e.g. a tracked file changed) with no recorded green proof after it; else null.
+ */
+function unprovedGreen(events) {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if ((e.type === "verification_recorded" && Number(e.exit) === 0) || e.type === "verification_reused") return null;
+    if (e.type === "verification_not_recorded") return `${e.name ? `${e.name} ` : ""}passed but was not recorded as proof: ${e.reason ?? "refused by the proof ledger"}`;
+  }
+  return null;
+}
+
 /** Per-story status for the current sprint. Pure over inputs read from disk. */
 export function computeStoryReviewStatus(dataDir, { sprint = null } = {}) {
   const info = sprintInfo(dataDir);
@@ -481,7 +495,8 @@ export function computeStoryReviewStatus(dataDir, { sprint = null } = {}) {
     // be reviewed yet. It is owed a review, not missing one.
     const held = complete && !settled && !greenFor(dataDir, story);
     const rounds = roundsOf(ledger.stories[story]);
-    return { story, steps: mine.length, done: done.length, complete, verdict, settled, held, awaiting, ...(waits ? { waits } : {}), ...(overruled ? { overruled } : {}), ...(unconfirmed ? { unconfirmed } : {}), rounds: rounds.length, partial_sweep: rounds.filter((r) => r.coverage === "partial").map((r) => r.round), rounds_line: roundsLine(rounds) };
+    const heldWhy = held ? unprovedGreen(events) : null;
+    return { story, steps: mine.length, done: done.length, complete, verdict, settled, held, ...(heldWhy ? { held_why: heldWhy } : {}), awaiting, ...(waits ? { waits } : {}), ...(overruled ? { overruled } : {}), ...(unconfirmed ? { unconfirmed } : {}), rounds: rounds.length, partial_sweep: rounds.filter((r) => r.coverage === "partial").map((r) => r.round), rounds_line: roundsLine(rounds) };
   });
   return {
     sprint: sprintId,
@@ -744,7 +759,7 @@ export async function main(dataDir, args = []) {
     else {
       if (!r.sprint) process.stdout.write("no current sprint\n");
       for (const s of r.stories) {
-        const state = s.settled ? " (settled)" : s.held ? " (held until the next milestone)" : s.unconfirmed ? ` (the last approve confirmed nothing: ${s.waits ?? ""})` : s.awaiting ? ` (fixed by fix steps: waits for a confirming round on the fixed head${s.waits ? `: ${s.waits}` : ""})` : s.overruled ? " (approve overruled: the CLI counted defects; route them and disposition)" : s.verdict ? " (unsettled)" : "";
+        const state = s.settled ? " (settled)" : s.held ? ` (held until the next milestone${s.held_why ? `; ${s.held_why}` : ""})` : s.unconfirmed ? ` (the last approve confirmed nothing: ${s.waits ?? ""})` : s.awaiting ? ` (fixed by fix steps: waits for a confirming round on the fixed head${s.waits ? `: ${s.waits}` : ""})` : s.overruled ? " (approve overruled: the CLI counted defects; route them and disposition)" : s.verdict ? " (unsettled)" : "";
         process.stdout.write(`${s.story}: steps ${s.done}/${s.steps}${s.complete ? " complete" : ""}; review ${s.verdict ?? "none"}${state}${s.rounds_line ? `; ${s.rounds_line}` : ""}\n`);
       }
     }

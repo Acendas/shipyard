@@ -229,6 +229,15 @@ function gitPorcelainClean(cwd, scope = "") {
   }
 }
 
+/** The changed tracked files under `scope`, as `git status` names them (at most `max`); [] when unreadable. */
+function changedTrackedFiles(cwd, scope = "", max = 5) {
+  try {
+    const base = ["status", "--porcelain", "--untracked-files=no"];
+    const out = execFileSync("git", scope ? [...base, "--", scope] : base, { cwd, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], timeout: 10000, maxBuffer: 256 * 1024 * 1024 });
+    return out.split("\n").filter(Boolean).map((l) => l.slice(3)).slice(0, max);
+  } catch { return []; }
+}
+
 export const MAX_UNTRACKED_FILES = 5000;
 
 /**
@@ -434,11 +443,12 @@ export function recordVerification(dataDir, { key, command, exitCode, capturePat
     return { ok: false, code: 3, message: "verify record: git status --porcelain failed — refusing to record" };
   }
   if (!clean) {
+    const files = changedTrackedFiles(projectRoot, scope);
     return {
       ok: false,
       code: 3,
       message:
-        `verify record: a tracked file is changed${scope ? ` under ${scope}/` : ""} — refusing to record ` +
+        `verify record: a tracked file is changed${scope ? ` under ${scope}/` : ""}${files.length ? ` (${files.join(", ")})` : ""} — refusing to record ` +
         "(a dirty-tree recording could later be falsely reused as proof of a clean pass)",
     };
   }
@@ -523,11 +533,24 @@ export function checkVerification(dataDir, { key, command, ttlHours } = {}) {
  * another checkout (a builder's worktree), tracked files changed, no sprint
  * folder. Returns true when recorded.
  */
-export function recordByCommand(dataDir, { command, capturePath, script = null } = {}) {
+export function recordByCommand(dataDir, opts = {}) {
+  return proveByCommand(dataDir, opts).recorded;
+}
+
+/**
+ * `recordByCommand` with the reason it was not recorded: `{ recorded, reason }`.
+ * The reason is null where a run cannot be a proof by design (another
+ * checkout, no sprint folder); where the ledger refused it (a tracked file
+ * changed, too many untracked files) it says why, so logcap can say so: a
+ * green run that is not a proof releases no story held for its milestone
+ * (issue #39).
+ */
+export function proveByCommand(dataDir, { command, capturePath, script = null } = {}) {
   try {
-    if (!dataDir || !command || !capturePath || !inLedgerCheckout(dataDir)) return false;
-    if (!existsSync(join(dataDir, "sprints", "current"))) return false;
-    const ok = recordVerification(dataDir, { key: commandKey(command), command, exitCode: 0, capturePath }).ok === true;
+    if (!dataDir || !command || !capturePath || !inLedgerCheckout(dataDir)) return { recorded: false, reason: null };
+    if (!existsSync(join(dataDir, "sprints", "current"))) return { recorded: false, reason: null };
+    const r = recordVerification(dataDir, { key: commandKey(command), command, exitCode: 0, capturePath });
+    const ok = r.ok === true;
     // Each part of a plain `a && b && c` chain passed too (4.0): a step that
     // ran `make && make -k -j8 test && make ui-check` green has proven the
     // test tier on this code, and the next stage asks for exactly that part.
@@ -535,8 +558,8 @@ export function recordByCommand(dataDir, { command, capturePath, script = null }
     // is split: the joined text of a plain argv that holds the word `&&` ran
     // one program with `&&` as an argument and proves no part (review 412 #1).
     if (ok && script) for (const part of chainParts(script)) recordVerification(dataDir, { key: commandKey(part), command: part, exitCode: 0, capturePath });
-    return ok;
-  } catch { return false; }
+    return { recorded: ok, reason: ok ? null : String(r.message ?? "").replace(/^verify record: /, "") || null };
+  } catch { return { recorded: false, reason: null }; }
 }
 
 /**
