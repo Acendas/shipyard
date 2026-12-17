@@ -297,5 +297,12 @@
     "target": "plugin:agents/shipyard-code-reviewer.md",
     "pattern": "`tidy` is only for concern `patterns`",
     "why": "review of round B: tidy is an allow-list; a reviewer's kind: tidy on any other concern is read as a defect"
+  },
+  {
+    "name": "code_reviewer_reads_project_rubric_replacements",
+    "type": "contains",
+    "target": "agent:shipyard-code-reviewer",
+    "pattern": "<data_dir>/rubric\\.md[\\s\\S]*replaces that rule for this project: judge by the row's\\s+text",
+    "why": "#29: a project row with a built-in id replaces that rule for the builders (rubricFor); the code reviewer must judge by the same text, not the standards file's"
   }
 ]

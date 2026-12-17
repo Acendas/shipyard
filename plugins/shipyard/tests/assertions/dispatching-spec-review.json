@@ -284,5 +284,11 @@
     "target": "plugin:agents/shipyard-spec-reviewer.md",
     "pattern": "`kind: tidy` for items 4 and 5",
     "why": "review of round B: the tester's shape items are the only tidy spec findings; the CLI reads item: n"
+  },
+  {
+    "name": "over_built_names_rubric_replacement",
+    "type": "contains",
+    "pattern": "Only OVER-BUILT findings.*rubric add --kind <the rule's kind> --id <the rule's rb- id>.*--answer",
+    "why": "#29: where the owner's answer meets a rubric rule, the playbook names the verb that replaces the rule for the project"
   }
 ]
