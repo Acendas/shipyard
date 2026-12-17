@@ -59,6 +59,13 @@ test("proposeRules: a done rule's literal lies inside one code line of every sni
   assert.equal(p.done_rule, "absent:caplog\\.set_level\\(logging\\.WARNING\\)");
 });
 
+test("proposeRules: a done rule is checked against every snippet, past the first 20", () => {
+  const fs = Array.from({ length: 21 }, (_, i) => F(`src/f${i}.ts`, i + 1, `cites ticket ${i}`, "cites-ticket", i < 20 ? `// TICKET-${i} fix` : "x = 1"));
+  const p = proposeRules({ ledger: ledger([{ round: 1, findings_list: fs }]) })[0];
+  assert.equal(p.count, 21);
+  assert.equal(p.done_rule, null, "the 21st snippet does not hold the literal of the first 20");
+});
+
 function seeded() {
   const f = fixture();
   const led = ledger([{ round: 1, findings_list: [F("src/a.ts", 3, "comment cites TICKET-1", "comment-cites-ticket", "// TICKET-1"), F("src/b.ts", 9, "comment cites TICKET-2", "comment-cites-ticket", "// TICKET-2"), F("src/d.ts", 4, "comment cites TICKET-3", "comment-cites-ticket", "// TICKET-3")] }]);

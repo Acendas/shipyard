@@ -374,11 +374,11 @@ const snippetLines = (x) => String(x).split(/\r?\n|\s+\/\s+/).map((l) => l.trim(
 /**
  * The longest literal one line of every snippet holds (at least MIN_LITERAL characters, not only
  * spaces), or null. Every snippet must be given: a finding with none says nothing of its code.
- * Bounded: 20 snippets of 200 characters.
+ * Every snippet is checked, each cut at 200 characters: a literal only some snippets hold makes no rule.
  */
 function sharedLiteral(snips) {
   if (snips.length < 2 || snips.some((x) => !String(x ?? "").trim())) return null;
-  const s = snips.slice(0, 20).map((x) => snippetLines(String(x).slice(0, 200)));
+  const s = snips.map((x) => snippetLines(String(x).slice(0, 200)));
   const [a, ...rest] = [...s].sort((x, y) => Math.max(...x.map((l) => l.length)) - Math.max(...y.map((l) => l.length)));
   for (let len = Math.max(...a.map((l) => l.length)); len >= MIN_LITERAL; len--) {
     for (const line of a) for (let i = 0; i + len <= line.length; i++) {

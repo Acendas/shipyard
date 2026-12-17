@@ -730,7 +730,9 @@ export async function main(dataDir, args = []) {
       const evs = readSprintEvents(dataDir, sprintId);
       const aw = storySettled(evs, story, sprintId).awaiting ? awaitedRound(evs, story, sprintId, rounds) : null;
       const named = idsOf(o.ids);
-      if (aw?.defects?.some((id) => !named.includes(id))) part = { aw, left: aw.defects.filter((id) => !named.includes(id)) };
+      // A round whose defects are unknown (its findings did not parse) keeps waiting: the named ids may not be all of it.
+      if (aw && !Array.isArray(aw.defects)) part = { aw, left: ["the round's other findings, not known"] };
+      else if (aw?.defects?.some((id) => !named.includes(id))) part = { aw, left: aw.defects.filter((id) => !named.includes(id)) };
     }
     // Findings named by the owner's word stay named on their round, so a later disposition to fix
     // steps (which replaces the round's disposition) does not owe them again.
