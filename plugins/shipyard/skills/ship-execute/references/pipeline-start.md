@@ -31,7 +31,7 @@ Read SPRINT.md (wave structure — task IDs grouped by wave, critical path, exec
 2. **No paused cursor, but PROGRESS.md shows tasks done OR Step 0 salvaged work** → crash recovery. Resume from the current wave.
 3. **No paused cursor, no tasks done, Step 0 found no worktrees** → fresh start. Record the working branch: `git branch --show-current`, then `shipyard-data sprint set branch <current branch>` if not set.
 
-**Record sprint start time (idempotent):** if SPRINT.md `started_at` is null/absent, `shipyard-data sprint set started_at <ISO 8601>`. If already set, leave it — resuming a pause must never reset the clock.
+**Record sprint start time (idempotent):** if SPRINT.md `started_at` is null/absent, `shipyard-data sprint set started_at now` (the CLI stamps the time in UTC; never compose it yourself: a local time written with `Z` moves the start by the UTC offset). If already set, leave it — resuming a pause must never reset the clock.
 
 **Session budget (`execution.max_session_minutes`):** a separate clock from `started_at` (it uses CLI-owned `session_started_at`). It gates wave starts only. If `cursor advance` emits `session_budget_reached`, the run is paused, not failed: tell the user the budget stopped it before the next wave and that `shipyard-data cursor resume execute` starts a fresh clock. The clock keys on `CLAUDE_CODE_SESSION_ID`; a time gap never resets it, and any reset outside preflight is logged as `session_clock_reset`.
 

@@ -5728,5 +5728,25 @@
     "pattern": "once more: run `shipyard-data milestone run --sprint-end --only tests` again \\(it takes no `--reuse`",
     "target": "ref:pipeline-sprint-complete.md",
     "why": "#27: the second sprint_full_tests run is the milestone verb as it runs, with no flag it refuses"
+  },
+  {
+    "name": "sprint_start_time_stamped_by_cli",
+    "type": "contains",
+    "pattern": "shipyard-data sprint set started_at now",
+    "target": "ref:pipeline-start.md",
+    "why": "#30: the orchestrator composed started_at as $(date +%H:%M:%S)Z, a local time with a Z, and moved the sprint start by the UTC offset; the CLI stamps the time"
+  },
+  {
+    "name": "sprint_start_time_not_composed",
+    "type": "not_contains",
+    "pattern": "sprint set started_at <ISO",
+    "target": "ref:pipeline-start.md",
+    "why": "#30: a time the session writes itself can carry the wrong zone"
+  },
+  {
+    "name": "sprint_completed_time_stamped_by_cli",
+    "type": "contains",
+    "pattern": "shipyard-data sprint set completed_at now",
+    "why": "#30: completed_at is stamped by the CLI too, so the retro's duration is in one zone"
   }
 ]

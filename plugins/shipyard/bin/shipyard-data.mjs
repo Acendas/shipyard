@@ -2573,12 +2573,16 @@ const SPRINT_SETTABLE_KEYS = new Set([
  * `execution_mode` vocabulary (dispatch-shape rebuild, §4.6): `solo` / `task`
  * / `track` are current; `subagent` and `team` are accepted as aliases of
  * `task` and `track` respectively so SPRINT.md files written before this
- * rename keep working unchanged. This is the only key with value
- * validation today — the rest stay free-form per the original
- * keys-only-validation design; add here only if another key develops the
- * same drift risk.
+ * rename keep working unchanged. It and the two times (`started_at`,
+ * `completed_at`: `now` or an ISO 8601 time with its zone, #30) are the
+ * keys with value validation today — the rest stay free-form per the
+ * original keys-only-validation design; add here only if another key
+ * develops the same drift risk.
  */
 const EXECUTION_MODE_VALUES = new Set(["solo", "task", "track", "subagent", "team"]);
+
+/** An ISO 8601 date and time with its zone (`Z` or an offset); a date alone or a bare local time has no zone. */
+const SPRINT_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i;
 
 function sprintSet(key, value) {
   if (!key || value === undefined) {
@@ -2594,6 +2598,22 @@ function sprintSet(key, value) {
         `Allowed: ${[...SPRINT_SETTABLE_KEYS].join(", ")}\n`,
     );
     process.exit(2);
+  }
+  // #30: a time is stamped by the CLI (`now`, UTC) or given whole, with its zone.
+  // A local time written with `Z` moved a real sprint's start by the UTC offset,
+  // and any text ("next tuesday") was written as the start.
+  if (key === "started_at" || key === "completed_at") {
+    // Stored in UTC, the way every event's `ts` is, so the two compare as written.
+    const v = String(value).trim();
+    if (v.toLowerCase() === "now") value = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+    else if (SPRINT_TIME_RE.test(v) && !Number.isNaN(Date.parse(v))) value = new Date(Date.parse(v)).toISOString().replace(/\.000Z$/, "Z");
+    else if (!/^(null|~|)$/i.test(v)) {
+      process.stderr.write(
+        `shipyard-data sprint set: ${key} "${value}" is not a time. ` +
+          `Use \`sprint set ${key} now\` (the CLI stamps the time, in UTC), or an ISO 8601 time with its zone (2026-12-16T07:04:17Z, 2026-12-16T00:04:17-07:00)\n`,
+      );
+      process.exit(2);
+    }
   }
   if (key === "execution_mode" && !EXECUTION_MODE_VALUES.has(value)) {
     process.stderr.write(
