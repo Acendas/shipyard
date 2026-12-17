@@ -475,6 +475,24 @@ test("backlog rank: sorts by live RICE desc, sinks missing-RICE items to the bot
   }
 });
 
+test("backlog add/rank: confidence as a share of 1 and as a percentage sort like their rice_score (#37)", () => {
+  const p = makeProject();
+  try {
+    writeFeature(p, "F001", { status: "approved", rice_reach: 10, rice_impact: 1, rice_confidence: 0.5, rice_effort: 1 });
+    writeFeature(p, "F002", { status: "approved", rice_reach: 10, rice_impact: 1, rice_confidence: 50, rice_effort: 1 });
+    assert.equal(p.run(["feature", "set", "F001", "rice_confidence=0.9"]).code, 0); // rice_score 9
+    assert.match(readFeature(p, "F001"), /^rice_score: 9$/m);
+    assert.equal(p.run(["feature", "set", "F002", "rice_confidence=50"]).code, 0); // rice_score 5
+    assert.match(readFeature(p, "F002"), /^rice_score: 5$/m);
+    assert.equal(p.run(["backlog", "add", "F002", "F001"]).code, 0);
+    assert.deepEqual(readBacklogIds(p), ["F001", "F002"], "add: score 9 above score 5");
+    assert.equal(p.run(["backlog", "rank"]).code, 0);
+    assert.deepEqual(readBacklogIds(p), ["F001", "F002"], "rank: score 9 above score 5");
+  } finally {
+    p.cleanup();
+  }
+});
+
 test("backlog set last_groomed: allowlist is exactly {last_groomed}, accepts 'today'", () => {
   const p = makeProject();
   try {
