@@ -544,14 +544,14 @@ function receiverBefore(code, idx) {
   return code.slice(s + 1, j + 1);
 }
 
-// One command's code is followed for a bounded number of steps: names that point at each other would not end.
+// One piece of code is followed for a bounded number of steps in all (pythonWriteTargets starts the count):
+// names that point at each other would not end.
 let pySteps = 0;
-const PY_STEPS_MAX = 4000;
+const PY_STEPS_MAX = 2000;
 
 function pyResolve(expr, code, depth = 0) {
   const e = String(expr ?? "").trim();
   if (!e || depth > 4) return null;
-  if (depth === 0) pySteps = 0;
   if (++pySteps > PY_STEPS_MAX) return null;
   const lit = pyLiteral(e);
   if (lit !== null) return /[{}]/.test(lit) && /^[fF]/.test(e) ? null : [lit];
@@ -602,6 +602,7 @@ const OPEN_FUNCS = new Set(["", "io", "codecs", "builtins", "gzip", "bz2", "lzma
 
 /** Write targets of Python code: { targets: [[path...]], unknown: bool }. */
 export function pythonWriteTargets(code) {
+  pySteps = 0;
   code = String(code ?? "");
   const targets = [];
   let unknown = false;
