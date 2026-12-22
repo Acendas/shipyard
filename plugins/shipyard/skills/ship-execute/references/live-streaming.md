@@ -9,7 +9,7 @@ Immediately before dispatching the first task of the wave:
 bg = Bash(
     run_in_background: true,
     command: "tail -f -n 0 <SHIPYARD_DATA>/.shipyard-events.jsonl | "
-             "grep --line-buffered -E '(task_loop_iteration|subagent_dispatched|subagent_returned|wave_check_passed|wave_check_failed)'"
+             "grep --line-buffered -E '(task_loop_iteration|agent_spawned|subagent_completed|wave_check_passed|wave_check_escalated)'"
 )
 Monitor(bg.task_id)   # each matching JSONL line surfaces as a notification
 ```

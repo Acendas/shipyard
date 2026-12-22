@@ -78,7 +78,7 @@ shipyard-data events emit quality_gate_result gate_id=SG-3 gate_type=standing ve
 shipyard-data events emit quality_gates_completed sprint=<id> passed=N failed=N manual_pending=N
 ```
 
-A gate satisfied by ledger evidence rather than a fresh dispatch adds `satisfied_by=evidence` to its `quality_gate_result` event — this is what lets `/ship-status` and the audit trail distinguish "we verified this again" from "we reused a still-fresh proof" without re-reading QUALITY-GATE.md's Evidence column.
+A gate satisfied by ledger evidence rather than a fresh dispatch adds `satisfied_by=evidence` to its `quality_gate_result` event — this lets the audit trail distinguish "we verified this again" from "we reused a still-fresh proof" without re-reading QUALITY-GATE.md's Evidence column.
 > `type` is reserved by the event emitter for the positional event type (here
 > `quality_gate_result`). Passing `type=<value>` as a field is preserved under
 > `type_field` and never overrides the event type — use a distinct key like
