@@ -183,6 +183,7 @@ const FIELD_ORDER = [
   "hard_ceiling",
   "mode",
   "working_branch",
+  "task",
 ];
 const SETTABLE_FIELDS = new Set([
   "sprint",
@@ -195,7 +196,19 @@ const SETTABLE_FIELDS = new Set([
   "stuck_counter",
   "hard_ceiling",
   "pending_subagents",
+  "task",
 ]);
+
+/**
+ * `task=<id>`: the one unit a `--task` run is about, recorded at `single_task`
+ * only. The orchestrator-hands-off hook reads it: a land-now task is built in
+ * the session itself, and nothing else on disk says which unit a run is for.
+ */
+function checkTaskField(verb, cursorFields, stage) {
+  if (cursorFields.task === undefined) return;
+  if (stage !== "single_task") usageFail(`cursor ${verb}: task= is recorded only at the single_task stage (this is ${stage || "no stage"})`);
+  if (!/^[A-Z][A-Z0-9-]{0,30}$/.test(cursorFields.task)) usageFail(`cursor ${verb}: task= takes one id such as T042 or P007 (got "${cursorFields.task}")`);
+}
 
 // `cursor set` may not touch lifecycle fields — status transitions belong
 // to resume/pause/escalate (which emit their events); a `cursor set
@@ -455,6 +468,8 @@ function buildProposed({ pipeline, stage, prior, cursorFields, note, terminal, n
     hard_ceiling: cursorFields.hard_ceiling ?? priorFm.hard_ceiling ?? 50,
     mode: cursorFields.mode ?? priorFm.mode ?? "",
     working_branch: cursorFields.working_branch ?? priorFm.working_branch ?? "",
+    // Kept only while the cursor stands at single_task: the next run's cursor never inherits it.
+    task: stage === "single_task" ? (cursorFields.task ?? priorFm.task ?? "") : "",
   };
 
   // F5: an advance whose TARGET stage is a wave_N_dispatch REPLACES
@@ -590,6 +605,7 @@ export function cursorAdvance(dataDir, pipelineArg, stage, rest, { now = new Dat
 
   const { fields, note, force, via, trigger } = parseArgs(rest);
   const { outcome, reason, cursorFields } = splitEventFields(fields);
+  checkTaskField("advance", cursorFields, stage);
   let prior = readCursor(dataDir, pipeline);
   // A finished single task or hotfix is its own short run (4.0). Its terminal
   // cursor sits in the folder the sprint's run reads, and the sprint's first
@@ -1122,6 +1138,7 @@ export function cursorSet(dataDir, pipelineArg, rest) {
       );
     }
   }
+  checkTaskField("set", cursorFields, String(prior.fm.stage ?? ""));
   let pending = prior.pending;
   if (cursorFields.pending_subagents !== undefined) {
     const raw = cursorFields.pending_subagents;

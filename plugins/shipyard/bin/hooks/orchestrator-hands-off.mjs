@@ -27,10 +27,26 @@
  * `sed -i` / `perl -i` on one, `cp` / `mv` / `git mv` onto one, Python code
  * (`-c`, stdin or a here-document, or a script kept outside the repository)
  * that opens a repository file for writing or calls write_text / write_bytes
- * on it, `node -e` code that writes a file and names a repository path,
+ * on it, `node -e` code whose write call names a repository file,
  * `git commit`, `git apply`, `git am` and `patch`. Integration
  * (`git merge`, `git rebase`, `git cherry-pick`, `git stash`, `git worktree`)
  * is never refused. Any error fails open.
+ *
+ * Not refused, on purpose: a target git ignores (a build log; one
+ * `git check-ignore`, run only when the call would be refused; a builder's
+ * worktree is still refused), a target the code builds at run time (a
+ * variable, argv), a relative target after a `cd` that cannot be followed, and
+ * a commit in another repository (`git -C <dir>`, `cd <dir> && git commit`).
+ * A path with a backslash in it is not judged, so the hook does nothing on
+ * Windows. It is a reminder, not a wall: `rm`, `touch`, a script file and
+ * other ways to write are not looked for.
+ *
+ * The land-now lane (`/ship-execute --task T###`, references/mode-task.md) is
+ * built in the session itself. It is known from what the CLI wrote: the cursor
+ * stands at `single_task` and records `task: T###`
+ * (`cursor advance execute single_task task=<ID>`), and that task's record in
+ * `spec/tasks/` has a land-now kind. A sprint step run alone (`--task P###`)
+ * goes to a builder and stays refused.
  *
  * Two commits of the session's own are Shipyard's flow, and each passes only
  * under the flow's own condition for it (a write elsewhere in the same command
@@ -38,18 +54,20 @@
  *   - preflight's initial commit (ship-execute SKILL.md, Pre-flight step 3),
  *     while `git log -1` fails in the repository, the same test that step
  *     uses: "`git log -1` — fails → no commits";
- *   - the readiness residue commit, when the command is exactly the one
+ *   - the readiness residue commit, when the command is the one
  *     `readiness-check` printed as `commit_dirty` and recorded since the
- *     execution lock was taken (readiness-commit.mjs). A record that cannot be
- *     read lets nothing through.
+ *     execution lock was taken (readiness-commit.mjs): the same words, with
+ *     or without a leading `cd <root> &&`, a trailing `2>&1`, and in either
+ *     quote style. A record that cannot be read lets nothing through.
  */
-import { readFileSync, existsSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, realpathSync, existsSync, statSync } from "node:fs";
 import { join, resolve as resolvePath, isAbsolute, dirname, relative, sep, basename } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { logEvent } from "../_hook_lib.mjs";
 import { LOCK_FILES } from "../skill-lock.mjs";
 import { normalizeStage } from "../pipeline-stages.mjs";
 import { readReadinessCommit } from "../readiness-commit.mjs";
+import { TASK_KINDS } from "../vocab.mjs";
 
 const FILE_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 const EXECUTE_CURSOR = join("sprints", "current", "EXECUTE-CURSOR.md");
@@ -62,6 +80,9 @@ export const ORCHESTRATOR_REFUSED = (what) =>
   "A later fix (a review finding, a failing test, a leftover change) goes back to that builder with SendMessage, or to a new builder for a fix step (`shipyard-data sprint fix-step add`). Never hand the change to a general-purpose agent, and never record `task-return` for a step no builder built. " +
   "Files outside the repository (the Shipyard data folder, /tmp) stay writable.";
 
+export const LAND_NOW_HINT =
+  " If this run is a land-now task (`/ship-execute --task T###`), it is built in this session once the cursor records it: `shipyard-data cursor advance execute single_task task=<ID>`, or at that stage `shipyard-data cursor set execute task=<ID>`.";
+
 export const FOREIGN_AGENT_REFUSED = (type, what) =>
   `Shipyard: refused (${what}). While /ship-execute runs, only Shipyard's own agents change the repository, and this agent (${type || "unknown type"}) is not one of them. ` +
   "Do not change repository files by any other means. Finish without the change and say in your reply that it has to be built by a Shipyard builder agent, which the orchestrator dispatches.";
@@ -72,13 +93,47 @@ export function isShipyardAgent(hookInput) {
   return /^shipyard[\w.-]*:/.test(t) || /(^|:)shipyard-[\w-]+$/.test(t);
 }
 
-/** True when the execution lock is held by ship-execute for this session (or records no session). */
+/** True when the execution lock is held by ship-execute for this session. A lock or a call with no session id matches nothing. */
 export function executeHeld(dataDir, sessionId) {
-  if (!dataDir) return false;
+  const session = String(sessionId ?? "").trim();
+  if (!dataDir || !session) return false;
   try {
     const o = JSON.parse(readFileSync(join(dataDir, LOCK_FILES.execution), "utf8"));
     if (!o || o.cleared || o.skill !== "ship-execute") return false;
-    return !o.session_id || !sessionId || String(o.session_id) === String(sessionId);
+    return String(o.session_id ?? "").trim() === session;
+  } catch {
+    return false;
+  }
+}
+
+/** { stage, task } as the CLI wrote them on the ship-execute cursor, or null. */
+function cursorFields(dataDir) {
+  try {
+    const text = readFileSync(join(dataDir, EXECUTE_CURSOR), "utf8");
+    const fm = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    if (!fm) return null;
+    const field = (k) => { const m = fm[1].match(new RegExp(`^${k}:[ \\t]*["']?([\\w-]+)["']?[ \\t]*$`, "m")); return m ? m[1] : ""; };
+    return { stage: field("stage"), task: field("task") };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True for a land-now run: the cursor stands at `single_task`, records a task
+ * `T###`, and that task's record in spec/tasks has a land-now kind.
+ */
+export function landNowRun(dataDir) {
+  if (!dataDir) return false;
+  try {
+    const c = cursorFields(dataDir);
+    if (!c || c.stage !== "single_task" || !/^T\d+$/.test(c.task)) return false;
+    const dir = join(dataDir, "spec", "tasks");
+    const name = readdirSync(dir).find((x) => x.endsWith(".md") && (x.startsWith(`${c.task}-`) || x === `${c.task}.md`));
+    if (!name) return false;
+    const fm = readFileSync(join(dir, name), "utf8").match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    const kind = fm && fm[1].match(/^kind:[ \t]*["']?([\w-]+)["']?[ \t]*$/m);
+    return !!kind && TASK_KINDS.includes(kind[1]);
   } catch {
     return false;
   }
@@ -99,7 +154,7 @@ function lockStarted(dataDir) {
  * commit while `git log -1` fails; the readiness residue commit when the
  * command is exactly the recorded one, recorded since the lock was taken.
  */
-export function commitAllowed(command, root, dataDir) {
+export function commitAllowed(command, root, dataDir, opts = {}) {
   try {
     git(root, ["log", "-1"]);
   } catch {
@@ -108,17 +163,40 @@ export function commitAllowed(command, root, dataDir) {
   const rec = dataDir ? readReadinessCommit(dataDir) : null;
   const started = dataDir ? lockStarted(dataDir) : null;
   if (!rec || started === null || Date.parse(rec.at) < started) return false;
-  return String(command).trim() === rec.command.trim();
+  const ran = String(command).trim();
+  const want = rec.command.trim();
+  if (ran === want) return true;
+  // An expansion means different things in different quotes: such a record matches letter for letter only.
+  if (/[$`\\]/.test(want)) return false;
+  const cwd = opts.cwd || root;
+  return commandShape(ran, cwd, root) === commandShape(want, root, root);
+}
+
+function real(p) {
+  try { return realpathSync(p); } catch { return p; }
+}
+
+/**
+ * A command as its words: quotes and descriptor copies (`2>&1`) are gone, and
+ * so is a leading `cd` into the repository's root. Any other difference stays.
+ */
+function commandShape(command, cwd, root) {
+  const cmds = parseShell(command).filter((c) => !c.sub)
+    .map((c) => [c.argv.map((w) => w.text), c.redirs.map((r) => [r.op, r.target]), c.heredocs, c.herestrings]);
+  const first = cmds[0]?.[0] ?? [];
+  if (cmds.length > 1 && first.length === 2 && first[0] === "cd" && !cmds[0][1].length && !/[$`~]/.test(first[1])) {
+    const to = resolvePath(cwd, first[1]);
+    if (to === root || real(to) === real(root)) cmds.shift();
+  }
+  return JSON.stringify(cmds);
 }
 
 /** True when the ship-execute cursor stands at `sprint_refactor` or `wave_<N>_refactor`. */
 export function refactorStage(dataDir) {
   if (!dataDir) return false;
   try {
-    const text = readFileSync(join(dataDir, EXECUTE_CURSOR), "utf8");
-    const fm = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-    const stage = fm && fm[1].match(/^stage:\s*["']?([\w-]+)["']?\s*$/m);
-    return !!stage && REFACTOR_STAGES.has(normalizeStage("ship-execute", stage[1])?.key);
+    const stage = cursorFields(dataDir)?.stage;
+    return !!stage && REFACTOR_STAGES.has(normalizeStage("ship-execute", stage)?.key);
   } catch {
     return false;
   }
@@ -186,11 +264,16 @@ function skipParens(src, i) {
   return n;
 }
 
+// Words that may stand before `[[` in a command.
+const TEST_LEAD = new Set(["if", "while", "until", "elif", "!", "then", "do", "else", "{", "time"]);
+
 /**
  * Split a shell command into simple commands:
  *   { argv: [{text, quoted}], redirs: [{op, target}], heredocs: [body], herestrings: [text] }
  * Not a shell: enough to see what a command writes. Quotes, escapes, $(...),
  * backticks and here-documents are followed; what it cannot follow stays a word.
+ * `(( ... ))` is skipped and `<` `>` inside `[[ ... ]]` are comparisons. A
+ * subshell's `(` and `)` come out as empty commands with `sub: 1` / `sub: -1`.
  */
 export function parseShell(src) {
   src = String(src ?? "");
@@ -201,6 +284,7 @@ export function parseShell(src) {
   let cur = newCmd();
   let word = null;
   let pending = null; // redirection operator waiting for its word
+  let inTest = false; // between `[[` and `]]`
   const heredocQueue = [];
 
   const startWord = (quoted = false) => { if (word === null) word = { text: "", quoted }; if (quoted) word.quoted = true; };
@@ -212,6 +296,8 @@ export function parseShell(src) {
       else cur.redirs.push({ op: pending, target: word.text });
       pending = null;
     } else {
+      if (!word.quoted && word.text === "[[" && cur.argv.every((w) => TEST_LEAD.has(w.text))) inTest = true;
+      else if (!word.quoted && word.text === "]]") inTest = false;
       cur.argv.push(word);
     }
     word = null;
@@ -219,6 +305,7 @@ export function parseShell(src) {
   const endCmd = () => {
     endWord();
     pending = null;
+    inTest = false;
     if (cur.argv.length || cur.redirs.length || cur.heredocs.length || cur.herestrings.length) cmds.push(cur);
     cur = newCmd();
   };
@@ -298,7 +385,10 @@ export function parseShell(src) {
     }
     if (c === "\n") { endCmd(); i++; readHeredocs(); continue; }
     if (c === " " || c === "\t" || c === "\r") { endWord(); i++; continue; }
-    if (c === ";" || c === "(" || c === ")") { endCmd(); i++; continue; }
+    if (inTest && "<>()&|".includes(c)) { startWord(); word.text += c; i++; continue; }
+    if (c === "(" && src[i + 1] === "(" && word === null) { endCmd(); i = skipParens(src, i); continue; } // arithmetic
+    if (c === "(" || c === ")") { endCmd(); cmds.push({ ...newCmd(), sub: c === "(" ? 1 : -1 }); i++; continue; }
+    if (c === ";") { endCmd(); i++; continue; }
     if (c === "|") { endCmd(); i += src[i + 1] === "|" || src[i + 1] === "&" ? 2 : 1; continue; }
     if (c === "&") {
       if (src[i + 1] === "&") { endCmd(); i += 2; continue; }
@@ -383,9 +473,22 @@ function expand(text, ctx) {
   return out.filter((s) => !/[$`]/.test(s));
 }
 
+/** repoFile from where the command stands; after a `cd` that could not be followed a relative path is unknown. */
+function ctxRepo(p, ctx) {
+  if (ctx.cwdKnown === false && !isAbsolute(String(p ?? "").trim())) return false;
+  return repoFile(p, ctx.cwd, ctx.root, ctx.dataDir);
+}
+
 function anyRepo(words, ctx) {
-  for (const w of words) for (const p of expand(w, ctx)) if (repoFile(p, ctx.cwd, ctx.root, ctx.dataDir)) return p;
+  for (const w of words) for (const p of expand(w, ctx)) if (ctxRepo(p, ctx)) return p;
   return null;
+}
+
+/** A finding: what the command does, and the file it writes when that is one file. */
+function hit(what, p, ctx) {
+  if (p === undefined || p === null) return { what, path: null };
+  const t = String(p).trim();
+  return { what, path: isAbsolute(t) ? resolvePath(t) : resolvePath(ctx.cwd || ctx.root, t) };
 }
 
 function stripPrefix(words) {
@@ -443,7 +546,8 @@ function pyArgs(code, open) {
 }
 
 function pyLiteral(expr) {
-  const m = String(expr).trim().match(/^[rRuUbB]{0,2}(['"])((?:\\.|(?!\1).)*)\1$/s);
+  // a backslash is matched by the first branch only, so the pattern cannot backtrack between the two
+  const m = String(expr).trim().match(/^[rRuUbB]{0,2}(['"])((?:\\.|(?!\1)[^\\])*)\1$/s);
   return m ? m[2] : null;
 }
 
@@ -553,31 +657,41 @@ export function pythonWriteTargets(code) {
   return { targets, unknown };
 }
 
-const PATHISH = /(['"])((?:\.{0,2}\/)?[\w.-]+(?:\/[\w.-]+)+|[\w-]+\.(?:py|pyi|pyx|rst|txt|md|cfg|toml|ini|json|ya?ml|js|mjs|ts|tsx|c|h|cc|cpp|hpp|go|rs|java|kt|rb|php|html|css|sh))\1/g;
-
 function pythonFinding(code, ctx, label) {
-  const { targets, unknown } = pythonWriteTargets(code);
-  for (const t of targets) for (const p of t) if (repoFile(p, ctx.cwd, ctx.root, ctx.dataDir)) return `${label} writes ${p}`;
-  if (!unknown) return null;
-  // a write whose target the code builds at run time: any repository path it names counts
-  const p = namedRepoPath(code, ctx);
-  return p ? `${label} writes a file and names ${p}` : null;
-}
-
-/** The first existing repository path a piece of code names as a string literal, or null. */
-function namedRepoPath(code, ctx) {
-  let m;
-  PATHISH.lastIndex = 0;
-  while ((m = PATHISH.exec(code))) {
-    const p = m[2];
-    if (!repoFile(p, ctx.cwd, ctx.root, ctx.dataDir)) continue;
-    const abs = isAbsolute(p) ? p : resolvePath(ctx.cwd, p);
-    if (existsSync(abs) || existsSync(dirname(abs))) return p;
-  }
+  // a target the code builds at run time (a variable with no literal, argv) is not judged
+  for (const t of pythonWriteTargets(code).targets) for (const p of t) if (ctxRepo(p, ctx)) return hit(`${label} writes ${p}`, p, ctx);
   return null;
 }
 
-const NODE_WRITE = /\b(?:writeFileSync|appendFileSync|writeFile|appendFile|createWriteStream|copyFileSync|renameSync)\s*\(/;
+const NODE_WRITE = /\b(writeFileSync|appendFileSync|writeFile|appendFile|createWriteStream|copyFileSync|copyFile|renameSync|rename)\s*\(/g;
+
+function jsLiteral(expr) {
+  const e = String(expr ?? "").trim();
+  const q = e[0];
+  if (e.length < 2 || !"'\"`".includes(q) || e[e.length - 1] !== q) return null;
+  const body = e.slice(1, -1);
+  return body.includes(q) || body.includes("\\") || body.includes("${") ? null : body;
+}
+
+/** The files `node -e` code writes, where the write call names one: a string, or a name bound to one. */
+export function nodeWriteTargets(code) {
+  code = String(code ?? "");
+  const out = [];
+  NODE_WRITE.lastIndex = 0;
+  let m;
+  while ((m = NODE_WRITE.exec(code))) {
+    const { args } = pyArgs(code, m.index + m[0].length - 1);
+    const arg = /^(copyFile|rename)/.test(m[1]) ? args[1] : args[0];
+    if (arg === undefined) continue;
+    let lit = jsLiteral(arg);
+    if (lit === null && /^[A-Za-z_][\w]*$/.test(arg)) {
+      const bound = code.match(new RegExp(`\\b(?:const|let|var)\\s+${arg}\\s*=\\s*(['"\`][^'"\`\\n]*['"\`])`));
+      if (bound) lit = jsLiteral(bound[1]);
+    }
+    if (lit !== null) out.push(lit);
+  }
+  return out;
+}
 
 function readSmall(abs) {
   try {
@@ -594,12 +708,28 @@ function nonOptions(args) {
   return args.filter((a) => !a.startsWith("-") || a === "-");
 }
 
-function commandFinding(cmd, ctx, depth) {
+/** Does a git command run in `dir` act on this repository? Where the command never left its start: yes. */
+function gitHere(dir, known, moved, ctx) {
+  if (!moved) return true;
+  if (!known) return false;
+  return inside(dir, ctx.root) || inside(real(dir), ctx.root);
+}
+
+/** Every repository write one simple command makes: [{ what, path }]. */
+function commandFindings(cmd, ctx, depth) {
+  const out = [];
   for (const r of cmd.redirs) {
     if (!WRITE_REDIRS.has(r.op)) continue;
-    const hit = anyRepo([r.target], ctx);
-    if (hit) return `shell redirection onto ${hit}`;
+    const p = anyRepo([r.target], ctx);
+    if (p) out.push(hit(`shell redirection onto ${p}`, p, ctx));
   }
+  const f = wordsFinding(cmd, ctx, depth);
+  if (Array.isArray(f)) out.push(...f);
+  else if (f) out.push(f);
+  return out;
+}
+
+function wordsFinding(cmd, ctx, depth) {
   const words = stripPrefix(cmd.argv.map((w) => w.text));
   if (!words.length) return null;
   const name = basename(words[0]);
@@ -608,17 +738,24 @@ function commandFinding(cmd, ctx, depth) {
   if (name === "git") {
     let k = 0;
     let gitCwd = ctx.cwd;
+    let known = ctx.cwdKnown !== false;
+    let moved = !!ctx.cwdMoved;
     while (k < args.length && args[k].startsWith("-")) {
       const o = args[k++];
-      if (o === "-C" && k < args.length) { const d = expand(args[k++], ctx); if (d.length === 1) gitCwd = resolvePath(ctx.cwd, d[0]); }
-      else if (o === "-c" && k < args.length) k++;
+      if (o === "-C" && k < args.length) {
+        const d = expand(args[k++], ctx);
+        moved = true;
+        if (d.length === 1 && (known || isAbsolute(d[0]))) { gitCwd = resolvePath(ctx.cwd, d[0]); known = true; }
+        else known = false;
+      } else if (o === "-c" && k < args.length) k++;
     }
     const sub = args[k];
     const rest = args.slice(k + 1);
-    if (sub === "commit" && !rest.includes("--dry-run") && !ctx.commitAllowed) return "git commit";
-    if (sub === "apply" && !rest.some((a) => ["--check", "--stat", "--numstat", "--summary"].includes(a))) return "git apply";
-    if (sub === "am" && !rest.some((a) => ["--abort", "--show-current-patch"].includes(a))) return "git am";
-    if (sub === "mv") { const hit = anyRepo(nonOptions(rest), { ...ctx, cwd: gitCwd }); if (hit) return `git mv onto ${hit}`; }
+    const here = () => gitHere(gitCwd, known, moved, ctx);
+    if (sub === "commit" && !rest.includes("--dry-run") && !ctx.commitAllowed && here()) return hit("git commit");
+    if (sub === "apply" && !rest.some((a) => ["--check", "--stat", "--numstat", "--summary"].includes(a)) && here()) return hit("git apply");
+    if (sub === "am" && !rest.some((a) => ["--abort", "--show-current-patch"].includes(a)) && here()) return hit("git am");
+    if (sub === "mv") { const at = { ...ctx, cwd: gitCwd, cwdKnown: known }; const p = anyRepo(nonOptions(rest), at); if (p) return hit(`git mv onto ${p}`, p, at); }
     return null;
   }
   if (name === "sed" || name === "gsed") {
@@ -634,11 +771,12 @@ function commandFinding(cmd, ctx, depth) {
       if (!script) { script = true; continue; }
       files.push(a);
     }
-    const hit = anyRepo(files, ctx);
-    return hit ? `sed -i on ${hit}` : null;
+    const p = anyRepo(files, ctx);
+    return p ? hit(`sed -i on ${p}`, p, ctx) : null;
   }
   if (name === "perl") {
-    if (!args.some((a) => /^-[A-Za-z]*i/.test(a))) return null;
+    // -i alone, -i.bak, or after flags that take no argument (-pi). Not -Ilib, not -line.
+    if (!args.some((a) => /^-[acnpsStTuUwWX]*i/.test(a))) return null;
     const files = [];
     let script = args.some((a) => /^-[A-Za-z]*[eE]$/.test(a));
     for (let k = 0; k < args.length; k++) {
@@ -648,12 +786,12 @@ function commandFinding(cmd, ctx, depth) {
       if (!script) { script = true; continue; }
       files.push(a);
     }
-    const hit = anyRepo(files, ctx);
-    return hit ? `perl -i on ${hit}` : null;
+    const p = anyRepo(files, ctx);
+    return p ? hit(`perl -i on ${p}`, p, ctx) : null;
   }
   if (name === "tee") {
-    const hit = anyRepo(nonOptions(args), ctx);
-    return hit ? `tee onto ${hit}` : null;
+    const p = anyRepo(nonOptions(args), ctx);
+    return p ? hit(`tee onto ${p}`, p, ctx) : null;
   }
   if (name === "cp" || name === "mv" || name === "install") {
     let dest = null;
@@ -662,20 +800,25 @@ function commandFinding(cmd, ctx, depth) {
       else if (args[k].startsWith("--target-directory=")) dest = args[k].slice(19);
     }
     if (dest === null) { const ops = nonOptions(args); if (ops.length >= 2) dest = ops[ops.length - 1]; }
-    const hit = dest === null ? null : anyRepo([dest], ctx);
-    return hit ? `${name} onto ${hit}` : null;
+    const p = dest === null ? null : anyRepo([dest], ctx);
+    return p ? hit(`${name} onto ${p}`, p, ctx) : null;
   }
   if (name === "patch") {
     if (args.includes("--dry-run")) return null;
     let dir = ctx.cwd;
+    let known = ctx.cwdKnown !== false;
+    const into = (v) => { const d = expand(v ?? "", ctx); if (d.length === 1 && (known || isAbsolute(d[0]))) { dir = resolvePath(ctx.cwd, d[0]); known = true; } };
     for (let k = 0; k < args.length; k++) {
-      if (args[k] === "-d" || args[k] === "--directory") { const d = expand(args[k + 1] ?? "", ctx); if (d.length === 1) dir = resolvePath(ctx.cwd, d[0]); }
-      else if (args[k].startsWith("--directory=")) { const d = expand(args[k].slice(12), ctx); if (d.length === 1) dir = resolvePath(ctx.cwd, d[0]); }
+      if (args[k] === "-d" || args[k] === "--directory") into(args[k + 1]);
+      else if (args[k].startsWith("--directory=")) into(args[k].slice(12));
     }
+    const at = { ...ctx, cwd: dir, cwdKnown: known };
     const files = nonOptions(args).filter((a) => a !== "-");
-    if (files.length) { const hit = anyRepo([files[0]], { ...ctx, cwd: dir }); return hit ? `patch of ${hit}` : null; }
-    return inside(dir, ctx.root) ? "patch" : null;
+    if (files.length) { const p = anyRepo([files[0]], at); return p ? hit(`patch of ${p}`, p, at) : null; }
+    return known && inside(dir, ctx.root) ? hit("patch") : null;
   }
+  // a script named by a relative path cannot be found after a cd that could not be followed
+  const scriptFiles = (script) => expand(script, ctx).filter((p) => isAbsolute(p) || ctx.cwdKnown !== false);
   if (/^(python(\d+(\.\d+)?)?|pypy3?)$/.test(name)) {
     const ci = args.findIndex((a) => a === "-c" || /^-[A-Za-z]*c$/.test(a));
     if (ci !== -1) return args[ci + 1] !== undefined ? pythonFinding(args[ci + 1], ctx, "python -c") : null;
@@ -685,7 +828,7 @@ function commandFinding(cmd, ctx, depth) {
       const code = [...cmd.heredocs, ...cmd.herestrings].join("\n");
       return code ? pythonFinding(code, ctx, "python on stdin") : null;
     }
-    for (const p of expand(script, ctx)) {
+    for (const p of scriptFiles(script)) {
       const abs = isAbsolute(p) ? p : resolvePath(ctx.cwd, p);
       if (inside(abs, ctx.root)) continue; // the project's own scripts (test runners, ...) are not the session's code
       const code = readSmall(abs);
@@ -696,23 +839,23 @@ function commandFinding(cmd, ctx, depth) {
   if (name === "node" || name === "bun" || name === "deno") {
     const ei = args.findIndex((a) => ["-e", "--eval", "-p", "--print"].includes(a));
     const code = ei !== -1 ? args[ei + 1] : (args.length === 0 || args[0] === "-" ? [...cmd.heredocs, ...cmd.herestrings].join("\n") : null);
-    if (!code || !NODE_WRITE.test(code)) return null;
-    const p = namedRepoPath(code, ctx);
-    return p ? `${name} code writes a file and names ${p}` : null;
+    if (!code) return null;
+    for (const p of nodeWriteTargets(code)) if (ctxRepo(p, ctx)) return hit(`${name} code writes ${p}`, p, ctx);
+    return null;
   }
   if ((name === "bash" || name === "sh" || name === "zsh") && depth < 2) {
     const ci = args.findIndex((a) => a === "-c" || /^-[A-Za-z]*c$/.test(a));
-    if (ci !== -1 && args[ci + 1] !== undefined) return shellFinding(args[ci + 1], { ...ctx }, depth + 1);
+    if (ci !== -1 && args[ci + 1] !== undefined) return shellFindings(args[ci + 1], { ...ctx }, depth + 1);
     const script = args.find((a) => !a.startsWith("-"));
     if (script === undefined) {
       const code = [...cmd.heredocs, ...cmd.herestrings].join("\n");
-      return code ? shellFinding(code, { ...ctx }, depth + 1) : null;
+      return code ? shellFindings(code, { ...ctx }, depth + 1) : null;
     }
-    for (const p of expand(script, ctx)) {
+    for (const p of scriptFiles(script)) {
       const abs = isAbsolute(p) ? p : resolvePath(ctx.cwd, p);
       if (inside(abs, ctx.root)) continue;
       const code = readSmall(abs);
-      if (code) { const f = shellFinding(code, { ...ctx }, depth + 1); if (f) return f; }
+      if (code) { const f = shellFindings(code, { ...ctx }, depth + 1); if (f.length) return f; }
     }
   }
   return null;
@@ -738,21 +881,63 @@ function track(cmd, ctx) {
     ctx.loops[w[1]] = items;
     return;
   }
-  if ((w[0] === "cd" || w[0] === "pushd") && w[1] && w[1] !== "-") {
-    const d = expand(w[1], ctx);
-    if (d.length === 1) ctx.cwd = resolvePath(ctx.cwd, d[0]);
+  if (w[0] === "cd" || w[0] === "pushd") {
+    // Where the command stands after this. A target that cannot be followed
+    // (`$(mktemp -d)`, an unset name, `-`, `~user`) leaves it unknown.
+    ctx.cwdMoved = true;
+    let t = w[1] === "--" ? w[2] : w[1];
+    if (t === undefined && w[0] === "cd") t = "~";
+    if (t === "~" || (t ?? "").startsWith("~/")) t = process.env.HOME ? process.env.HOME + t.slice(1) : undefined;
+    const d = t === undefined || t === "-" || t.startsWith("~") ? [] : expand(t, ctx);
+    if (d.length === 1 && (isAbsolute(d[0]) || ctx.cwdKnown !== false)) { ctx.cwd = resolvePath(ctx.cwd, d[0]); ctx.cwdKnown = true; }
+    else ctx.cwdKnown = false;
   }
+}
+
+/** Every repository write a shell command makes, in order: [{ what, path }]. */
+export function shellFindings(command, ctx, depth = 0) {
+  const local = {
+    cwd: ctx.cwd, cwdKnown: ctx.cwdKnown !== false, cwdMoved: !!ctx.cwdMoved, root: ctx.root, dataDir: ctx.dataDir ?? null,
+    commitAllowed: !!ctx.commitAllowed, vars: { ...(ctx.vars ?? {}) }, loops: { ...(ctx.loops ?? {}) },
+  };
+  const out = [];
+  const subshells = []; // what a `cd` or an assignment inside ( ... ) changes ends with it
+  for (const cmd of parseShell(command)) {
+    if (cmd.sub === 1) { subshells.push({ cwd: local.cwd, cwdKnown: local.cwdKnown, cwdMoved: local.cwdMoved, vars: { ...local.vars }, loops: { ...local.loops } }); continue; }
+    if (cmd.sub === -1) { const was = subshells.pop(); if (was) Object.assign(local, was); continue; }
+    out.push(...commandFindings(cmd, local, depth));
+    track(cmd, local);
+  }
+  return out;
 }
 
 /** The first repository write a shell command makes, as a short phrase, or null. */
 export function shellFinding(command, ctx, depth = 0) {
-  const local = { cwd: ctx.cwd, root: ctx.root, dataDir: ctx.dataDir ?? null, commitAllowed: !!ctx.commitAllowed, vars: { ...(ctx.vars ?? {}) }, loops: { ...(ctx.loops ?? {}) } };
-  for (const cmd of parseShell(command)) {
-    const f = commandFinding(cmd, local, depth);
-    if (f) return f;
-    track(cmd, local);
-  }
-  return null;
+  return shellFindings(command, ctx, depth)[0]?.what ?? null;
+}
+
+const WORKTREES = join(".claude", "worktrees");
+
+/** Which of these paths git ignores (one `git check-ignore`), or null when git could not say. */
+function ignoredPaths(root, paths) {
+  const r = spawnSync("git", ["check-ignore", "-z", "--stdin"], { cwd: root, input: paths.join("\0"), encoding: "utf8", stdio: ["pipe", "pipe", "ignore"], timeout: 4000 });
+  if (r.status === 1) return new Set(); // none of them
+  if (r.status !== 0) return null;
+  return new Set(String(r.stdout).split("\0").filter(Boolean));
+}
+
+/**
+ * Drop the findings whose target git ignores: a build log is not a change to
+ * the repository. A builder's worktree is never dropped (`.claude/` is often
+ * ignored). Returns null when git could not say, and the call then passes.
+ */
+function withoutIgnored(findings, root) {
+  const asks = (f) => f.path && inside(f.path, root) && !inside(f.path, join(root, WORKTREES));
+  const paths = [...new Set(findings.filter(asks).map((f) => f.path))].slice(0, 64);
+  if (!paths.length) return findings;
+  const ignored = ignoredPaths(root, paths);
+  if (ignored === null) return null;
+  return findings.filter((f) => !(asks(f) && ignored.has(f.path)));
 }
 
 /** A refusal { reason, event, what } for this tool call, or null. */
@@ -761,26 +946,30 @@ export function decide(hookInput, dataDir, opts = {}) {
   if (!FILE_TOOLS.has(tool) && tool !== "Bash") return null;
   const agentId = hookInput?.agent_id ? String(hookInput.agent_id) : "";
   if (agentId && (isShipyardAgent(hookInput) || !hookInput?.agent_type)) return null;
-  if (!executeHeld(dataDir, hookInput?.session_id ? String(hookInput.session_id) : "")) return null;
+  if (!executeHeld(dataDir, hookInput?.session_id)) return null;
   if (agentId && refactorStage(dataDir)) return null;
+  if (!agentId && landNowRun(dataDir)) return null;
   const cwd = String(hookInput?.cwd || process.cwd());
   const root = opts.root ?? repoRoot(cwd);
   if (!root) return null;
-  let what = null;
+  let findings = [];
   if (FILE_TOOLS.has(tool)) {
     const p = hookInput?.tool_input?.file_path ?? hookInput?.tool_input?.notebook_path;
-    if (repoFile(p, cwd, root, dataDir)) what = `${tool} on ${p}`;
+    if (repoFile(p, cwd, root, dataDir)) findings = [hit(`${tool} on ${p}`, p, { cwd, root })];
   } else {
     const command = String(hookInput?.tool_input?.command ?? "");
-    what = shellFinding(command, { cwd, root, dataDir });
-    if (what === "git commit" && !agentId && commitAllowed(command, root, dataDir)) {
-      what = shellFinding(command, { cwd, root, dataDir, commitAllowed: true });
+    findings = shellFindings(command, { cwd, root, dataDir });
+    if (!agentId && findings.some((f) => f.what === "git commit") && commitAllowed(command, root, dataDir, { cwd })) {
+      findings = shellFindings(command, { cwd, root, dataDir, commitAllowed: true });
     }
   }
+  if (!findings.length) return null;
+  findings = withoutIgnored(findings, root); // the only extra git call, and only for a call about to be refused
+  const what = findings?.[0]?.what;
   if (!what) return null;
-  return agentId
-    ? { reason: FOREIGN_AGENT_REFUSED(String(hookInput.agent_type), what), event: "foreign_agent_write_refused", what }
-    : { reason: ORCHESTRATOR_REFUSED(what), event: "orchestrator_write_refused", what };
+  if (agentId) return { reason: FOREIGN_AGENT_REFUSED(String(hookInput.agent_type), what), event: "foreign_agent_write_refused", what };
+  const hint = cursorFields(dataDir)?.stage === "single_task" ? LAND_NOW_HINT : "";
+  return { reason: ORCHESTRATOR_REFUSED(what) + hint, event: "orchestrator_write_refused", what };
 }
 
 export function run(hookInput, env) {
