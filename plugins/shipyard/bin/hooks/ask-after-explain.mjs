@@ -247,7 +247,8 @@ function oldAgentsNote(dataDir) {
  * `TeammateIdle` cannot hold an agent (its text is not acted on).
  */
 export const HELPER_WAITS = "Shipyard: a command you started is still running";
-const STARTED_ID = /(?:running in background with ID: |moved to the background \(ID: |Monitor started \(task )([A-Za-z0-9_-]+)/g;
+// The last form is a script's shell call (Code Mode, probed on CLI 2.1.355): "… It went on as task <id>".
+const STARTED_ID = /(?:running in background with ID: |moved to the background \(ID: |Monitor started \(task |It went on as task )([A-Za-z0-9_-]+)/g;
 export function decideHelper(hookInput) {
   if (!hookInput || !/(^|:)shipyard-[a-z-]+$/.test(String(hookInput.agent_type ?? ""))) return null;
   const tasks = hookInput.background_tasks;
@@ -259,6 +260,8 @@ export function decideHelper(hookInput) {
   if (hookInput.agent_id) { // the session's whole list: keep what this agent started
     const ids = new Set();
     for (const e of entries) for (const b of blocksOf(e)) if (b.type === "tool_result") for (const m of JSON.stringify(b.content ?? "").matchAll(STARTED_ID)) ids.add(m[1]);
+    // A call made from a script has an empty result text; the id is on the line's own record of the call.
+    for (const e of entries) { const id = e?.toolUseResult?.backgroundTaskId; if (typeof id === "string" && id) ids.add(id); }
     mine = mine.filter((t) => ids.has(String(t.id)));
     if (!mine.length) return null;
   }

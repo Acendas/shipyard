@@ -2058,8 +2058,8 @@ def check_node_tests(result):
         result.warn("node_tests:node_unavailable", f"node not found on PATH ({e}); skipping node --test run")
         return
 
-    # The Node tests run with a Claude Code config folder whose settings.json names no advisorModel, a setting
-    # `shipyard-data doctor` reads (advisorHint in bin/doctor-config.mjs). A test that lets the user's own
+    # The Node tests run with a Claude Code config folder of their own, so that no test depends on the
+    # settings of the machine it runs on (doctor read them until 4.1.2). A test that lets the user's own
     # settings reach a doctor run fails here, on every machine and in CI, instead of only on machines whose
     # settings happen to differ. Tests isolate themselves with tests/lib/no-user-settings.mjs.
     try:

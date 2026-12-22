@@ -4540,10 +4540,16 @@
     "why": "4.5: INTERFACE and QUESTION messages from builders are relayed/answered by the orchestrator over SendMessage"
   },
   {
-    "name": "ladder_advisor_is_last",
+    "name": "ladder_parks_after_the_consult",
     "type": "contains",
-    "pattern": "Advisor \\(last resort\\)",
-    "why": "4.5 (owner): the advisor is the last decision-maker on the ladder, after the think-tier consult and before parking"
+    "pattern": "4\\. \\*\\*Park\\.\\*\\* Only when every step above is exhausted \\(the consult declined",
+    "why": "Claude Code retired its advisor (off on 2027-01-05): the think-tier consult is the last rung that decides, then the question is parked"
+  },
+  {
+    "name": "ladder_names_no_advisor",
+    "type": "not_contains",
+    "pattern": "\\b[Aa]dvisor\\b",
+    "why": "a rung that names a tool the platform has retired sends the session looking for something that is not there"
   },
   {
     "name": "plain_run_executes_whole_sprint",
@@ -5456,7 +5462,7 @@
   {
     "name": "rungs_bound_to_rule_one",
     "type": "contains",
-    "pattern": "\\*\\*Rungs\\ 2\\ to\\ 4\\ decide\\ only\\ what\\ rung\\ 1\\ leaves\\ open\\.\\*\\*",
+    "pattern": "\\*\\*Rungs\\ 2\\ and\\ 3\\ decide\\ only\\ what\\ rung\\ 1\\ leaves\\ open\\.\\*\\*",
     "why": "4.1.0 let a consult move 140 review fixes to the project's own plan tools, on the reason 'patch budget spent (19/10)'."
   },
   {

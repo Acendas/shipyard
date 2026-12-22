@@ -3,9 +3,6 @@
  * ({kind, detail, hint}); warnings print as `warning:` lines and never
  * change doctor's exit code.
  */
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { mainBranchMessage, mainBranchProblem } from "./main-branch.mjs";
 import { readBlockScalar, readMaxSessionMinutes, readPresumedDeadMinutes, readAssumedPointsPerHour, readCodeReviewLevel, CODE_REVIEW_LEVELS, readRiskMaxCriticalPerSprint, readUiConfig, isLegacyClaudeModelId, normalizeLegacyModel } from "./config-read.mjs";
 
@@ -45,32 +42,7 @@ export function checkModelTiers(dataDir) {
       hint: "Run 'shipyard-data config set-model light haiku' to route them to Haiku (fast; a failed dispatch climbs to build, then think), or 'inherit' to keep one model.",
     });
   }
-  const adv = advisorHint(dataDir);
-  if (adv) warnings.push(adv);
   return warnings;
-}
-
-/**
- * Advisor hint (4.5). Claude Code's advisor is a stronger model that reads the
- * whole conversation at decision points; Shipyard's decision ladder consults
- * it last, after the think-tier consult and before parking. It is a per-user setting
- * (`advisorModel`, `/advisor <model>`), so the CLI can only notice it is off
- * while a tier that would benefit (sonnet/haiku orchestrator or builders) is
- * configured. Read-only; a missing or unreadable settings file is no warning.
- */
-export function advisorHint(dataDir, { env = process.env, home = homedir() } = {}) {
-  if (env.CLAUDE_CODE_DISABLE_ADVISOR_TOOL === "1") return null;
-  const tiers = ["orchestrate", "build"].map((t) => String(readBlockScalar(dataDir, "models", t) ?? "").toLowerCase());
-  if (!tiers.some((t) => /sonnet|haiku/.test(t))) return null;
-  const configDir = env.CLAUDE_CONFIG_DIR && env.CLAUDE_CONFIG_DIR.trim() ? env.CLAUDE_CONFIG_DIR.trim() : join(home, ".claude");
-  let settings;
-  try { settings = JSON.parse(readFileSync(join(configDir, "settings.json"), "utf8")); } catch { return null; }
-  if (settings && typeof settings.advisorModel === "string" && settings.advisorModel.trim() && settings.advisorModel.trim() !== "off") return null;
-  return {
-    kind: "advisor-not-configured",
-    detail: "Claude Code's advisor is off while models.orchestrate/build run below opus; the decision ladder's last step before parking (rule → think-tier consult → advisor → park) is unavailable",
-    hint: "Run '/advisor opus' once (saved to your user settings). The advisor reads the whole conversation; builders inherit it.",
-  };
 }
 
 /** Errors (exit 1): an invalid max_session_minutes is ignored (budget off) but must be fixed. */

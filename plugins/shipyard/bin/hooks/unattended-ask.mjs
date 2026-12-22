@@ -19,7 +19,7 @@
  *
  * Fail open: any error, missing cursor or unreadable config allows the ask.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseFrontmatter, readEvents } from "../terminal-gate.mjs";
 import { readUnattended } from "../config-read.mjs";
@@ -97,7 +97,7 @@ const commandOf = (e) => (e?.type === "user" ? (textOf(e).match(COMMAND_NAME) ??
 export function commandStart(entries, hookInput) {
   for (let i = entries.length - 1; i >= 0; i--) {
     const name = commandOf(entries[i]);
-    if (name) return { start: i, name };
+    if (name && !SESSION_COMMAND.test(name)) return { start: i, name };
   }
   const path = typeof hookInput?.transcript_path === "string" ? hookInput.transcript_path : "";
   if (!path) return null;
@@ -108,12 +108,21 @@ export function commandStart(entries, hookInput) {
     const to = all.indexOf("\n", at);
     let name = null;
     try { name = commandOf(JSON.parse(all.slice(from, to === -1 ? all.length : to))); } catch { name = null; }
-    if (name) return { start: -1, name };
+    if (name && !SESSION_COMMAND.test(name)) return { start: -1, name };
     if (from === 0) break;
     at = all.lastIndexOf("<command-name>", from - 1); // a tool result or a quote that only mentions the tag: keep looking above it
   }
   return null;
 }
+/**
+ * Commands of Claude Code itself that change the session and start no work: typing one inside a Shipyard
+ * command does not end that command. Probed on CLI 2.1.355: after `/compact` in the middle of a discussion the
+ * last command line in the file was "compact", so every rule keyed on the running command went quiet.
+ */
+const SESSION_COMMAND = /^(compact|autocompact|model|effort|fast|advisor|context|cost|usage|status|stats|config|permissions|sandbox|hooks|mcp|plugin|reload-plugins|skills|tasks|agents|workflows|memory|export|copy|rename|color|theme|tui|vim|keybindings|scroll-speed|statusline|output-style|terminal-setup|ide|help|doctor|changelog|release-notes|feedback|btw|recap|diff|add-dir|rewind|goal|background|access|login|logout|exit|quit|resume|plan|todos|bashes|bug|upgrade|privacy-settings|chrome|voice|remote-control|insights)$/;
+/** Code Mode: the tool the model calls to run a script, and how a call made by a script is told apart (its id). */
+const SCRIPT_TOOL = "REPL";
+const fromScript = (hookInput) => /^(repl_|toolu_cc_)/.test(String(hookInput?.tool_use_id ?? ""));
 const TAIL_BYTES = 1500000;
 const fstatSizeOf = (path) => { const fd = openSync(path, "r"); try { return fstatSync(fd).size; } finally { closeSync(fd); } };
 
@@ -129,15 +138,15 @@ export function lastPersonTurn(entries, from) {
     if (results.length) {
       const answered = results.some((b) => cardIds.has(b.tool_use_id) && b.is_error !== true && !/hook error|permission.*denied/i.test(JSON.stringify(b.content ?? "")));
       if (answered) boundary = i;
-    } else if (e.isMeta !== true && textOf(e).trim() && !/^(<(system-reminder|task-notification|command-)|Stop hook feedback:)/.test(textOf(e).trim())) boundary = i; // the person typed something (a hook's hand-back is not the person)
+    } else if (e.isMeta !== true && textOf(e).trim() && e.isCompactSummary !== true && !/^(<(system-reminder|task-notification|command-|local-command-)|Stop hook feedback:)/.test(textOf(e).trim())) boundary = i; // the person typed something (a hook's hand-back is not the person)
   }
   return boundary;
 }
 
 /** The assistant's own text since the person last spoke or last answered a card (a refused card does not count as an answer). */
-function textSinceLastTurn(entries, from) {
+function textSinceLastTurn(entries, from, skipId = null) {
   const boundary = lastPersonTurn(entries, from);
-  const after = entries.slice(boundary + 1).filter((e) => e?.type === "assistant");
+  const after = entries.slice(boundary + 1).filter((e) => e?.type === "assistant" && !(skipId && e.message?.id === skipId));
   const texts = after.map(textOf).filter((t) => t && t.trim());
   const text = texts.join("\n\n");
   const last = texts.length ? texts[texts.length - 1] : "";
@@ -156,13 +165,23 @@ export function cardAbove(entries, boundary) {
     const e = entries[i];
     const call = e?.type === "assistant" ? blocksOf(e).find((b) => b.type === "tool_use" && b.name === "AskUserQuestion") : null;
     if (!call) continue;
-    const id = e.message?.id ?? null;
+    // Probed on CLI 2.1.355: with Code Mode on, the card is called from a script. Its entry is a separate
+    // `isVirtual` line with a message id of its own, after the script call's receipt (a `user` line). The
+    // message the person saw is the nearest real assistant message above it: that one's text counts.
+    let top = i;
+    if (e.isVirtual === true) {
+      // The script's own call, not a later wait for its output: the session may wait in a message of its own.
+      for (top = i - 1; top > boundary; top--) if (entries[top]?.type === "assistant" && entries[top].isVirtual !== true && blocksOf(entries[top]).some((b) => b.type === "tool_use" && b.name === SCRIPT_TOOL)) break;
+      if (top <= boundary) return { question: String(call.input?.questions?.[0]?.question ?? ""), text: "" };
+    }
+    const id = entries[top].message?.id ?? null;
     const texts = [];
-    for (let k = i; k > boundary; k--) {
+    for (let k = top; k > boundary; k--) {
       const p = entries[k];
-      if (p?.type === "user") break;
+      if (p?.isVirtual === true) continue; // another call of the same script
+      if (p?.type === "user") { if (e.isVirtual === true && id && blocksOf(p).some((b) => b.type === "tool_result")) continue; break; } // a script call's receipt sits between the blocks of its message
       if (p?.type !== "assistant") continue; // bookkeeping lines between the blocks of one message
-      if (id ? p.message?.id !== id : k !== i && blocksOf(p).some((b) => b.type === "tool_use")) break;
+      if (id ? p.message?.id !== id : k !== top && blocksOf(p).some((b) => b.type === "tool_use")) break;
       const t = blocksOf(p).filter((b) => b.type === "text").map((b) => String(b.text ?? "")).join("\n");
       if (t.trim()) texts.unshift(t);
     }
@@ -222,7 +241,15 @@ export function explainedVerdict(hookInput) {
   if (!entries) return null;
   const cmd = commandStart(entries, hookInput);
   if (!cmd || !SHIPYARD_COMMAND.test(cmd.name)) return null;
-  const { text, thought, last, boundary } = textSinceLastTurn(entries, cmd.start);
+  let { text, thought, last, boundary } = textSinceLastTurn(entries, cmd.start);
+  // Code Mode (probed on CLI 2.1.355): the message that runs the script is complete, and in the file, before the
+  // card is called. A short line written with the script ("Asking now.") is then the last text, and it hid the
+  // explanation that ended the turn before it. That one message is set aside; the message before it is judged.
+  if (fromScript(hookInput) && !endsWithMarker(last)) {
+    const running = [...entries].reverse().find((e) => e?.type === "assistant" && e.isVirtual !== true);
+    const id = running && blocksOf(running).some((b) => b.type === "tool_use") ? running.message?.id : null;
+    if (id) { const before = textSinceLastTurn(entries, cmd.start, id); if (endsWithMarker(before.last)) ({ text, thought, last, boundary } = before); }
+  }
   // The explanation of THIS question is the message right before the card, the one that ends the turn with
   // "Question follows.". Text from earlier in the same stretch does not count: seen live, a card passed on the
   // strength of a plan table written minutes before, while its own explanation was a grey line of reasoning.
@@ -251,6 +278,39 @@ export function explainedVerdict(hookInput) {
   if (holds <= 1) return { problems, held: true, reason: HELD_AGAIN, context: full };
   return { problems, reason: full };
 }
+/**
+ * One explanation, one card. A script can call two cards in a row, and nothing reaches the file between them
+ * (probed on CLI 2.1.355: a script's calls are written only when its output is delivered), so the second card
+ * would pass on the explanation of the first. The card that passes is noted beside the data; a different
+ * question from a script on the same explanation is sent back.
+ */
+const PASSED_FILE = ".card-explained.json";
+export function explanationOf(hookInput) {
+  if (!hookInput || hookInput.tool_name !== "AskUserQuestion" || !fromScript(hookInput)) return null;
+  const entries = transcriptTail(hookInput);
+  if (!entries) return null;
+  const cmd = commandStart(entries, hookInput);
+  if (!cmd || !SHIPYARD_COMMAND.test(cmd.name)) return null;
+  const boundary = lastPersonTurn(entries, cmd.start);
+  let key = null;
+  for (let i = entries.length - 1; i > boundary; i--) if (entries[i]?.type === "assistant" && endsWithMarker(textOf(entries[i]))) { key = String(entries[i].uuid ?? entries[i].message?.id ?? ""); break; }
+  if (!key) return null;
+  return { session: String(hookInput.session_id ?? ""), key, question: String(hookInput.tool_input?.questions?.[0]?.question ?? "") };
+}
+export function decideSecondCard(dataDir, hookInput) {
+  const now = explanationOf(hookInput);
+  if (!now || !dataDir) return null;
+  let was = null;
+  try { was = JSON.parse(readFileSync(join(dataDir, PASSED_FILE), "utf8")); } catch { was = null; }
+  if (was && was.session === now.session && was.key === now.key && !sameText(was.question, now.question)) {
+    return { held: true, reason: HELD, context: `Shipyard held this card: the explanation above was for the question before it ("${String(was.question).slice(0, 80)}"), and each question needs its own. ${HELD_HOW}` };
+  }
+  return { note: now };
+}
+function notePassed(dataDir, note) {
+  try { if (existsSync(dataDir)) writeFileSync(join(dataDir, PASSED_FILE), JSON.stringify(note)); } catch { /* best-effort */ }
+}
+
 export function decideExplained(hookInput) {
   const v = explainedVerdict(hookInput);
   return v && v.problems ? v : null;
@@ -411,9 +471,9 @@ export function decide(dataDir, hookInput) {
       "(0) apply what the approved plan's Risks/decisions rows or the decision log already say; " +
       "(1) rule: a defect found in the sprint is fixed in the sprint as a patch step (only severity: low may go to the backlog); " +
       "(2) a bounded call (the options are written down): one quick light-tier decision (shipyard-data decide --question ... --option A=... --option B=...); " +
-      "(3) one think-tier consult (escalating-to-thinker); (4) the advisor, when enabled; " +
-      "(5) park it: shipyard-data cursor escalate execute reason=<code>. " +
-      "Log the outcome: shipyard-data events emit execute_decision stage=<stage> subject=<id> source=rule|quick|consult|advisor|parked decision=\"...\" rationale=\"...\". " +
+      "(3) one think-tier consult (escalating-to-thinker); " +
+      "(4) park it: shipyard-data cursor escalate execute reason=<code>. " +
+      "Log the outcome: shipyard-data events emit execute_decision stage=<stage> subject=<id> source=rule|quick|consult|parked decision=\"...\" rationale=\"...\". " +
       "If only the owner can answer and nothing else can proceed, pause first (shipyard-data cursor pause execute --note \"<the question>\") — a paused sprint may ask, and the pause is reported at the sprint review as a planning gap.",
   };
 }
@@ -440,7 +500,15 @@ export function run(hookInput, env) {
         let explained = null;
         try { explained = explainedVerdict(hookInput); } catch { explained = null; }
         if (explained?.pass) { try { logEvent(dataDir, "ask_explained_same_message", {}); } catch { /* best-effort */ } explained = null; }
+        let second = null;
+        if (!explained) { try { second = decideSecondCard(dataDir, hookInput); } catch { second = null; } }
+        if (second?.held) {
+          try { logEvent(dataDir, "ask_not_explained_denied", { problems: 1, held: true, second_card: true }); } catch { /* best-effort */ }
+          process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: second.reason, additionalContext: second.context } }));
+          return 0;
+        }
         if (!explained) {
+          if (second?.note) notePassed(dataDir, second.note);
           // The card goes through. If the list did not hand it out, record it now
           // (only now: a card another rule sends back was never shown).
           if (listed?.unlisted) {

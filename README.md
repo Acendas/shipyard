@@ -205,7 +205,7 @@ After the readiness check at the start, the build asks nothing. Where it would h
 
 ```
 already decided in the plan → a written rule → quick choice (light model)
-   → one consult (think model) → Claude Code's advisor, if you turned it on → park the step, carry on
+   → one consult (think model) → park the step, carry on
 ```
 
 If the session dies, run `/ship-execute` again. It first saves any work left in builder worktrees, then continues.
@@ -557,7 +557,7 @@ Shipyard ships 8 registered agents. Each is started through an internal skill th
 | `builder-tdd-order` | After a shell command, a file edit or a file read | Inside the full builder, follows the order test change, failing run, source change, passing run, and tells the builder when a source change came first or a run is missing. Never refuses |
 | `tracker-write` | Before a comment, ticket or page is written through a connector | Inside a Shipyard command, holds the write until the person has seen it: a short text shown word for word in the chat, or a ticket text listed in the outbox table (`shipyard-data tracker outbox`) that the person has answered |
 | `source-ledger` | After a connector or web tool runs | During a discussion, counts the calls to the sources the project names (`shipyard-data sources`) and to the web; the tool's name only, never what was asked or returned |
-| `agent-ledger` | Before an agent is started or stopped | Keeps the list of live agents; enforces the agent limit and the routed model |
+| `agent-ledger` | Before an agent is started or stopped, and when a start fails | Keeps the list of live agents; enforces the agent limit and the routed model |
 | `worktree-branch` | When a worktree is created | Starts it from your current branch. Only a worktree made while Shipyard is building is named `shipyard/wt-*`; any other is `worktree-<name>` and Shipyard never renames, sweeps or removes it |
 | `lock-reap` | When a session ends | Releases any lock the session still holds |
 

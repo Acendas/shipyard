@@ -34,7 +34,7 @@ Read `REVIEW-PACK.md` and output it as the review. Do not rewrite it into a shor
 | 2 | What you can do now | Per delivered story, one line a user would recognise, plus how to see it yourself (command, scenario, device steps) |
 | 3 | Evidence | Per story: scenarios met with their proof (test or probe names, capture paths), before/after, design conformance, the user-flow verdict |
 | 4 | Quality work during the sprint | Findings by source (wave verify, spec review, gap analysis, code review, test suite) and where each went: fixed in the sprint, backlog (low severity only), accepted — with counts |
-| 5 | Decisions made without asking | The `execute_decision` table: what, why, on what basis (plan, rule, consult, advisor), and which ones are easy to reverse |
+| 5 | Decisions made without asking | The `execute_decision` table: what, why, on what basis (plan, rule, quick decision, consult), and which ones are easy to reverse |
 | 6 | Numbers | Active time and span, builder dispatches, retries (warm vs cold), consults, suite runs and reuses, wave durations, code and test delta, velocity trend; add test-suite duration and test count before/after when the project reports them. Every number has a basis word: `measured` (Shipyard counted it from its own records), `estimated` (worked out from an assumption, such as points per hour), `reported` (a session or agent said it). Keep the word on any number you add |
 | 7 | Not done | Stories and steps not finished, each with the reason and where it goes next |
 | 8 | Found but not done | Ideas captured, low-severity bugs sent to the backlog, risks noticed — each with why it was left |

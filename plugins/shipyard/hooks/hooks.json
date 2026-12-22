@@ -135,6 +135,15 @@
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/hook-runner.mjs\" builder-tdd-order"
           }
         ]
+      },
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/hook-runner.mjs\" agent-ledger"
+          }
+        ]
       }
     ]
   }

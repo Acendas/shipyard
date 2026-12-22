@@ -10,7 +10,7 @@ disable-model-invocation: true
 
 Dispatch a one-shot consult subagent on the project's **think tier** (`models.think` from config) when the orchestrating pipeline is stuck in a way the documented recovery paths don't cover. The consult returns a structured recommendation; the orchestrator executes it. The consult never mutates anything — it reads, reasons, and recommends.
 
-**Advisor last (4.5).** This consult comes before Claude Code's advisor on the decision ladder. When it declines, returns low confidence, has hit `escalation.max_consults_per_sprint`, or its recommendation fails, the caller consults the advisor (when the user has enabled it) as the final decision-maker before parking; say in your return what you could not settle so the advisor reads it in the conversation.
+**The last decision before parking.** This consult is the last rung of the decision ladder that can decide. When it declines, returns low confidence, has hit `escalation.max_consults_per_sprint`, or its recommendation fails, the caller parks the question; say in your return what you could not settle, so the sprint review can show it.
 
 ## When to invoke (the seven triggers — do NOT invoke outside these)
 

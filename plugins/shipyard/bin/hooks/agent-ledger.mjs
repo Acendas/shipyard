@@ -252,6 +252,25 @@ export function record(dataDir, hookInput) {
   if (!dataDir || !hookInput) return null;
   const input = hookInput.tool_input ?? {};
   const session = hookInput.session_id ? String(hookInput.session_id) : "";
+  // The platform refused the spawn after this hook recorded it (probed on CLI 2.1.355: past the limit on
+  // subagents running at once, the Agent call fails with "Concurrent subagent limit reached … has not
+  // started"). Without this the ledger kept an agent that never ran, and the gates waited for it.
+  if (hookInput.hook_event_name === "PostToolUseFailure") {
+    if (hookInput.tool_name !== "Agent") return null;
+    const name = typeof input.name === "string" ? input.name.trim() : "";
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) return null;
+    // Only the refusal that was seen: any other failure may be of an agent that ran, or of a second call that
+    // named a live one. A row left open is a hold someone sees; a row closed wrongly is a gate that passes.
+    if (!NOT_STARTED.test(String(hookInput.error ?? ""))) return null;
+    const events = readEvents(dataDir, 20000);
+    let at = -1;
+    for (let i = events.length - 1; i >= 0; i--) if (events[i]?.type === "agent_spawned" && events[i].agent === name) { at = i; break; }
+    if (at < 0 || events[at].via !== "hook" || String(events[at].session ?? "") !== session) return null; // not the spawn this session's call recorded
+    if (liveAgents(events.slice(0, at)).some((a) => a.name === name)) return null; // the name was alive before this call: that agent is still running
+    if (!liveAgents(events).some((a) => a.name === name)) return null;
+    logEvent(dataDir, "agent_stopped", { agent: name, reason: "never_started", via: "hook", session });
+    return { type: "agent_stopped", agent: name };
+  }
   if (hookInput.tool_name === "Agent") {
     const name = typeof input.name === "string" ? input.name.trim() : "";
     const skill = heldSkill(dataDir, session); // not spawnScope: see tooManyAgents
@@ -280,8 +299,12 @@ export function record(dataDir, hookInput) {
   return null;
 }
 
+/** The platform's refusal to start one more subagent (CLI 2.1.355): "Concurrent subagent limit reached: N are already running, so this one has not started." */
+const NOT_STARTED = /Concurrent subagent limit reached|this one has not started/i;
+
 export function run(hookInput, env) {
   const dataDir = (env && env.SHIPYARD_DATA) || process.env.SHIPYARD_DATA;
+  if (hookInput?.hook_event_name === "PostToolUseFailure") { try { record(dataDir, hookInput); } catch { /* fail open */ } return 0; }
   // The agent first: the model a step is routed to is the same for either builder, so a wrong agent is the slip to name.
   let agent = null;
   try { agent = wrongBuilderAgent(dataDir, hookInput); } catch { agent = null; }

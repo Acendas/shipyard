@@ -15,7 +15,7 @@ import { SHIPYARD_OWNED_PATHS } from "../bin/readiness-check.mjs";
 import { checkStory } from "../bin/design.mjs";
 import { validateTransition } from "../bin/pipeline-stages.mjs";
 import { liveAgents } from "../bin/agents.mjs";
-import { advisorHint } from "../bin/doctor-config.mjs";
+import { checkModelTiers } from "../bin/doctor-config.mjs";
 import { isStoryId, LEGACY_BUG_ID_RE } from "../bin/vocab.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -354,22 +354,12 @@ test("agent ledger: a wave's builders are refused past its gate; other waves' bu
   assert.deepEqual(live.map((a) => [a.name, a.wave]), [["builder-T421", 1], ["builder-T425", 2], ["spec-review-S001", 1]]);
 });
 
-test("doctor: hints at the advisor only when it is off and a sonnet/haiku tier would benefit", () => {
+test("doctor: says nothing about Claude Code's advisor, which the platform retired", () => {
   const base = mkdtempSync(join(tmpdir(), "ux-"));
   try {
     const d = dataDir(base);
-    const cfgDir = join(base, "claude"); mkdirSync(cfgDir);
-    const env = { CLAUDE_CONFIG_DIR: cfgDir };
-    writeFileSync(join(d, "config.md"), "---\nmodels:\n  think: opus\n  build: sonnet\n  orchestrate: opus\n---\n");
-    assert.equal(advisorHint(d, { env }), null, "no settings file: no nagging");
-    writeFileSync(join(cfgDir, "settings.json"), "{}");
-    assert.equal(advisorHint(d, { env })?.kind, "advisor-not-configured");
-    writeFileSync(join(cfgDir, "settings.json"), JSON.stringify({ advisorModel: "opus" }));
-    assert.equal(advisorHint(d, { env }), null);
-    writeFileSync(join(cfgDir, "settings.json"), "{}");
-    assert.equal(advisorHint(d, { env: { ...env, CLAUDE_CODE_DISABLE_ADVISOR_TOOL: "1" } }), null);
-    writeFileSync(join(d, "config.md"), "---\nmodels:\n  think: opus\n  build: opus\n  orchestrate: opus\n---\n");
-    assert.equal(advisorHint(d, { env }), null, "nothing below opus: nothing to gain");
+    writeFileSync(join(d, "config.md"), "---\nmodels:\n  think: opus\n  build: sonnet\n  orchestrate: opus\n  light: haiku\n---\n");
+    assert.equal(checkModelTiers(d).some((w) => /advisor/i.test(JSON.stringify(w))), false);
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
 
