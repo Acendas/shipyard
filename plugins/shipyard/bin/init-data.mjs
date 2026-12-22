@@ -352,6 +352,19 @@ export function bootstrapOnboarding(opts = {}) {
  * what a manifest states (a `test` script, a known test runner, a build tool);
  * never guesses a command the repo does not declare.
  */
+/** Is a program of this name on PATH? File checks only, no process: a file, and one that may be run. */
+function onPath(name) {
+  const win = process.platform === "win32";
+  const exts = win ? String(process.env.PATHEXT || ".EXE;.CMD;.BAT").split(";") : [""];
+  for (const dir of String(process.env.PATH || "").split(win ? ";" : ":")) {
+    if (!dir) continue;
+    for (const ext of exts) {
+      try { const s = statSync(join(dir, name + ext)); if (s.isFile() && (win || (s.mode & 0o111))) return true; } catch { /* not there */ }
+    }
+  }
+  return false;
+}
+
 export function detectStack(projectRoot) {
   const out = { project_type: "", tech_stack: [], testing_framework: "", unit: "", build: "" };
   const has = (p) => existsSync(join(projectRoot, p));
@@ -376,7 +389,9 @@ export function detectStack(projectRoot) {
   if (has("pyproject.toml") || has("setup.py") || has("pytest.ini") || has("requirements.txt")) {
     out.project_type = "python"; out.tech_stack.push("python");
     const py = has("pyproject.toml") ? readFileSync(join(projectRoot, "pyproject.toml"), "utf8") : "";
-    if (/pytest/.test(py) || has("pytest.ini") || has("tests") || has("test")) { out.testing_framework = "pytest"; out.unit = "python3 -m pytest -q"; }
+    // #32: `python3` is not always the interpreter that has pytest. A `pytest` on PATH is the one the
+    // person runs; with none, the module form is the guess, and the test setup shows it as not run yet.
+    if (/pytest/.test(py) || has("pytest.ini") || has("tests") || has("test")) { out.testing_framework = "pytest"; out.unit = onPath("pytest") ? "pytest -q" : "python3 -m pytest -q"; }
     return out;
   }
   if (has("Makefile") || has("makefile") || has("GNUmakefile")) {

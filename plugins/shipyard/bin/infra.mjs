@@ -99,6 +99,31 @@ function measured(dataDir, command) {
   return { runs: secs.length, median_seconds: secs.length ? secs[Math.floor(secs.length / 2)] : null };
 }
 
+/**
+ * Did this configured command ever run green (#32)? A check mark says a command works, and only a
+ * run shows that: `infra apply` once wrote a failed-only command for an interpreter that had no
+ * pytest and marked it as working. A command with `{base}` or `{files}` is logged with them filled
+ * in, so each placeholder matches any text. { green, runs, last_exit }
+ */
+function proven(dataDir, command) {
+  const cmd = String(command ?? "").trim();
+  if (!cmd) return { green: false, runs: 0, last_exit: null };
+  // A placeholder stands for at least one character, so the whole-suite command's own run is never
+  // taken as a run of `<the same command> {files}`. The log keeps the first 160 characters.
+  const parts = cmd.split(/\{[A-Za-z_]+\}/);
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = parts.length > 1 ? new RegExp(`^${parts.map(esc).join(".+")}$`) : null;
+  const same = (c) => (re ? re.test(c) || (c.length >= 160 && re.test(`${c}${parts[parts.length - 1]}`)) : c === cmd.slice(0, 160));
+  const runs = readEvents(dataDir, 20000).filter((e) => e.type === "command_run" && same(String(e.command ?? "")));
+  return { green: runs.some((e) => Number(e.exit) === 0), runs: runs.length, last_exit: runs.length ? Number(runs[runs.length - 1].exit) : null };
+}
+/** The item of a command that is set: `ok` once it ran green, `set` until then (shown with "?"). */
+function setItem(dataDir, id, title, value) {
+  const p = proven(dataDir, value);
+  if (p.green) return { id, title, state: "ok", detail: value };
+  return { id, title, state: "set", detail: `${value} (set; ${p.runs ? `ran ${p.runs} time${p.runs === 1 ? "" : "s"} and never green, last exit ${p.last_exit}` : "not run yet"})` };
+}
+
 /** The task this command filed, if any: { id, open }. Filed once per project: a closed one is not filed again. */
 function infraTask(dataDir) {
   let names = [];
@@ -134,7 +159,7 @@ export function infraReport(dataDir, { projectDir = null } = {}) {
   const suite = { command: unit, ...measured(dataDir, unit) };
   const items = [];
 
-  if (unit) items.push({ id: "test-command", title: "A command that runs the tests", state: "ok", detail: unit });
+  if (unit) items.push(setItem(dataDir, "test-command", "A command that runs the tests", unit));
   else if (stack.unit) items.push({ id: "test-command", title: "A command that runs the tests", state: "missing", detail: `none set; this project's own files point at \`${stack.unit}\``, fix: { type: "config", key: "test-commands-unit", value: stack.unit } });
   else items.push({ id: "test-command", title: "A command that runs the tests", state: "missing", detail: "none set and none found in the project; set it with `shipyard-data config set test-commands-unit \"<command>\"`" });
 
@@ -149,7 +174,7 @@ export function infraReport(dataDir, { projectDir = null } = {}) {
       ["failed-only", "After a fix, only the tests that failed run again", failed, tool.failed, tool.failedByHand],
       ["affected-tests", "After a change, only the tests it can affect run", affected, tool.affected, ""],
     ]) {
-      if (value) items.push({ id, title, state: "ok", detail: value });
+      if (value) items.push(setItem(dataDir, id, title, value));
       else if (tool.native) items.push({ id, title, state: "native", detail: tool.native });
       else if (!own && byHand) items.push({ id, title, state: "missing", detail: `not set; ${byHand}` });
       else if (own) items.push({ id, title, state: "missing", detail: `not set; ${stack.testing_framework} has it`, fix: { type: "config", key: id === "failed-only" ? "test-commands-rerun-failed" : "test-commands-scoped", value: own } });
@@ -271,8 +296,10 @@ function tagSchemeNote(dataDir, s) {
 }
 
 export function renderInfra(r) {
-  const mark = { ok: "✓", native: "✓", missing: "✗" };
-  const L = [`test setup${r.framework ? ` (${r.framework})` : ""}: ${r.items.filter((i) => i.state !== "missing").length} of ${r.items.length} in place`];
+  // "?" for a command that is set and has not run green yet: a check mark is only for one that did (#32).
+  const mark = { ok: "✓", native: "✓", set: "?", missing: "✗" };
+  const unproven = r.items.filter((i) => i.state === "set").length;
+  const L = [`test setup${r.framework ? ` (${r.framework})` : ""}: ${r.items.filter((i) => i.state !== "missing").length} of ${r.items.length} in place${unproven ? `, ${unproven} of them not run green yet (?)` : ""}`];
   for (const i of r.items) L.push(`  ${mark[i.state]} ${i.title}${i.detail ? ` — ${i.detail}` : ""}`);
   if (r.suite.command) L.push(`  whole suite: ${r.suite.median_seconds === null ? "not measured yet (measured from its next captured run)" : `about ${r.suite.median_seconds} s (${r.suite.runs} green run${r.suite.runs === 1 ? "" : "s"} measured)`}`);
   const left = r.items.some((i) => i.fix?.type === "task");
