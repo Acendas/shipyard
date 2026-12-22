@@ -271,6 +271,19 @@ export function record(dataDir, hookInput) {
     logEvent(dataDir, "agent_stopped", { agent: name, reason: "never_started", via: "hook", session });
     return { type: "agent_stopped", agent: name };
   }
+  // The model that really ran (CLI 2.1.355: the Agent result carries `resolvedModel`). The routed model is what
+  // was asked for; this is what the platform started, and the review counts steps by it.
+  if (hookInput.hook_event_name === "PostToolUse") {
+    if (hookInput.tool_name !== "Agent") return null;
+    const name = typeof input.name === "string" ? input.name.trim() : "";
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name) || !heldSkill(dataDir, session)) return null;
+    let resp = hookInput.tool_response;
+    if (typeof resp === "string") { try { resp = JSON.parse(resp); } catch { resp = null; } }
+    const model = typeof resp?.resolvedModel === "string" ? resp.resolvedModel.trim().slice(0, 80) : "";
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:\[\]-]*$/.test(model)) return null;
+    logEvent(dataDir, "agent_model", { agent: name, model, via: "hook", session });
+    return { type: "agent_model", agent: name, model };
+  }
   if (hookInput.tool_name === "Agent") {
     const name = typeof input.name === "string" ? input.name.trim() : "";
     const skill = heldSkill(dataDir, session); // not spawnScope: see tooManyAgents
@@ -304,7 +317,7 @@ const NOT_STARTED = /Concurrent subagent limit reached|this one has not started/
 
 export function run(hookInput, env) {
   const dataDir = (env && env.SHIPYARD_DATA) || process.env.SHIPYARD_DATA;
-  if (hookInput?.hook_event_name === "PostToolUseFailure") { try { record(dataDir, hookInput); } catch { /* fail open */ } return 0; }
+  if (hookInput?.hook_event_name === "PostToolUseFailure" || hookInput?.hook_event_name === "PostToolUse") { try { record(dataDir, hookInput); } catch { /* fail open */ } return 0; }
   // The agent first: the model a step is routed to is the same for either builder, so a wrong agent is the slip to name.
   let agent = null;
   try { agent = wrongBuilderAgent(dataDir, hookInput); } catch { agent = null; }

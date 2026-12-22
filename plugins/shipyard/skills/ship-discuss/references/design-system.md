@@ -68,7 +68,7 @@ When the owner wants none: `design-system none --answer "<their words>"`. Never 
 
 The owner's feedback is given in one place: the Claude Design artifact. Build a Design System artifact from the record (the DESIGN stage's rules for artifacts apply: private, never published without the owner's go) and give them the link. Their comments go into the record first, then the artifact is updated from it. The record is what is signed; the artifact is a view of it.
 
-Only when the `Artifact` tool is not available (say so in one line): `shipyard-data design-system render` and give them the path of the book to look at, and take their feedback in the chat.
+Only when the session has neither the `Artifact` tool nor the artifacts connector (say so in one line): `shipyard-data design-system render` and give them the path of the book to look at, and take their feedback in the chat.
 
 Explain in the chat what they are about to sign (the values in a table, the components, the rules that can fail a screen), then one card. On yes:
 

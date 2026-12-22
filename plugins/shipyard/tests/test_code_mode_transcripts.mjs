@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import { cardAbove, commandStart, lastPersonTurn, explainedVerdict, decideSecondCard, run as askRun } from "../bin/hooks/unattended-ask.mjs";
 import { decideHelper } from "../bin/hooks/ask-after-explain.mjs";
 import { record } from "../bin/hooks/agent-ledger.mjs";
+import { buildReviewPack, renderReviewPack } from "../bin/review-pack.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 let n = 0;
@@ -177,5 +178,31 @@ test("the failed-spawn rule is wired, and runs through the hook runner with no o
     assert.equal(r.status, 0);
     assert.equal(r.stdout, "", "a failure hook decides nothing");
     assert.equal(f.log().at(-1).reason, "never_started");
+  } finally { f.cleanup(); }
+});
+
+test("the model that really ran is logged from the Agent result, and the review counts builders by it", () => {
+  const f = ledger();
+  try {
+    writeFileSync(join(f.d, ".shipyard-events.jsonl"), JSON.stringify({ ts: new Date(Date.now() - 60000).toISOString(), type: "pipeline_tick_started", pipeline: "ship-execute", sprint: "sprint-001", stage: "wave_1_dispatch" }) + "\n");
+    const done = (name, resp, o = {}) => record(f.d, { ...f.spawn(name), hook_event_name: "PostToolUse", tool_response: resp, ...o });
+    assert.deepEqual(done("builder-P001", { status: "async_launched", resolvedModel: "claude-haiku-5-5" }), { type: "agent_model", agent: "builder-P001", model: "claude-haiku-5-5" });
+    assert.equal(done("builder-P002", JSON.stringify({ resolvedModel: "claude-sonnet-5-6" }))?.model, "claude-sonnet-5-6", "a result that arrives as text");
+    assert.equal(done("builder-P003", { status: "completed" }), null, "no model in the result: nothing is made up");
+    assert.equal(done("builder-P004", { resolvedModel: "x y; rm" }), null);
+    assert.equal(done("builder-P005", { resolvedModel: "claude-haiku-5-5" }, { session_id: "other" }), null, "another session's agent");
+    // a later start of the same builder (a climb) replaces the earlier one
+    done("builder-P001", { resolvedModel: "claude-sonnet-5-6" });
+    done("critic-1", { resolvedModel: "claude-opus-5-6" });
+    for (const sub of ["sprints/current", "spec/stories", "spec/steps", "spec/ideas"]) mkdirSync(join(f.d, sub), { recursive: true });
+    writeFileSync(join(f.d, "config.md"), "---\nconfig_version: 5\n---\n");
+    writeFileSync(join(f.d, ".project-root"), "/nonexistent\n");
+    writeFileSync(join(f.d, "sprints/current/SPRINT.md"), "---\nid: sprint-001\nstatus: in-progress\nstories: []\n---\n");
+    writeFileSync(join(f.d, ".shipyard-events.jsonl"), readFileSync(join(f.d, ".shipyard-events.jsonl"), "utf8") + JSON.stringify({ ts: new Date(Date.now() + 60000).toISOString(), type: "pipeline_tick_completed", pipeline: "ship-execute", sprint: "sprint-001", stage: "wave_1_gate" }) + "\n");
+    const pack = buildReviewPack(f.d);
+    assert.deepEqual(pack.effort.ran_on, { "claude-sonnet-5-6": 2 }, "builders only, each by its last start");
+    assert.match(renderReviewPack(pack), /- Builders by the model that ran: claude-sonnet-5-6 2/);
+    const hooks = JSON.parse(readFileSync(join(ROOT, "hooks", "hooks.json"), "utf8")).hooks;
+    assert.match(JSON.stringify(hooks.PostToolUse.find((h) => h.matcher === "Agent")?.hooks ?? []), /agent-ledger/);
   } finally { f.cleanup(); }
 });

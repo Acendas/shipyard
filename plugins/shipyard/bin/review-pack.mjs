@@ -347,6 +347,15 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
       for (const { model, attempt } of last.values()) { out[model] ??= { steps: 0, climbed: 0 }; out[model].steps++; if (attempt > 1) out[model].climbed++; }
       return out;
     })(),
+    // After 4.1.2: the model the platform really started each builder on (its last start), from the hook's
+    // `agent_model` events. `by_model` above is what the session wrote down; this is what ran.
+    ran_on: (() => {
+      const last = new Map();
+      for (const e of of("agent_model")) { const a = String(e.agent ?? ""); if (/^(builder|fix)-/.test(a) && e.model) last.set(a, String(e.model)); }
+      const out = {};
+      for (const m of last.values()) out[m] = (out[m] ?? 0) + 1;
+      return out;
+    })(),
   };
 
   // ---- discovered, not done
@@ -495,6 +504,7 @@ export function renderReviewPack(p) {
   L.push(`- ${e.builder_dispatches} builder dispatches by ${e.distinct_agents} agents; ${e.redispatches} retries (${e.warm_fixes} warm); ${e.consults} think-tier consults; ${e.interface_relays} interface relays`);
   const bm = Object.entries(e.by_model ?? {});
   if (bm.length) L.push(`- Steps finished by model: ${bm.map(([m, v]) => `${m} ${v.steps}${v.climbed ? ` (${v.climbed} after climbing a rung)` : ""}`).join(", ")}`);
+  if (Object.keys(e.ran_on ?? {}).length) L.push(`- Builders by the model that ran: ${ranOnLine(e)}`);
   L.push(`- Full verification runs: ${e.full_suite_runs} recorded, ${e.suite_reuses} reused`);
   if (commandRunsLine(e)) L.push(`- Build and test runs: ${commandRunsLine(e)}`);
   L.push(`- Full suite proof: ${proofLine(e)}`);
@@ -530,6 +540,8 @@ const SHORTCUTS_SHOWN = 50;
 // hide the rest of section 9 when the review is rendered.
 const noHtml = (t) => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
 const SHORTCUT_RULE = 'A shortcut is a comment at the start of a line or after code and a space: `shortcut: <the limit>, <when to revisit>`; the limit ends at the first ", " followed by a word.';
+/** "claude-haiku-5-5 12, claude-sonnet-5-6 4": most builders first. */
+const ranOnLine = (e) => Object.entries(e.ran_on ?? {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([m, n]) => `${m} ${n}`).join(", ");
 /** "Build and test runs: 9 runs, 44 min (31% of active time), 3 red; longest ...". Empty when nothing was captured. */
 function commandRunsLine(e) {
   const c = e.command_runs;
@@ -638,6 +650,7 @@ export function renderReviewDocument(p) {
   row("Retries", `${e.redispatches} (${e.warm_fixes} warm fixes)`, BASIS.reported);
   const bm = Object.entries(e.by_model ?? {});
   row("Steps finished by model", bm.length ? bm.map(([m, v]) => `${m} ${v.steps}${v.climbed ? ` (${v.climbed} after a failed first try)` : ""}`).join(", ") : "not recorded", BASIS.reported);
+  if (Object.keys(e.ran_on ?? {}).length) row("Builders by the model that ran", ranOnLine(e), BASIS.measured);
   row("Think-tier consults", e.consults, BASIS.reported);
   row("Full test runs", `${e.full_suite_runs} recorded, ${e.suite_reuses} reused`, BASIS.measured);
   if (commandRunsLine(e)) row("Build and test runs", commandRunsLine(e), BASIS.measured);

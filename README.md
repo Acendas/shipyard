@@ -462,7 +462,7 @@ Settings live in `config.md` in the project's data folder. The file is created w
 | `models.think` / `build` / `light` | `opus` / `sonnet` / `haiku` | The model for hard work, for reasoning, and for small steps. A project created before 4.0.0 has no `light` until you set it: `shipyard-data config set-model light haiku` |
 | `models.orchestrate` | `opus` | The model that runs the four main commands |
 | `routing.size_tiers` | `S=light,M=build,L=think,XL=think` | Which model a step gets, by its size |
-| `execution.max_agents` | 100 | Most agents alive at once. `shipyard-data config set-max-agents <n>` |
+| `execution.max_agents` | 100 | Most agents alive at once. `shipyard-data config set-max-agents <n>`. Claude Code itself starts at most 64 subagents at once (32 on a small machine); past that it refuses the start and the session tries again when one has ended |
 | `execution.wake_minutes` | 10 | How often a waiting build wakes itself to look at the work |
 | `execution.isolation` | `worktree` | `worktree`: builders work in separate copies, in parallel. `none`: one at a time, in place. `shipyard-data config set-isolation <worktree\|none>` |
 | `execution.verify` | `milestone` | `milestone`: builders run no build and no test; both run once per milestone. `step`: every step runs its own check. Needs a test command; without one it is `step` |
