@@ -276,12 +276,13 @@ export function record(dataDir, hookInput) {
   if (hookInput.hook_event_name === "PostToolUse") {
     if (hookInput.tool_name !== "Agent") return null;
     const name = typeof input.name === "string" ? input.name.trim() : "";
-    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name) || !heldSkill(dataDir, session)) return null;
+    const skill = heldSkill(dataDir, session);
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name) || !skill) return null;
     let resp = hookInput.tool_response;
     if (typeof resp === "string") { try { resp = JSON.parse(resp); } catch { resp = null; } }
     const model = typeof resp?.resolvedModel === "string" ? resp.resolvedModel.trim().slice(0, 80) : "";
     if (!/^[A-Za-z0-9][A-Za-z0-9._:\[\]-]*$/.test(model)) return null;
-    logEvent(dataDir, "agent_model", { agent: name, model, via: "hook", session });
+    logEvent(dataDir, "agent_model", { agent: name, model, agent_type: String(input.subagent_type ?? "").slice(0, 80), via: "hook", session, skill });
     return { type: "agent_model", agent: name, model };
   }
   if (hookInput.tool_name === "Agent") {

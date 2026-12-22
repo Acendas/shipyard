@@ -347,13 +347,18 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
       for (const { model, attempt } of last.values()) { out[model] ??= { steps: 0, climbed: 0 }; out[model].steps++; if (attempt > 1) out[model].climbed++; }
       return out;
     })(),
-    // After 4.1.2: the model the platform really started each builder on (its last start), from the hook's
-    // `agent_model` events. `by_model` above is what the session wrote down; this is what ran.
+    // After 4.1.2: the model the platform really started each builder on, from the hook's `agent_model`
+    // events: one count per start, so a step that climbed a rung shows on both models. Only the build's own
+    // step builders (the name ends in a step id); the review's fixers and other commands' helpers are not
+    // builders. `by_model` above is what the session wrote down about finished steps; this is what was started.
     ran_on: (() => {
-      const last = new Map();
-      for (const e of of("agent_model")) { const a = String(e.agent ?? ""); if (/^(builder|fix)-/.test(a) && e.model) last.set(a, String(e.model)); }
       const out = {};
-      for (const m of last.values()) out[m] = (out[m] ?? 0) + 1;
+      for (const e of of("agent_model")) {
+        const a = String(e.agent ?? "");
+        if (e.skill !== "ship-execute" || !/^(builder|fix)-(?:.*-)?[PT]\d{3,}$/.test(a) || !e.model) continue;
+        const m = String(e.model).replace(/\[[^\]]*\]$/, "");
+        out[m] = (out[m] ?? 0) + 1;
+      }
       return out;
     })(),
   };
@@ -504,7 +509,7 @@ export function renderReviewPack(p) {
   L.push(`- ${e.builder_dispatches} builder dispatches by ${e.distinct_agents} agents; ${e.redispatches} retries (${e.warm_fixes} warm); ${e.consults} think-tier consults; ${e.interface_relays} interface relays`);
   const bm = Object.entries(e.by_model ?? {});
   if (bm.length) L.push(`- Steps finished by model: ${bm.map(([m, v]) => `${m} ${v.steps}${v.climbed ? ` (${v.climbed} after climbing a rung)` : ""}`).join(", ")}`);
-  if (Object.keys(e.ran_on ?? {}).length) L.push(`- Builders by the model that ran: ${ranOnLine(e)}`);
+  if (Object.keys(e.ran_on ?? {}).length) L.push(`- Builder starts by the model that ran: ${ranOnLine(e)} (each start counted, finished or not)`);
   L.push(`- Full verification runs: ${e.full_suite_runs} recorded, ${e.suite_reuses} reused`);
   if (commandRunsLine(e)) L.push(`- Build and test runs: ${commandRunsLine(e)}`);
   L.push(`- Full suite proof: ${proofLine(e)}`);
@@ -650,7 +655,7 @@ export function renderReviewDocument(p) {
   row("Retries", `${e.redispatches} (${e.warm_fixes} warm fixes)`, BASIS.reported);
   const bm = Object.entries(e.by_model ?? {});
   row("Steps finished by model", bm.length ? bm.map(([m, v]) => `${m} ${v.steps}${v.climbed ? ` (${v.climbed} after a failed first try)` : ""}`).join(", ") : "not recorded", BASIS.reported);
-  if (Object.keys(e.ran_on ?? {}).length) row("Builders by the model that ran", ranOnLine(e), BASIS.measured);
+  if (Object.keys(e.ran_on ?? {}).length) row("Builder starts by the model that ran", `${ranOnLine(e)} (each start counted, finished or not)`, BASIS.measured);
   row("Think-tier consults", e.consults, BASIS.reported);
   row("Full test runs", `${e.full_suite_runs} recorded, ${e.suite_reuses} reused`, BASIS.measured);
   if (commandRunsLine(e)) row("Build and test runs", commandRunsLine(e), BASIS.measured);

@@ -193,17 +193,25 @@ test("the model that really ran is logged from the Agent result, and the review 
     assert.equal(done("builder-P003", { status: "completed" }), null, "no model in the result: nothing is made up");
     assert.equal(done("builder-P004", { resolvedModel: "x y; rm" }), null);
     assert.equal(done("builder-P005", { resolvedModel: "claude-haiku-5-5" }, { session_id: "other" }), null, "another session's agent");
-    // a later start of the same builder (a climb) replaces the earlier one
-    done("builder-P001", { resolvedModel: "claude-sonnet-5-6" });
+    // a later start of the same builder (a climb) is a second start
+    done("builder-P001", { resolvedModel: "claude-sonnet-5-6[1m]" });
     done("critic-1", { resolvedModel: "claude-opus-5-6" });
+    done("builder-notes-helper", { resolvedModel: "claude-opus-5-6" });
+    done("fix-S001-P007", { resolvedModel: "claude-haiku-5-5" });
     for (const sub of ["sprints/current", "spec/stories", "spec/steps", "spec/ideas"]) mkdirSync(join(f.d, sub), { recursive: true });
     writeFileSync(join(f.d, "config.md"), "---\nconfig_version: 5\n---\n");
     writeFileSync(join(f.d, ".project-root"), "/nonexistent\n");
     writeFileSync(join(f.d, "sprints/current/SPRINT.md"), "---\nid: sprint-001\nstatus: in-progress\nstories: []\n---\n");
     writeFileSync(join(f.d, ".shipyard-events.jsonl"), readFileSync(join(f.d, ".shipyard-events.jsonl"), "utf8") + JSON.stringify({ ts: new Date(Date.now() + 60000).toISOString(), type: "pipeline_tick_completed", pipeline: "ship-execute", sprint: "sprint-001", stage: "wave_1_gate" }) + "\n");
     const pack = buildReviewPack(f.d);
-    assert.deepEqual(pack.effort.ran_on, { "claude-sonnet-5-6": 2 }, "builders only, each by its last start");
-    assert.match(renderReviewPack(pack), /- Builders by the model that ran: claude-sonnet-5-6 2/);
+    assert.deepEqual(pack.effort.ran_on, { "claude-haiku-5-5": 2, "claude-sonnet-5-6": 2 }, "step builders only, every start, a context suffix dropped");
+    assert.match(renderReviewPack(pack), /- Builder starts by the model that ran: claude-haiku-5-5 2, claude-sonnet-5-6 2 \(each start counted, finished or not\)/);
+    // the review's own fixers run under the same lock file with another command's name
+    writeFileSync(join(f.d, ".active-execution.json"), JSON.stringify({ skill: "ship-review", session_id: "s1" }));
+    writeFileSync(join(f.d, ".shipyard-events.jsonl"), readFileSync(join(f.d, ".shipyard-events.jsonl"), "utf8").trim().split("\n").slice(0, -1).join("\n") + "\n");
+    done("fix-batch-P002", { resolvedModel: "claude-opus-5-6" });
+    writeFileSync(join(f.d, ".shipyard-events.jsonl"), readFileSync(join(f.d, ".shipyard-events.jsonl"), "utf8") + JSON.stringify({ ts: new Date(Date.now() + 60000).toISOString(), type: "pipeline_tick_completed", pipeline: "ship-review", sprint: "sprint-001", stage: "review_scan" }) + "\n");
+    assert.equal(buildReviewPack(f.d).effort.ran_on["claude-opus-5-6"], undefined, "a review fixer is not a builder");
     const hooks = JSON.parse(readFileSync(join(ROOT, "hooks", "hooks.json"), "utf8")).hooks;
     assert.match(JSON.stringify(hooks.PostToolUse.find((h) => h.matcher === "Agent")?.hooks ?? []), /agent-ledger/);
   } finally { f.cleanup(); }
