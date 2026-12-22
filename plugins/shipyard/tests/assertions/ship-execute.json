@@ -5755,5 +5755,12 @@
     "pattern": "The exit code is an `auto` probe.s verdict: exit 0 is PASS even when the probe prints nothing",
     "target": "ref:pipeline-sprint-complete.md",
     "why": "issue 40: an assert-only auto probe stopped the sprint at sprint_demo_probes"
+  },
+  {
+    "name": "data_folder_finding_gets_no_fix_step",
+    "type": "contains",
+    "pattern": "gets no fix step from `story-review fixes`, because a step returns a commit and that file is in no repository",
+    "target": "ref:pipeline-wave.md",
+    "why": "#21: a fix step for a step file could not return a commit; the finding stays owed and is decided another way"
   }
 ]

@@ -272,6 +272,13 @@ test("rubric set and remove touch one line only, in a file with Windows line end
     r = f.cli("rubric", "remove", "ex", "--answer", "ok");
     assert.equal(r.status, 0, r.stderr);
     assert.equal(readFileSync(path, "utf8"), "# R\n\n```\n- [code] ex: an example\n```\n\n\n- [code] keep: stays\n");
+    // The reader and the writer agree on which line is the row: an example of the same id is not it.
+    writeFileSync(path, "# R\n\n```\n- [tests] keep: an example (draft)\n```\n\n- [code] keep: stays\n");
+    r = f.cli("rubric", "set", "keep", "--draft", "--answer", "ok");
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(readFileSync(path, "utf8"), "# R\n\n```\n- [tests] keep: an example (draft)\n```\n\n- [code] keep: stays (draft)\n");
+    assert.deepEqual(JSON.parse(f.cli("rubric", "--for", "tests", "--json").stdout).rules.filter((x) => x.id === "keep"), [], "the example is no rule");
+    writeFileSync(path, "# R\n\n- [code] keep: stays\n");
     // Must was asked: a "(draft)" typed at the end of the new text does not make it a draft.
     r = f.cli("rubric", "set", "keep", "--rule", "never do x (draft)", "--must", "--answer", "ok");
     assert.equal(r.status, 0, r.stderr);

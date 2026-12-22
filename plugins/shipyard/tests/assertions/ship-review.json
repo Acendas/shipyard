@@ -2733,5 +2733,12 @@
     "pattern": "the exit code is an `auto` probe.s verdict, so exit 0 with no output is PASS",
     "target": "ref:review-stages-approval.md",
     "why": "issue 40"
+  },
+  {
+    "name": "rubric_proposal_can_be_rejected_or_changed",
+    "type": "contains",
+    "pattern": "shipyard-data rubric set <id>",
+    "target": "ref:sprint-review.md",
+    "why": "#35: the review names the verbs that reject a proposal and change or remove a row"
   }
 ]
