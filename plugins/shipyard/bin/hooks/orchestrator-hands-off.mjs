@@ -36,7 +36,9 @@
  * `git check-ignore`, run only when the call would be refused; a builder's
  * worktree is still refused), a target the code builds at run time (a
  * variable, argv), a relative target after a `cd` that cannot be followed, and
- * a commit in another repository (`git -C <dir>`, `cd <dir> && git commit`).
+ * a commit known to be in another repository (`git -C <dir>`,
+ * `cd <dir> && git commit`; after a `cd` that cannot be followed a commit is
+ * still refused).
  * A path with a backslash in it is not judged, so the hook does nothing on
  * Windows. It is a reminder, not a wall: `rm`, `touch`, a script file and
  * other ways to write are not looked for.
@@ -449,7 +451,7 @@ const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 /** Expand $NAME / ${NAME} / $PWD / $(pwd) with what the command itself set; [] when it cannot. */
 function expand(text, ctx) {
-  let out = [String(text)];
+  let out = [String(text).replace(/\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)/g, () => ctx.root)];
   for (let guard = 0; guard < 6; guard++) {
     const next = [];
     let changed = false;
@@ -708,10 +710,9 @@ function nonOptions(args) {
   return args.filter((a) => !a.startsWith("-") || a === "-");
 }
 
-/** Does a git command run in `dir` act on this repository? Where the command never left its start: yes. */
+/** Does a git command run in `dir` act on this repository? Yes, unless it is known to stand somewhere else. */
 function gitHere(dir, known, moved, ctx) {
-  if (!moved) return true;
-  if (!known) return false;
+  if (!moved || !known) return true;
   return inside(dir, ctx.root) || inside(real(dir), ctx.root);
 }
 

@@ -24,8 +24,11 @@
  * Only the builder's own changes count. A build in place shares the tree with
  * the owner, so: the first call records the tree as it was found and blames
  * nothing; an Edit or Write is blamed for the file it names and no other; a
- * shell command is blamed for a changed source file only when it names that
- * file and is not plainly a read or a test run.
+ * shell command that is plainly a read or a test run is blamed for nothing,
+ * one that names changed source files for those, and one that names none
+ * (`git apply`, a script, a formatter) for every source file that changed.
+ * Reads take no new look at the tree, so a change somebody else made between
+ * two of the builder's writing shell commands can still be counted as its own.
  * After a call it says, at most twice per kind and only to the builder:
  *   order  a source file changed before any test file did (or in the same call):
  *          take the edit back out, then test, red, change, green;
@@ -262,9 +265,11 @@ export function recordCall(state, { tool, command = "", filePath = null, cwd = n
   const changed = { test: [], source: [], reset: [] };
   const named = FILE_TOOLS.has(tool) ? relPath(filePath, st.root, cwd) : null;
   const shellWrites = tool === "Bash" && !readOnlyCall(tool, command);
-  // Could this call have written the file? A file tool writes the one it names. A shell command is held to a
-  // source file only when it names it; a test file counts either way (that only spares the builder a message).
-  const couldWrite = (p, cls) => (named !== null ? p === named : shellWrites && (cls === "test" || String(command).includes(basename(p))));
+  // Could this call have written the file? A file tool writes the one it names. A shell command that names
+  // changed source files wrote those; one that names none may have written any. A test file counts either way.
+  const namedByShell = new Set(!shellWrites ? [] : Object.keys(snapNow)
+    .filter((p) => prev[p] !== snapNow[p] && fileClass(p) === "source" && String(command).includes(basename(p))));
+  const couldWrite = (p, cls) => (named !== null ? p === named : shellWrites && (cls === "test" || namedByShell.size === 0 || namedByShell.has(p)));
   if (firstCall) {
     if (named && fileClass(named) === "test") st.firstTest = call;
   } else {
