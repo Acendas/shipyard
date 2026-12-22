@@ -31,6 +31,7 @@ const INDIRECT = {
   "bin/discuss-questions.mjs type": "callers",
   "bin/shipyard-data.mjs canonical": "cli",
   "bin/hooks/builder-foreground.mjs v.event": "event-property",
+  "bin/hooks/orchestrator-hands-off.mjs v.event": "event-property",
 };
 
 function files(dir, ext) {
