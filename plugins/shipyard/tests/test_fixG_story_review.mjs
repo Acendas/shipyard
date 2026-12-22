@@ -1,7 +1,7 @@
 /** fixG: a confirming round must confirm a fix that happened; the ways forward are CLI verbs. Run: node --test tests/test_fixG_story_review.mjs */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { fixture, RET, commit, git } from "./fixG_fixture.mjs";
 import { storySettled } from "../bin/terminal-gate.mjs";
@@ -360,5 +360,11 @@ test("#21 inDataFolder: a path that leaves the data folder, or lies inside the p
     assert.equal(inDataFolder(f.d, ".shipyard/spec/steps/P001-x.md", rel), false, "the project has no .shipyard link to this folder");
     assert.equal(inDataFolder(f.d, "src/a.ts", rel), false);
     for (const odd of [null, undefined, "", "no implementation found", 5]) assert.equal(inDataFolder(f.d, odd, rel), false);
+    // Through the project's own link to the data folder, absolute or relative: the data folder's file.
+    symlinkSync(f.d, join(f.repo, ".shipyard"));
+    const rel2 = touchesMapper(f.d);
+    assert.equal(inDataFolder(f.d, join(f.repo, ".shipyard/spec/steps/P001-x.md"), rel2), true);
+    assert.equal(inDataFolder(f.d, ".shipyard/spec/steps/P001-x.md:3", rel2), true);
+    assert.equal(inDataFolder(f.d, join(f.repo, "src/a.ts"), rel2), false);
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
