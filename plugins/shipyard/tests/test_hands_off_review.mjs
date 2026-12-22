@@ -267,6 +267,10 @@ test("a repository file named through a link is judged where it really is", () =
   assert.match(at("Bash", { command: "echo y > src/app.py" })?.what ?? "", /^shell redirection onto /);
   assert.equal(at("Bash", { command: "git add -A && git commit -m x" }), null);
   assert.equal(at("Edit", { file_path: join(link, ".git", "info", "exclude") }), null, "inside .git stays writable");
+  assert.equal(at("Bash", { command: "npm test > build/out.txt 2>&1" }), null, "a target git ignores, through the link");
+  assert.equal(at("Write", { file_path: join(link, "build", "x.txt") }), null, "the same for a file tool");
+  assert.equal(decide({ tool_name: "Write", session_id: "S1", cwd: p.repo, tool_input: { file_path: join(link, "build", "x.txt") } }, p.data), null, "the link in the file's path only");
+  assert.match(at("Bash", { command: "echo y > .claude/worktrees/wt-1/a.py" })?.what ?? "", /^shell redirection onto /, "a builder's worktree is still refused");
   const dataLink = join(p.base, "data-link");
   symlinkSync(p.data, dataLink);
   assert.equal(at("Write", { file_path: join(dataLink, "notes.md") }), null, "the data folder through a link");

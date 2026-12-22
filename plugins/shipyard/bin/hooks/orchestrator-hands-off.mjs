@@ -915,6 +915,8 @@ function ignoredPaths(root, paths) {
  * ignored). Returns null when git could not say, and the call then passes.
  */
 function withoutIgnored(findings, root) {
+  // A target named through a link is asked about where it really is: git answers for paths inside the checkout only.
+  findings = findings.map((f) => (f.path && !inside(f.path, root) ? { ...f, path: realNearest(f.path) } : f));
   const asks = (f) => f.path && inside(f.path, root) && !inside(f.path, join(root, WORKTREES));
   const paths = [...new Set(findings.filter(asks).map((f) => f.path))].slice(0, 64);
   if (!paths.length) return findings;
