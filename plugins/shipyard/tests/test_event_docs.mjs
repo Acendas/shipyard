@@ -96,7 +96,10 @@ function writtenTypes() {
   return { types, unread };
 }
 
-const catalogTypes = () => new Set([...readFileSync(CATALOG, "utf8").matchAll(/^\| `([a-z][a-z0-9_]*)`/gm)].map((m) => m[1]));
+const rowTypes = (text) => new Set([...text.matchAll(/^\| `([a-z][a-z0-9_]*)`/gm)].map((m) => m[1]));
+const catalogTypes = () => rowTypes(readFileSync(CATALOG, "utf8"));
+/** The catalog's rows that something emits: the section of reserved types with no emitter is left out. */
+const emittedCatalogTypes = () => rowTypes(readFileSync(CATALOG, "utf8").replace(/^### Negative-assertion markers[\s\S]*?(?=^## )/m, ""));
 
 test("the catalog's envelope names the fields every event record carries", () => {
   const dir = mkdtempSync(join(tmpdir(), "event-docs-"));
@@ -134,6 +137,7 @@ test("every event type a skill or agent emits through `shipyard-data events emit
 test("the live-progress filter names only event types that something emits", () => {
   const filter = readFileSync(LIVE_STREAMING, "utf8").match(/grep --line-buffered -E '\(([^)]*)\)'/);
   assert.ok(filter, "live-streaming.md has the grep filter");
-  const known = new Set([...writtenTypes().types, ...catalogTypes(), ...skillEmittedTypes()]);
+  const known = new Set([...writtenTypes().types, ...emittedCatalogTypes(), ...skillEmittedTypes()]);
+  assert.ok(!emittedCatalogTypes().has("silent_failure") && catalogTypes().has("silent_failure"), "a reserved type with no emitter is not one the filter may name");
   assert.deepEqual(filter[1].split("|").filter((t) => !known.has(t)), []);
 });
