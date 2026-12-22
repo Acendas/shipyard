@@ -109,7 +109,7 @@ const CLI_OWNED_BASENAMES = new Set([
   ".ports.json",
 ]);
 
-// After 4.1.1: written only by `rubric accept|add|done-rule add --answer`; guarded at the data folder's root only.
+// After 4.1.1: written only by `rubric accept|add|set|remove|done-rule add|remove --answer`; guarded at the data folder's root only.
 const OWNER_RULE_FILES = new Set(["rubric.md", "done.md"]);
 
 // v3.7.0: the two skill-mutex lock files are now CLI-owned too —
@@ -492,7 +492,10 @@ export async function run(hookInput, _env) {
             '  - accept one:     shipyard-data rubric accept <rp-id> --answer "<the owner\'s words>" [--done-rule] [--must]\n' +
             '  - a rule of the owner\'s own: shipyard-data rubric add --kind <code|tests|ui> --rule "<rule>" --answer "<the owner\'s words>" [--must]\n' +
             '  - replace a plugin rule for this project: shipyard-data rubric add --kind <code|tests|ui> --id <rb-id> --rule "<the project\'s rule>" --answer "<the owner\'s words>" [--must]\n' +
-            '  - a done rule:     shipyard-data rubric done-rule add "<line>" --answer "<the owner\'s words>"',
+            '  - change a row (must or draft, kind, words): shipyard-data rubric set <id> [--must|--draft] [--kind <code|tests|ui>] [--rule "<rule>"] --answer "<the owner\'s words>"\n' +
+            '  - take a row out:  shipyard-data rubric remove <id> --answer "<the owner\'s words>"\n' +
+            '  - say no to a proposal: shipyard-data rubric reject <rp-id> --answer "<the owner\'s words>"\n' +
+            '  - a done rule:     shipyard-data rubric done-rule add|remove "<line>" --answer "<the owner\'s words>"',
         },
       }));
       return 0;

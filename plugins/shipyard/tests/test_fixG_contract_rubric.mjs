@@ -43,7 +43,8 @@ test("#10 the step a resolution names must be one of the story's own", () => {
 
 test("#9 a shared literal with a backtick or a newline never becomes a done rule", () => {
   const f = (snippet, i) => ({ class: "template-x", file: `src/${i}.ts`, summary: `s${i}`, snippet });
-  const ledger = { stories: { S001: { rounds: [{ findings_list: [f("x = `${a}", 1), f("x = `${b}", 2), f("x = `${c}", 3)] }] } } };
+  // one round per finding: a class counts once per story and round
+  const ledger = { stories: { S001: { rounds: [f("x = `${a}", 1), f("x = `${b}", 2), f("x = `${c}", 3)].map((x, i) => ({ round: i + 1, findings_list: [x] })) } } };
   const p = proposeRules({ ledger })[0];
   assert.ok(p, "the class is still proposed as a rule");
   assert.equal(p.done_rule, null);
