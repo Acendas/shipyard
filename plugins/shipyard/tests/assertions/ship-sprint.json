@@ -2120,5 +2120,12 @@
     "pattern": "already ended: `shipyard-data agents stopped <name>`",
     "target": "ref:extend-mode.md",
     "why": "issue 23"
+  },
+  {
+    "name": "infra_unproven_command_marked",
+    "type": "contains",
+    "pattern": "is a command that is set and has not run green yet",
+    "target": "ref:plan-mode.md",
+    "why": "#32: a check mark is only for a test command that ran green; the planner says so when it shows the lines"
   }
 ]

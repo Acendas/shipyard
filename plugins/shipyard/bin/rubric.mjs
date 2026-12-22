@@ -84,7 +84,11 @@ function projectRows(dataDir) {
   let text = "";
   try { if (!dataDir || !existsSync(p)) return []; text = readFileSync(p, "utf8").slice(0, MAX_FILE); } catch { return []; }
   const out = [];
+  // A line inside a code fence is an example, not a row: the same reading as `findRow`, which writes.
+  let fenced = false;
   for (const line of text.split(/\r?\n/)) {
+    if (/^[ \t]*(```|~~~)/.test(line)) { fenced = !fenced; continue; }
+    if (fenced) continue;
     const m = /^\s*-\s*\[(code|tests|ui)\]\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*:\s*(.+?)\s*$/.exec(line);
     if (!m) continue;
     let rule = m[3];
