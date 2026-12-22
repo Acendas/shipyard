@@ -5782,10 +5782,40 @@
     "why": "The orchestrator never builds: a builder agent builds and commits every step, and the orchestrator-hands-off hook refuses the session's own repository writes during /ship-execute."
   },
   {
-    "name": "hands_off_no_commit",
+    "name": "hands_off_no_apply_or_patch",
     "type": "contains",
-    "pattern": "runs `git commit`, `git apply`, `git am` or `patch` on the repository",
-    "why": "The orchestrator never builds: a builder agent builds and commits every step, and the orchestrator-hands-off hook refuses the session's own repository writes during /ship-execute."
+    "pattern": "- runs `git apply`, `git am` or `patch` on the repository, or records `shipyard-data task-return` for a step",
+    "why": "The session never edits or writes a repository file, and the hook refuses that. It may commit work a builder left uncommitted, a merge or a state update. A replay of a real sprint showed about half of its commits are of this kind and no CLI verb replaces them."
+  },
+  {
+    "name": "hands_off_commit_not_in_never_list",
+    "type": "not_contains",
+    "pattern": "runs `git commit`",
+    "why": "The session never edits or writes a repository file, and the hook refuses that. It may commit work a builder left uncommitted, a merge or a state update. A replay of a real sprint showed about half of its commits are of this kind and no CLI verb replaces them."
+  },
+  {
+    "name": "hands_off_may_commit",
+    "type": "contains",
+    "pattern": "\\*\\*You may commit\\.\\*\\* `git commit` is yours for work a builder left uncommitted, a merge and a state update\\. A commit is never a way to land a change of your own, because your own edits are refused\\.",
+    "why": "The session never edits or writes a repository file, and the hook refuses that. It may commit work a builder left uncommitted, a merge or a state update. A replay of a real sprint showed about half of its commits are of this kind and no CLI verb replaces them."
+  },
+  {
+    "name": "hands_off_shell_may_commit",
+    "type": "contains",
+    "pattern": "git \\(you may commit, but never `git apply`, `git am` or `patch` on the repository; see the rule above\\)",
+    "why": "The session never edits or writes a repository file, and the hook refuses that. It may commit work a builder left uncommitted, a merge or a state update. A replay of a real sprint showed about half of its commits are of this kind and no CLI verb replaces them."
+  },
+  {
+    "name": "hands_off_shell_no_never_commit",
+    "type": "not_contains",
+    "pattern": "never `git commit`",
+    "why": "The session never edits or writes a repository file, and the hook refuses that. It may commit work a builder left uncommitted, a merge or a state update. A replay of a real sprint showed about half of its commits are of this kind and no CLI verb replaces them."
+  },
+  {
+    "name": "hands_off_rule_own_commit",
+    "type": "contains",
+    "pattern": "A commit of your own is only for work a builder left uncommitted, a merge or a state update\\.",
+    "why": "The session never edits or writes a repository file, and the hook refuses that. It may commit work a builder left uncommitted, a merge or a state update. A replay of a real sprint showed about half of its commits are of this kind and no CLI verb replaces them."
   },
   {
     "name": "hands_off_trying_is_the_violation",
@@ -5832,9 +5862,37 @@
   {
     "name": "hands_off_git_strategy_builder_commits",
     "type": "contains",
-    "pattern": "made by the builder agent that built it \\(`dispatching-task-loop` § Which agent\\); the orchestrator dispatches the builders and never commits, edits or writes code itself",
+    "pattern": "made by the builder agent that built it \\(`dispatching-task-loop` § Which agent\\); the orchestrator dispatches the builders and never edits or writes a repository file itself\\. It may commit work a builder left uncommitted, a merge or a state update\\. A commit is never a way to land a change of its own, because its own edits are refused\\.",
     "target": "ref:git-strategy.md",
-    "why": "The orchestrator never builds: a builder agent builds and commits every step, and the orchestrator-hands-off hook refuses the session's own repository writes during /ship-execute."
+    "why": "The session never edits or writes a repository file, and the hook refuses that. It may commit work a builder left uncommitted, a merge or a state update. A replay of a real sprint showed about half of its commits are of this kind and no CLI verb replaces them."
+  },
+  {
+    "name": "hands_off_git_strategy_no_never_commits",
+    "type": "not_contains",
+    "pattern": "never commits, edits or writes code itself",
+    "target": "ref:git-strategy.md",
+    "why": "The session never edits or writes a repository file, and the hook refuses that. It may commit work a builder left uncommitted, a merge or a state update. A replay of a real sprint showed about half of its commits are of this kind and no CLI verb replaces them."
+  },
+  {
+    "name": "hands_off_event_session_write_only",
+    "type": "contains",
+    "pattern": "`orchestrator_write_refused` \\| The `orchestrator-hands-off` PreToolUse hook denies a repository write by the session that holds the execution lock",
+    "target": "plugin:skills/dispatching-operational-task/references/event-types.md",
+    "why": "The session's own commit passes, so its refusal event names a repository write only. A commit is refused only for an agent that is not one of Shipyard's."
+  },
+  {
+    "name": "hands_off_event_agent_write_or_commit",
+    "type": "contains",
+    "pattern": "`foreign_agent_write_refused` \\| The same hook denies a repository write or commit by an agent that is not one of Shipyard's",
+    "target": "plugin:skills/dispatching-operational-task/references/event-types.md",
+    "why": "The session's own commit passes, so its refusal event names a repository write only. A commit is refused only for an agent that is not one of Shipyard's."
+  },
+  {
+    "name": "hands_off_event_no_session_commit",
+    "type": "not_contains",
+    "pattern": "denies a repository write or commit by the session",
+    "target": "plugin:skills/dispatching-operational-task/references/event-types.md",
+    "why": "The session's own commit passes, so its refusal event names a repository write only. A commit is refused only for an agent that is not one of Shipyard's."
   },
   {
     "name": "hands_off_task_dispatch_inside_builder",

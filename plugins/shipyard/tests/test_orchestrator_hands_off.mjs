@@ -1,7 +1,9 @@
 // The orchestrator-hands-off hook: while /ship-execute runs, only Shipyard's own agents
 // change the repository. Found on sprints of one small step in solo mode: the orchestrator
 // wrote the test and the fix itself (here-documents, `sed -i`, Python one-offs) and
-// committed them, so no builder ever ran.
+// committed them, so no builder ever ran. The session may commit (work a builder left
+// uncommitted, a merge, a state update): its own edits are refused, so a commit lands no
+// change of its own.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -10,7 +12,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { decide, parseShell, pythonWriteTargets, repoFile, shellFinding } from "../bin/hooks/orchestrator-hands-off.mjs";
-import { READINESS_COMMIT_BASENAME, writeReadinessCommit } from "../bin/readiness-commit.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -47,8 +48,9 @@ test("the orchestrator's own repository writes are refused while ship-execute ho
       bash("sed -i 's/1/2/' src/app.py", at),
       bash("for f in src/app.py; do sed -i 's/1/2/' $f; done", at),
       bash("echo 'y = 2' | tee -a src/app.py", at),
-      bash("git add -A && git commit -qm fix", at),
       bash("git apply /tmp/fix.diff", at),
+      bash("git am /tmp/fix.patch", at),
+      bash("patch -p1 < /tmp/fix.diff", at),
       bash("cp /tmp/app.py src/app.py", at),
       { tool_name: "Edit", session_id: "S1", cwd: p.repo, tool_input: { file_path: join(p.repo, "src", "app.py") } },
       { tool_name: "Write", session_id: "S1", cwd: p.repo, tool_input: { file_path: join(p.repo, ".claude", "worktrees", "agent-1", "a.py") } },
@@ -72,6 +74,7 @@ test("orchestration, integration and writes outside the repository are allowed",
       bash("shipyard-data cursor advance execute wave_1_dispatch --note \"a -> b > c\" 2>&1 | tail -3", at),
       bash("git rebase shipyard-eval && git checkout shipyard-eval && git merge --ff-only shipyard/wt-agent-1", at),
       bash("git stash push -m residue && git worktree remove --force .claude/worktrees/agent-1", at),
+      bash("git add -A && git commit -qm 'feat(P001): what the builder left uncommitted'", at),
       bash("python -m pytest -q src > /tmp/out.log 2>&1; tail -3 /tmp/out.log", at),
       bash("python3 - <<'EOF'\nimport json\nopen('/tmp/items.json','w').write(json.dumps([]))\nEOF", at),
       bash(`D=${p.data}; sed -i 's/a/b/' $D/spec/steps/P001.md`, at),
@@ -144,49 +147,79 @@ test("the hook is registered for file tools and Bash and prints a deny decision"
   try {
     const r = spawnSync("node", [join(ROOT, "bin", "hook-runner.mjs"), "orchestrator-hands-off"], {
       cwd: p.repo, encoding: "utf8", env: { ...process.env, SHIPYARD_DATA: p.data },
-      input: JSON.stringify(bash("git commit -qam fix", { cwd: p.repo })),
+      input: JSON.stringify(bash("sed -i 's/1/2/' src/app.py && git commit -qam fix", { cwd: p.repo })),
     });
     assert.equal(r.status, 0);
     assert.match(r.stdout, /"permissionDecision":"deny"/);
-    assert.match(readFileSync(join(p.data, ".shipyard-events.jsonl"), "utf8"), /"orchestrator_write_refused".*"what":"git commit"/);
+    assert.match(readFileSync(join(p.data, ".shipyard-events.jsonl"), "utf8"), /"orchestrator_write_refused".*"what":"sed -i on src\/app\.py"/);
   } finally { p.cleanup(); }
 });
 
-test("preflight's initial commit passes only while the repository has no commit", () => {
-  const p = project({ empty: true });
-  try {
-    const at = { cwd: p.repo };
-    const initial = bash('git add -A && git commit -m "chore: initial commit"', at);
-    assert.equal(decide(initial, p.data), null);
-    const chained = decide(bash('git add -A && git commit -m "chore: initial commit" && echo y > src/app.py', at), p.data);
-    assert.equal(chained?.what, "shell redirection onto src/app.py");
-    const agent = decide({ ...initial, agent_id: "a1", agent_type: "general-purpose" }, p.data);
-    assert.equal(agent?.event, "foreign_agent_write_refused");
-    p.git("-c", "user.email=t@t", "-c", "user.name=t", "add", "-A");
-    p.git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");
-    assert.equal(decide(initial, p.data)?.what, "git commit");
-  } finally { p.cleanup(); }
-});
+const FOREIGN = { agent_id: "a2", agent_type: "general-purpose" };
 
-test("the readiness residue commit passes only as the command readiness-check recorded since the lock", () => {
+test("the session's own commit passes: work a builder left, a merge, a commit after a conflict", () => {
   const p = project();
   try {
     const at = { cwd: p.repo };
-    const command = "git add -- 'CHANGELOG.md' && git commit -m 'chore(shipyard): pre-sprint residue'";
-    p.lock({ skill: "ship-execute", session_id: "S1", cleared: null, started: new Date(Date.now() - 60000).toISOString() });
-    assert.equal(decide(bash(command, at), p.data)?.what, "git commit", "no record");
-    writeReadinessCommit(p.data, { command, paths: ["CHANGELOG.md"] });
-    assert.equal(decide(bash(command, at), p.data), null);
-    assert.equal(decide(bash("git commit -am 'chore(shipyard): pre-sprint residue'", at), p.data)?.what, "git commit");
-    assert.equal(decide(bash(`${command} && echo y > src/app.py`, at), p.data)?.what, "git commit");
-    const agent = decide({ ...bash(command, at), agent_id: "a1", agent_type: "general-purpose" }, p.data);
-    assert.equal(agent?.event, "foreign_agent_write_refused");
-    p.lock({ skill: "ship-execute", session_id: "S1", cleared: null, started: new Date(Date.now() + 60000).toISOString() });
-    assert.equal(decide(bash(command, at), p.data)?.what, "git commit", "a record from before the lock");
-    p.lock({ skill: "ship-execute", session_id: "S1", cleared: null });
-    assert.equal(decide(bash(command, at), p.data)?.what, "git commit", "a lock with no start");
-    writeFileSync(join(p.data, READINESS_COMMIT_BASENAME), "{not json");
-    p.lock({ skill: "ship-execute", session_id: "S1", cleared: null, started: new Date(Date.now() - 60000).toISOString() });
-    assert.equal(decide(bash(command, at), p.data)?.what, "git commit", "an unreadable record");
+    const passes = [
+      "git commit -m x",
+      "git add -A && git commit -m x",
+      "git add -- src/app.py && git commit -qm 'feat(P001): what builder-P001 left uncommitted'",
+      "git merge --squash shipyard/wt-agent-1 && git commit -m x",
+      "git add src/app.py && git commit --no-edit",
+      "git commit -m \"$(cat <<'EOF'\nfix: a > b\n\nbody >> here\nEOF\n)\"",
+      `cd ${p.repo} && git add -A && git commit -m x 2>&1 | tail -3`,
+      "git commit --amend --no-edit",
+    ];
+    for (const command of passes) assert.equal(decide(bash(command, at), p.data), null, command);
   } finally { p.cleanup(); }
+});
+
+test("a commit in an empty repository passes too (preflight's initial commit)", () => {
+  const p = project({ empty: true });
+  try {
+    assert.equal(decide(bash('git add -A && git commit -m "chore: initial commit"', { cwd: p.repo }), p.data), null);
+  } finally { p.cleanup(); }
+});
+
+test("a commit does not carry a write of the session's own: the write in the same command is refused", () => {
+  const p = project();
+  try {
+    const at = { cwd: p.repo };
+    const what = (command) => decide(bash(command, at), p.data)?.what;
+    assert.equal(what("echo y > src/app.py && git commit -am x"), "shell redirection onto src/app.py");
+    assert.equal(what("git add -A && git commit -m x && echo y > src/app.py"), "shell redirection onto src/app.py");
+    assert.equal(what("sed -i 's/1/2/' src/app.py && git commit -am x"), "sed -i on src/app.py");
+    assert.equal(what("git apply /tmp/fix.diff && git commit -am x"), "git apply");
+    assert.equal(what("git apply /tmp/fix.diff"), "git apply");
+    assert.equal(what("git am /tmp/fix.patch"), "git am");
+    assert.equal(what("patch -p1 < /tmp/fix.diff"), "patch");
+    const v = decide(bash("echo y > src/app.py && git commit -am x", at), p.data);
+    assert.equal(v.event, "orchestrator_write_refused");
+    assert.match(v.reason, /never edits or writes a repository file/);
+    assert.match(v.reason, /It may commit \(work a builder left uncommitted, a merge, a state update\)/);
+    assert.doesNotMatch(v.reason, /edits or commits/);
+  } finally { p.cleanup(); }
+});
+
+test("a commit by an agent that is not one of Shipyard's is refused; a Shipyard agent's passes", () => {
+  const p = project();
+  try {
+    const commit = (extra) => decide(bash("git add -A && git commit -m x", { cwd: p.repo, ...extra }), p.data);
+    const v = commit(FOREIGN);
+    assert.equal(v?.event, "foreign_agent_write_refused");
+    assert.equal(v?.what, "git commit");
+    assert.equal(commit({ agent_id: "a1", agent_type: "shipyard:shipyard-disciplined-builder" }), null);
+    assert.equal(commit({ agent_id: "a1", agent_type: "shipyard:shipyard-unit-writer" }), null);
+    assert.equal(commit({}), null, "the session itself");
+  } finally { p.cleanup(); }
+});
+
+test("shellFinding names a commit only when the call is not the session's own", () => {
+  const ctx = { cwd: "/r", root: "/r" };
+  assert.equal(shellFinding("git commit -m x", ctx), "git commit");
+  assert.equal(shellFinding("git commit -m x", { ...ctx, sessionCommit: true }), null);
+  assert.equal(shellFinding("bash -c 'git commit -m x'", { ...ctx, sessionCommit: true }), null);
+  assert.equal(shellFinding("bash -c 'git commit -m x'", ctx), "git commit");
+  assert.equal(shellFinding("git apply fix.diff", { ...ctx, sessionCommit: true }), "git apply");
 });

@@ -21,7 +21,9 @@ Execute the sprint's waves. Builder agents build every step; this session orches
 
 - uses Edit, Write, MultiEdit or NotebookEdit on a repository file (files under SHIPYARD_DATA are fine);
 - writes a repository file from the shell: a `>`/`>>` redirect, `tee`, `sed -i`/`perl -i`, `cp`/`mv` onto it, or `python`/`node` code (heredoc, `-c`, a script) that opens it for writing;
-- runs `git commit`, `git apply`, `git am` or `patch` on the repository, or records `shipyard-data task-return` for a step (the builder records its own return; you accept it with `shipyard-data step accept-return`).
+- runs `git apply`, `git am` or `patch` on the repository, or records `shipyard-data task-return` for a step (the builder records its own return; you accept it with `shipyard-data step accept-return`).
+
+**You may commit.** `git commit` is yours for work a builder left uncommitted, a merge and a state update. A commit is never a way to land a change of your own, because your own edits are refused.
 
 **Trying is already the violation.** A hook refuses these calls, but a refused call still breaks the rule and stays in the record. Never try one to see what happens.
 
@@ -36,7 +38,7 @@ What this session does instead:
 
 !`shipyard-context sprint-execution`
 
-**Shell.** Bash is for project test commands, git (never `git commit`, `git apply` or `patch` on the repository; see the rule above), and `shipyard-data` CLI calls; use the Write tool only for the non-cursor data-dir files it still owns.
+**Shell.** Bash is for project test commands, git (you may commit, but never `git apply`, `git am` or `patch` on the repository; see the rule above), and `shipyard-data` CLI calls; use the Write tool only for the non-cursor data-dir files it still owns.
 
 **Render before asking.** Follow SHIPYARD_STARTUP_RULES and SHIPYARD_ONBOARDING_INSTRUCTION from startup.
 
@@ -268,7 +270,7 @@ Enter the stage with the unit's id: `shipyard-data cursor advance execute single
 - NEVER skip TDD, because tests written after code only confirm it. Test *execution* is deferred: to the wave boundary for a step that proves itself, to the next milestone for a deferred step. The test-first discipline is unchanged: a story's tests are written from its spec by its own test step (`Mode: tests`). Hotfix is the one exception (always runs tests at task level).
 - NEVER modify test assertions to pass; they are the spec, so the builder fixes the implementation.
 - NEVER build beyond acceptance criteria; unspecced work is unreviewed scope.
-- ALWAYS one atomic commit per task, made by the builder that built it; `shipyard-data step accept-return` marks the step done. The subject keeps the step id, led by the story's ticket when it has one (`PROJ-123: add cart total (P044)`, `references/git-strategy.md`).
+- ALWAYS one atomic commit per task, made by the builder that built it; `shipyard-data step accept-return` marks the step done. A commit of your own is only for work a builder left uncommitted, a merge or a state update. The subject keeps the step id, led by the story's ticket when it has one (`PROJ-123: add cart total (P044)`, `references/git-strategy.md`).
 - Surface blockers and session notes by emitting events (`task_blocked`, `task_status_changed`, …); a deviation that needs work is a step made by `shipyard-data sprint fix-step add`. PROGRESS.md auto-renders. Never Write or Edit PROGRESS.md.
 - NEVER change a repository file in this session, whatever the reason: not to fix a test failure, lint error or bug, not to add a test, not for a mutation check by hand (it bypasses the gates, and a refused attempt still counts; see "You orchestrate, builders build" at the top) — follow the `dispatching-task-loop` playbook (code) or `dispatching-operational-task` (command-shaped) to delegate.
 - Architectural changes → the Unattended decision ladder (consult → decide, else park); an inline `AskUserQuestion` only when `execution.unattended: false`. Before any other ask, run the confidence gate + kill-list from `${CLAUDE_PLUGIN_ROOT}/skills/ship-discuss/references/question-design.md`: derive what's derivable, decide-and-inform HIGH-tier two-way-door calls (one-line "Going with X — [why]"), and only genuinely MEDIUM/LOW decisions reach `AskUserQuestion`. "If in doubt, ask" is retired — if in doubt, resolve the doubt first.

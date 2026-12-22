@@ -3026,7 +3026,9 @@
   "name": "ended_helper_is_recorded_stopped",
   "type": "contains",
   "pattern": "already ended cannot be stopped.*`shipyard-data agents stopped <name>`",
-  "why": "issue 23: TaskStop cannot stop a helper that already ended",
+  "why": "issue 23: TaskStop cannot stop a helper that already ended"
+ },
+ {
   "name": "bug_root_cause_pointer",
   "type": "contains",
   "pattern": "Root cause and siblings before the other scenarios\\.",

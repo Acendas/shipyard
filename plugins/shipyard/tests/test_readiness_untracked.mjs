@@ -108,19 +108,6 @@ test("Shipyard residue is committed by its own path only, never with the owner's
   } finally { p.cleanup(); }
 });
 
-test("readiness records the residue commit it prints, for the orchestrator-hands-off hook", () => {
-  const p = project();
-  try {
-    p.put("CHANGELOG.md", "# Changelog\n");
-    const c = p.readiness().actions.find((a) => a.code === "commit_dirty");
-    assert.ok(c, "commit_dirty is printed");
-    const rec = JSON.parse(readFileSync(join(p.dataDir, ".readiness-commit.json"), "utf8"));
-    assert.equal(rec.command, c.command);
-    assert.deepEqual(rec.paths, ["CHANGELOG.md"]);
-    assert.ok(Number.isFinite(Date.parse(rec.at)), rec.at);
-  } finally { p.cleanup(); }
-});
-
 test("check-dirty-tree does not report the file readiness left as it is, and still reports new residue", () => {
   const p = project();
   try {
