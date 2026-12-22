@@ -28,7 +28,7 @@ import { unledgeredCommits } from "./fix-step.mjs";
 import { planNumbers } from "./plan-numbers.mjs";
 import { roundsLine } from "./review-rounds.mjs";
 import { TEST_RE } from "./test-files.mjs";
-import { acceptedIds, proposalLine, proposeRules, PROPOSE_AT, readReturn, storyClaims } from "./rubric.mjs";
+import { fixesOfFindings, proposalDecisions, proposalLine, proposeRules, PROPOSE_AT, readReturn, storyClaims } from "./rubric.mjs";
 import { doneLine } from "./done-list.mjs";
 import { mutationShown, readMutation } from "./mutation-record.mjs";
 import { stepOwners, readLedger, roundsOf } from "./story-review.mjs";
@@ -180,7 +180,7 @@ function mutationLines(p, tix) {
 function proposalLines(p) {
   const ps = p.rule_proposals ?? [];
   if (!ps.length) return [];
-  return [`Rule proposals (a finding class seen ${PROPOSE_AT} or more times; added only on the owner's word: \`shipyard-data rubric accept <id> --answer "<their words>" [--done-rule]\`):`, ...ps.map((x) => `- ${proposalLine(x)}`)];
+  return [`Rule proposals (a finding class seen in ${PROPOSE_AT} or more review rounds; added only on the owner's word: \`shipyard-data rubric accept <id> --answer "<their words>" [--done-rule]\`; their no: \`shipyard-data rubric reject <id> --answer "<their words>"\`):`, ...ps.map((x) => `- ${proposalLine(x)}`)];
 }
 
 function claimLines(p, tix) {
@@ -211,7 +211,7 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
   const doneLists = doneByStory(dataDir, sprintDirOf);
   // A finding class seen PROPOSE_AT or more times: a rule proposal for the owner (never a gate).
   let proposals = [];
-  try { proposals = proposeRules({ ledger: ledgerFor(dataDir, sprintDirOf), accepted: acceptedIds(dataDir) }); } catch { proposals = []; }
+  try { const d = proposalDecisions(dataDir); proposals = proposeRules({ ledger: ledgerFor(dataDir, sprintDirOf), accepted: d.accepted, rejected: d.rejected, fixes: fixesOfFindings(dataDir) }); } catch { proposals = []; }
   const builderClaims = claimsByStory(dataDir, sprintId && sprintId !== currentId ? join(dataDir, "sprints", sprintId) : join(dataDir, "sprints", "current"), sprintText);
   const stories = storyIds.map((id) => {
     const f = findRecord(dataDir, ["stories", "features", "bugs"], id);

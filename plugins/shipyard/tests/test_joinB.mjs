@@ -518,12 +518,18 @@ test("end to end: contract review → plan gate → returns with ticks → done 
     const chk = JSON.parse(p.data("story-review", "check", "--json").out).stories.find((s) => s.story === "S001");
     assert.equal(chk.settled, true);
     // 10. the pack: rounds, defect and tidy counts, the done list, the mutation line, the rule proposal
+    // A class counts once per story and round (#34). S001 met it in two rounds; a round of another
+    // story is the third sighting that makes it a proposal.
+    const lp = join(p.d, "sprints/current/.story-reviews.json");
+    const led = JSON.parse(read(lp));
+    led.stories.S009 = { rounds: [{ round: 1, verdict: "changes", findings_list: [{ class: "comment-cites-ticket", concern: "patterns", file: "src/other.mjs", line: 2, summary: "comment cites the ticket", finding_class: "tidy" }] }] };
+    writeFileSync(lp, JSON.stringify(led));
     const pack = buildReviewPack(p.d, {});
     for (const doc of [renderReviewDocument(pack), renderReviewPack(pack)]) {
       assert.match(doc, /S001: 3 review rounds, findings 5 → 1 → 0; [^\n]*3 defect, 3 tidy/);
       assert.match(doc, /S001: done list: 0 of 1 checked rule failed; 1 by eye/);
       assert.match(doc, /S001: mutation: 2 of 2 mutants run, 0 survived, 2 killed/);
-      assert.match(doc, /rp-comment-cites-ticket \(3 findings in S001; /);
+      assert.match(doc, /rp-comment-cites-ticket \(3 review rounds in S001, S009; /);
     }
     // 11. the owner's word, and only then the row
     r = p.data("rubric", "accept", "rp-comment-cites-ticket");

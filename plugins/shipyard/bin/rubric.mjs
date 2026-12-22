@@ -401,46 +401,109 @@ function sharedLiteral(snips) {
 
 /**
  * Proposals from a sprint's review ledger: [{id, class, count, stories, kind,
- * rule, row, done_rule, accepted}]. A finding re-reported in a later round
- * (same story, class, file and summary) counts once. A done rule only when
- * every finding gave a snippet and one code line of each holds the literal. Pure.
+ * rule, row, done_rule, accepted, rejected}]. A class counts once per story
+ * and round (#34): two reviewers who report one defect, or one defect cited at
+ * three places, are one sighting, and a class is proposed when the review met
+ * it in PROPOSE_AT rounds. The kind follows the files the fix steps change
+ * (`fixes`: finding id -> { step, touches }). A done rule only when every
+ * finding gave a snippet and one code line of each holds the literal. Pure.
  */
-export function proposeRules({ ledger, accepted = new Set() }) {
+export function proposeRules({ ledger, accepted = new Set(), rejected = new Set(), fixes = new Map() }) {
+  // class -> (story|round -> its findings of that class)
   const seen = new Map();
   for (const [story, entry] of Object.entries(ledger?.stories ?? {})) {
     const rounds = Array.isArray(entry?.rounds) ? entry.rounds : entry ? [entry] : [];
-    for (const r of rounds) for (const f of r.findings_list ?? []) {
-      if (!f?.class) continue;
-      const key = `${story}|${f.class}|${f.file ?? ""}|${String(f.summary ?? "").toLowerCase().replace(/\s+/g, " ").slice(0, 80)}`;
+    rounds.forEach((r, ri) => (r.findings_list ?? []).forEach((f, i) => {
+      if (!f?.class) return;
+      // The id review-rounds gives a finding: the one a fix step's event names.
+      const fix = fixes.get(`${story}-r${r.round}-${i + 1}`) ?? null;
+      const key = `${story}|${r.round ?? ri + 1}`;
       if (!seen.has(f.class)) seen.set(f.class, new Map());
-      if (!seen.get(f.class).has(key)) seen.get(f.class).set(key, { ...f, story });
-    }
+      const m = seen.get(f.class);
+      if (!m.has(key)) m.set(key, []);
+      m.get(key).push({ ...f, story, fix });
+    }));
   }
   const out = [];
   for (const [cls, m] of seen) {
-    const fs = [...m.values()];
-    if (fs.length < PROPOSE_AT) continue;
+    const fs = [...m.values()].flat();
+    const count = m.size;
+    if (count < PROPOSE_AT) continue;
     // The rule goes to the builders who made most instances: one test-file instance of a class seen
     // mostly in code must not hide the rule from every code step's brief.
-    const inTests = fs.filter((f) => String(f.concern ?? "").toLowerCase() === "tests" || isTestFile(f.file)).length;
+    // Where the defect is: the files its fix step changes when one holds it (a spec reviewer cites the
+    // source file for a defect that a test change fixes), else the finding's own concern and file.
+    const inTest = (f) => {
+      const t = (f.fix?.touches ?? []).filter(Boolean);
+      return t.length ? t.every((p) => isTestFile(p)) : String(f.concern ?? "").toLowerCase() === "tests" || isTestFile(String(f.file ?? "").replace(/:\d+$/, ""));
+    };
+    const inTests = fs.filter(inTest).length;
     const kind = inTests * 2 > fs.length ? "tests" : "code";
     const id = `rp-${cls}`.slice(0, 48);
-    const rule = `no ${cls.replace(/-/g, " ")}: ${ruleText(fs[0].summary)} (seen ${fs.length} times; fix every instance)`;
+    const rule = `no ${cls.replace(/-/g, " ")}: ${ruleText(fs[0].summary)} (seen in ${count} review rounds; fix every instance)`;
     // A literal with a backtick or a line break cannot be written back inside a done rule's backticks: no done rule then.
     const shared = sharedLiteral(fs.map((f) => f.snippet));
     const lit = shared && !/[`\r\n]/.test(shared) ? shared : null;
-    out.push({ id, class: cls, count: fs.length, stories: [...new Set(fs.map((f) => f.story))], kind, rule, row: `- [${kind}] ${id}: ${rule} (draft)`, done_rule: lit ? `absent:${lit.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}` : null, accepted: accepted.has(id) });
+    out.push({ id, class: cls, count, stories: [...new Set(fs.map((f) => f.story))], kind, rule, row: `- [${kind}] ${id}: ${rule} (draft)`, done_rule: lit ? `absent:${lit.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}` : null, accepted: accepted.has(id), rejected: !accepted.has(id) && rejected.has(id) });
   }
   return out.sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
 }
 
 /** Ids the owner accepted (`rubric_rule_accepted` events). */
 export function acceptedIds(dataDir) {
-  const out = new Set();
+  return proposalDecisions(dataDir).accepted;
+}
+
+/**
+ * What the owner decided about each proposal, the last word winning (#35):
+ * { accepted, rejected }. An accepted rule that was removed is no longer accepted.
+ */
+export function proposalDecisions(dataDir) {
+  const last = new Map();
   try {
     for (const l of readFileSync(join(dataDir, ".shipyard-events.jsonl"), "utf8").split("\n")) {
-      if (!l.includes("rubric_rule_accepted")) continue;
-      try { const e = JSON.parse(l); if (e.type === "rubric_rule_accepted" && e.id) out.add(String(e.id)); } catch { /* skip a bad line */ }
+      if (!l.includes("rubric_")) continue;
+      try {
+        const e = JSON.parse(l);
+        if (!e.id) continue;
+        if (e.type === "rubric_rule_accepted") last.set(String(e.id), "accepted");
+        else if (e.type === "rubric_proposal_rejected") last.set(String(e.id), "rejected");
+        else if (e.type === "rubric_rule_removed") { if (last.get(String(e.id)) === "accepted") last.delete(String(e.id)); }
+      } catch { /* skip a bad line */ }
+    }
+  } catch { /* no log: none */ }
+  const of = (w) => new Set([...last].filter(([, v]) => v === w).map(([k]) => k));
+  return { accepted: of("accepted"), rejected: of("rejected") };
+}
+
+/**
+ * The fix step that holds each finding, with the files it changes: finding id -> { step, touches }.
+ * From `patch_step_created` (the last step to name a finding holds it) and the step files.
+ */
+export function fixesOfFindings(dataDir) {
+  const out = new Map();
+  const touches = new Map();
+  const touchesOf = (step) => {
+    if (touches.has(step)) return touches.get(step);
+    let t = [];
+    try {
+      const dir = join(dataDir, "spec", "steps");
+      const name = readdirSync(dir).find((n) => n === `${step}.md` || n.startsWith(`${step}-`));
+      if (name) t = parseFrontmatterList(readFileSync(join(dir, name), "utf8").slice(0, MAX_FILE), "touches").items.map((x) => String(x).replace(/^["']|["']$/g, "").replace(/#.*$/, "").trim()).filter(Boolean);
+    } catch { t = []; }
+    touches.set(step, t);
+    return t;
+  };
+  try {
+    for (const l of readFileSync(join(dataDir, ".shipyard-events.jsonl"), "utf8").split("\n")) {
+      if (!l.includes("patch_step_created") && !l.includes("patch_task_created")) continue;
+      try {
+        const e = JSON.parse(l);
+        const step = String(e.step ?? e.task_id ?? "").trim();
+        const ids = Array.isArray(e.finding) ? e.finding : String(e.finding ?? "").split(",");
+        if (!step) continue;
+        for (const id of ids.map((x) => String(x).trim()).filter(Boolean)) out.set(id, { step, touches: touchesOf(step) });
+      } catch { /* skip a bad line */ }
     }
   } catch { /* no log: none */ }
   return out;
@@ -453,24 +516,140 @@ export async function sprintProposals(dataDir, sprint = null) {
   const archived = sprint ? join(dataDir, "sprints", sprint, ".story-reviews.json") : null;
   if (archived && existsSync(archived)) { try { ledger = JSON.parse(readFileSync(archived, "utf8")); } catch { /* none */ } }
   else ledger = readLedger(dataDir);
-  return proposeRules({ ledger, accepted: acceptedIds(dataDir) });
+  const d = proposalDecisions(dataDir);
+  return proposeRules({ ledger, accepted: d.accepted, rejected: d.rejected, fixes: fixesOfFindings(dataDir) });
 }
 
 /** One line per proposal, for the terminal and the review pack. */
 export function proposalLine(p) {
-  return `${p.id} (${p.count} findings in ${p.stories.join(", ")}; ${p.kind})${p.accepted ? ": accepted" : ""}: ${p.row.replace(/^- /, "")}${p.done_rule ? `; done rule \`${p.done_rule}\`` : ""}`;
+  return `${p.id} (${p.count} review rounds in ${p.stories.join(", ")}; ${p.kind})${p.accepted ? ": accepted" : p.rejected ? ": rejected" : ""}: ${p.row.replace(/^- /, "")}${p.done_rule ? `; done rule \`${p.done_rule}\`` : ""}`;
+}
+
+/**
+ * The row of an id in the rubric's text, by line: { lines, at, eol }, at -1 when there is none.
+ * Line by line, so a row's neighbours and a file's own line ends are never touched (a pattern with
+ * a leading \s* ate the line end above the row). A line inside a code fence is an example, not a row.
+ */
+function findRow(text, id) {
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const lines = text.split(/\r?\n/);
+  const re = new RegExp(`^[ \\t]*-[ \\t]*\\[(?:code|tests|ui)\\][ \\t]*${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[ \\t]*:`);
+  let fenced = false, at = -1;
+  lines.forEach((l, i) => {
+    if (/^[ \t]*(```|~~~)/.test(l)) { fenced = !fenced; return; }
+    if (!fenced && at === -1 && re.test(l)) at = i;
+  });
+  return { lines, at, eol };
+}
+
+/**
+ * A second `accept` or `add` for a row that is there (#35). The same row asked for again is
+ * no change and exits 0. One that asks for something else (must against draft, another kind,
+ * other words) exits 3 and names the verb that changes a row: it used to print "already in" and exit 0.
+ */
+function alreadyIn(dataDir, id, path, args, { kind, rule } = {}) {
+  const row = projectRows(dataDir).find((r) => r.id === id);
+  const wants = [];
+  if (row) {
+    if (args.includes("--must") && row.status !== "verified") wants.push("must");
+    if (kind && kind !== row.kind) wants.push(`kind ${kind}`);
+    if (rule && String(rule).replace(/\s+/g, " ").trim().toLowerCase() !== row.rule.toLowerCase()) wants.push("other words");
+  }
+  if (!wants.length) { process.stdout.write(`${id}: already in ${path}\n`); return; }
+  process.stderr.write(`${id}: already in ${path} as a ${row.status === "verified" ? "must" : "draft"} ${row.kind} rule, and nothing was changed (asked: ${wants.join(", ")}). Change it with: shipyard-data rubric set ${id} [--must|--draft] [--kind <${KINDS.join("|")}>] [--rule "<text>"] --answer "<the owner's words>"\n`);
+  process.exit(3);
+}
+
+/**
+ * `rubric set <id> [--must|--draft] [--kind <k>] [--rule "<text>"] --answer "<the owner's words>"`:
+ * changes a row of `<data>/rubric.md` that is already there. Only with --answer.
+ */
+function setRow(dataDir, args) {
+  const id = positionals(args.slice(1))[0];
+  const answer = String(opt(args, "--answer") ?? "").trim();
+  const must = args.includes("--must"), draft = args.includes("--draft");
+  const kind = opt(args, "--kind"), ruleArg = opt(args, "--rule");
+  const usage = `shipyard-data rubric set <id> [--must|--draft] [--kind <${KINDS.join("|")}>] [--rule "<text>"] --answer "<the owner's words>": a row changes only on the owner's recorded word\n`;
+  if (!id || !answer || (must && draft) || (!must && !draft && kind === undefined && ruleArg === undefined) || (kind !== undefined && !KINDS.includes(kind))) { process.stderr.write(usage); process.exit(2); }
+  const path = join(dataDir, "rubric.md");
+  let text = "";
+  try { text = readFileSync(path, "utf8"); } catch { text = ""; }
+  const row = projectRows(dataDir).find((r) => r.id === id);
+  const found = findRow(text, id);
+  if (!row || found.at === -1) { process.stderr.write(`shipyard-data rubric set: ${id} is not a row of ${path}\n`); process.exit(3); }
+  const next = { kind: kind ?? row.kind, rule: ruleArg !== undefined ? String(ruleArg).replace(/\s+/g, " ").trim().replace(/\s*\((?:draft|verified)\)$/i, "") : row.rule, status: must ? "verified" : draft ? "draft" : row.status };
+  if (!next.rule) { process.stderr.write(usage); process.exit(2); }
+  const line = `- [${next.kind}] ${id}: ${next.rule}${next.status === "draft" ? " (draft)" : ""}`;
+  if (next.kind === row.kind && next.rule === row.rule && next.status === row.status) { process.stdout.write(`${id}: no change: ${line}\n`); return; }
+  found.lines[found.at] = line;
+  atomicWrite(path, found.lines.join(found.eol));
+  try { logEvent(dataDir, "rubric_rule_changed", { id, kind: next.kind, status: next.status === "verified" ? "must" : "draft", was: `${row.kind} ${row.status === "verified" ? "must" : "draft"}`, rule: next.rule.slice(0, 300), answer: answer.slice(0, 500) }); } catch { /* best-effort */ }
+  process.stdout.write(`${id}: changed in ${path}: ${line}\n`);
+}
+
+/** `rubric remove <id> --answer "<the owner's words>"`: takes a row out of `<data>/rubric.md`. Only with --answer. */
+function removeRow(dataDir, args) {
+  const id = positionals(args.slice(1))[0];
+  const answer = String(opt(args, "--answer") ?? "").trim();
+  if (!id || !answer) { process.stderr.write("shipyard-data rubric remove <id> --answer \"<the owner's words>\": a row goes only on the owner's recorded word\n"); process.exit(2); }
+  const path = join(dataDir, "rubric.md");
+  let text = "";
+  try { text = readFileSync(path, "utf8"); } catch { text = ""; }
+  const row = projectRows(dataDir).find((r) => r.id === id);
+  const found = findRow(text, id);
+  if (!row || found.at === -1) { process.stderr.write(`shipyard-data rubric remove: ${id} is not a row of ${path}\n`); process.exit(3); }
+  found.lines.splice(found.at, 1);
+  atomicWrite(path, found.lines.join(found.eol));
+  try { logEvent(dataDir, "rubric_rule_removed", { id, kind: row.kind, rule: row.rule.slice(0, 300), answer: answer.slice(0, 500) }); } catch { /* best-effort */ }
+  const L = [`${id}: removed from ${path}`];
+  if (readRubric().some((b) => b.id === id && b.kind === row.kind)) L.push(`${id} is a built-in rule: the plugin's own text applies again`);
+  process.stdout.write(L.join("\n") + "\n");
+}
+
+/** `rubric reject <id> --answer "<the owner's words>"`: the owner's no to a proposal; the list marks it. */
+async function reject(dataDir, args) {
+  const id = positionals(args.slice(1))[0];
+  const answer = String(opt(args, "--answer") ?? "").trim();
+  if (!id || !answer) { process.stderr.write("shipyard-data rubric reject <id> --answer \"<the owner's words>\": a proposal is rejected only on the owner's recorded word\n"); process.exit(2); }
+  const p = (await sprintProposals(dataDir, opt(args, "--sprint") ?? null)).find((x) => x.id === id);
+  if (!p) { process.stderr.write(`shipyard-data rubric reject: ${id} is not a proposal of this sprint (\`shipyard-data rubric propose\` lists them)\n`); process.exit(3); }
+  if (p.accepted) { process.stderr.write(`shipyard-data rubric reject: ${id} was accepted and is a row of rubric.md; take it out with: shipyard-data rubric remove ${id} --answer "<the owner's words>"\n`); process.exit(3); }
+  if (p.rejected) { process.stdout.write(`${id}: already rejected\n`); return; }
+  logEvent(dataDir, "rubric_proposal_rejected", { id, class: p.class, answer: answer.slice(0, 500) });
+  process.stdout.write(`${id}: rejected; the proposal list marks it\n`);
+}
+
+/** `rubric done-rule remove "<rule line>" --answer "<the owner's words>"`: takes a line out of `<data>/done.md`. */
+function removeDoneRule(dataDir, args) {
+  const line = String(positionals(args.slice(2))[0] ?? "").replace(/\s+/g, " ").trim();
+  const answer = String(opt(args, "--answer") ?? "").trim();
+  if (!line || !answer) { process.stderr.write("shipyard-data rubric done-rule remove \"<rule line, as done.md has it>\" --answer \"<the owner's words>\"\n"); process.exit(2); }
+  const dp = join(dataDir, "done.md");
+  let dt = "";
+  try { dt = readFileSync(dp, "utf8"); } catch { dt = ""; }
+  const lines = dt.split(/\r?\n/);
+  const at = lines.findIndex((l) => l.trim() === `- ${line}`);
+  if (at < 0) { process.stderr.write(`shipyard-data rubric done-rule remove: no such line in ${dp}\n`); process.exit(3); }
+  lines.splice(at, 1);
+  atomicWrite(dp, lines.join("\n"));
+  try { logEvent(dataDir, "done_rule_removed", { rule: line.slice(0, 300), answer: answer.slice(0, 500) }); } catch { /* best-effort */ }
+  process.stdout.write(`done rule removed from ${dp}: - ${line}\n`);
 }
 
 async function accept(dataDir, args) {
   const id = args[1];
   const answer = opt(args, "--answer");
-  if (!id || !answer || !answer.trim()) { process.stderr.write("shipyard-data rubric accept <id> --answer \"<the owner's words>\" [--rule \"<text>\"] [--done-rule] [--must]: nothing is added without the owner's recorded word\n"); process.exit(2); }
-  const p = (await sprintProposals(dataDir, opt(args, "--sprint") ?? null)).find((x) => x.id === id);
+  if (!id || !answer || !answer.trim()) { process.stderr.write("shipyard-data rubric accept <id> --answer \"<the owner's words>\" [--rule \"<text>\"] [--kind <code|tests|ui>] [--done-rule] [--must]: nothing is added without the owner's recorded word\n"); process.exit(2); }
+  const found = (await sprintProposals(dataDir, opt(args, "--sprint") ?? null)).find((x) => x.id === id);
+  const asKind = opt(args, "--kind");
+  if (asKind !== undefined && !KINDS.includes(asKind)) { process.stderr.write(`shipyard-data rubric accept: --kind ${asKind} is not known; use ${KINDS.join(", ")}\n`); process.exit(2); }
+  // The owner may say whose rule it is (#34): the kind decides which builders' brief carries the row.
+  const p = found && asKind ? { ...found, kind: asKind } : found;
   if (!p) { process.stderr.write(`shipyard-data rubric accept: ${id} is not a proposal of this sprint (\`shipyard-data rubric propose\` lists them)\n`); process.exit(3); }
   const path = join(dataDir, "rubric.md");
   let text = "";
   try { text = readFileSync(path, "utf8"); } catch { text = "# Project rubric\n\nRows the owner accepted. `- [code|tests|ui] <id>: <rule>`, `(draft)` for a warning.\n\n"; }
-  if (new RegExp(`^\\s*-\\s*\\[(?:code|tests|ui)\\]\\s*${p.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*:`, "m").test(text)) { process.stdout.write(`${p.id}: already in ${path}\n`); return; }
+  if (new RegExp(`^\\s*-\\s*\\[(?:code|tests|ui)\\]\\s*${p.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*:`, "m").test(text)) { alreadyIn(dataDir, p.id, path, args, { kind: asKind, rule: opt(args, "--rule") }); return; }
   const rule = (opt(args, "--rule") ?? p.rule).replace(/\s+/g, " ").trim();
   const row = `- [${p.kind}] ${p.id}: ${rule}${args.includes("--must") ? "" : " (draft)"}`;
   atomicWrite(path, `${text.replace(/\s*$/, "\n")}${row}\n`);
@@ -493,9 +672,15 @@ async function accept(dataDir, args) {
   process.stdout.write(L.join("\n") + "\n");
 }
 
-function opt(args, name) { const i = args.indexOf(name); return i === -1 ? undefined : args[i + 1]; }
+function opt(args, name) {
+  const i = args.indexOf(name);
+  if (i === -1) return undefined;
+  // The owner's words are never a flag: `--answer --must` is a missing answer, not the answer "--must".
+  if (name === "--answer" && String(args[i + 1] ?? "").startsWith("--")) return undefined;
+  return args[i + 1];
+}
 /** The positional words of args (flags and their values left out; `bare` flags take no value). */
-function positionals(args, bare = ["--json", "--must", "--done-rule", "--write"]) {
+function positionals(args, bare = ["--json", "--must", "--draft", "--done-rule", "--write"]) {
   const out = [];
   for (let i = 0; i < args.length; i++) {
     if (bare.includes(args[i])) continue;
@@ -519,7 +704,8 @@ function addOwn(dataDir, args) {
   const path = join(dataDir, "rubric.md");
   let text = "";
   try { text = readFileSync(path, "utf8"); } catch { text = "# Project rubric\n\nRows the owner accepted. `- [code|tests|ui] <id>: <rule>`, `(draft)` for a warning.\n\n"; }
-  if (projectRows(dataDir).some((r) => r.id === id || (r.kind === kind && r.rule.toLowerCase() === rule.toLowerCase()))) { process.stdout.write(`${id}: already in ${path}\n`); return; }
+  const same = projectRows(dataDir).find((r) => r.id === id || (r.kind === kind && r.rule.toLowerCase() === rule.toLowerCase()));
+  if (same) { alreadyIn(dataDir, same.id, path, args, { kind, rule }); return; }
   const row = `- [${kind}] ${id}: ${rule}${args.includes("--must") ? "" : " (draft)"}`;
   atomicWrite(path, `${text.replace(/\s*$/, "\n")}${row}\n`);
   try { logEvent(dataDir, "rubric_rule_added", { id, kind, rule: rule.slice(0, 300), answer: answer.slice(0, 500) }); } catch { /* best-effort */ }
@@ -562,15 +748,19 @@ export async function main(dataDir, args = []) {
   if (args[0] === "propose") {
     const ps = await sprintProposals(dataDir, opt(args, "--sprint") ?? null);
     if (args.includes("--json")) { say(JSON.stringify({ proposals: ps })); return; }
-    if (!ps.length) { say(`RUBRIC · no finding class seen ${PROPOSE_AT} or more times in this sprint's review rounds`); return; }
-    say(`RUBRIC · ${ps.length} proposal${ps.length === 1 ? "" : "s"} (a finding class seen ${PROPOSE_AT} or more times). Add one only on the owner's word: shipyard-data rubric accept <id> --answer "<their words>" [--done-rule]`);
+    if (!ps.length) { say(`RUBRIC · no finding class seen in ${PROPOSE_AT} or more review rounds of this sprint`); return; }
+    say(`RUBRIC · ${ps.length} proposal${ps.length === 1 ? "" : "s"} (a finding class seen in ${PROPOSE_AT} or more review rounds). Add one only on the owner's word: shipyard-data rubric accept <id> --answer "<their words>" [--done-rule]; their no: shipyard-data rubric reject <id> --answer "<their words>"`);
     for (const p of ps) say(`  ${proposalLine(p)}`);
     return;
   }
   if (args[0] === "accept") { await accept(dataDir, args); return; }
   if (args[0] === "add") { addOwn(dataDir, args); return; }
+  if (args[0] === "set") { setRow(dataDir, args); return; }
+  if (args[0] === "remove") { removeRow(dataDir, args); return; }
+  if (args[0] === "reject") { await reject(dataDir, args); return; }
   if (args[0] === "done-rule") {
-    if (args[1] !== "add") { process.stderr.write("shipyard-data rubric done-rule add \"<rule line>\" --answer \"<the owner's words>\"\n"); process.exit(2); }
+    if (args[1] === "remove") { removeDoneRule(dataDir, args); return; }
+    if (args[1] !== "add") { process.stderr.write("shipyard-data rubric done-rule add|remove \"<rule line>\" --answer \"<the owner's words>\"\n"); process.exit(2); }
     await addDoneRule(dataDir, args);
     return;
   }
@@ -588,7 +778,7 @@ export async function main(dataDir, args = []) {
   }
   // #35: `rubric remove <id>` printed the rubric and exited 0, as if it had worked.
   if (args[0] !== undefined && !String(args[0]).startsWith("-")) {
-    process.stderr.write(`shipyard-data rubric: ${args[0]} is not a verb. Verbs: ids, propose, accept, add, done-rule add, open. With no verb: rubric [--for <${KINDS.join("|")}>] [--step <id>] [--json] [--write] prints the rules. No verb changes or removes a row that is already in rubric.md.\n`);
+    process.stderr.write(`shipyard-data rubric: ${args[0]} is not a verb. Verbs: ids, propose, accept, reject, add, set, remove, done-rule add, done-rule remove, open. With no verb: rubric [--for <${KINDS.join("|")}>] [--step <id>] [--json] [--write] prints the rules.\n`);
     process.exit(2);
   }
   const kind = opt(args, "--for");
