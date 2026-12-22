@@ -5796,7 +5796,7 @@
   {
     "name": "hands_off_may_commit",
     "type": "contains",
-    "pattern": "\\*\\*You may commit\\.\\*\\* `git commit` is yours for work a builder left uncommitted, a merge and a state update\\. A commit is never a way to land a change of your own, because your own edits are refused\\.",
+    "pattern": "\\*\\*You may commit\\.\\*\\* `git commit` is yours for work a builder left uncommitted, a merge and a state update\\. A commit is never a way to land a change of your own\\.",
     "why": "The session never edits or writes a repository file, and the hook refuses that. It may commit work a builder left uncommitted, a merge or a state update. A replay of a real sprint showed about half of its commits are of this kind and no CLI verb replaces them."
   },
   {
@@ -5862,7 +5862,7 @@
   {
     "name": "hands_off_git_strategy_builder_commits",
     "type": "contains",
-    "pattern": "made by the builder agent that built it \\(`dispatching-task-loop` § Which agent\\); the orchestrator dispatches the builders and never edits or writes a repository file itself\\. It may commit work a builder left uncommitted, a merge or a state update\\. A commit is never a way to land a change of its own, because its own edits are refused\\.",
+    "pattern": "made by the builder agent that built it \\(`dispatching-task-loop` § Which agent\\); the orchestrator dispatches the builders and never edits or writes a repository file itself\\. It may commit work a builder left uncommitted, a merge or a state update\\. A commit is never a way to land a change of its own\\.",
     "target": "ref:git-strategy.md",
     "why": "The session never edits or writes a repository file, and the hook refuses that. It may commit work a builder left uncommitted, a merge or a state update. A replay of a real sprint showed about half of its commits are of this kind and no CLI verb replaces them."
   },

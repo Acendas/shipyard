@@ -270,3 +270,10 @@ test("the message goes to the builder as added context, never as a blocked call"
     assert.match(o.hookSpecificOutput.additionalContext, /src\/mine\.py/);
   });
 });
+
+test("a very long output line is skipped, and the summary after it is still read", () => {
+  const t0 = Date.now();
+  const r = H.testSummaries("1 passed, ".repeat(100000) + "\n==== 2 passed in 0.10s ====\n");
+  assert.ok(Date.now() - t0 < 2000, `${Date.now() - t0} ms`);
+  assert.equal(r.pass, true);
+});

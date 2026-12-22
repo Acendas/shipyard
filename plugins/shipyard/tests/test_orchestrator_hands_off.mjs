@@ -2,7 +2,7 @@
 // change the repository. Found on sprints of one small step in solo mode: the orchestrator
 // wrote the test and the fix itself (here-documents, `sed -i`, Python one-offs) and
 // committed them, so no builder ever ran. The session may commit (work a builder left
-// uncommitted, a merge, a state update): its own edits are refused, so a commit lands no
+// uncommitted, a merge, a state update): the edits the hook can see are refused, so a commit should land no
 // change of its own.
 import { test } from "node:test";
 import assert from "node:assert/strict";

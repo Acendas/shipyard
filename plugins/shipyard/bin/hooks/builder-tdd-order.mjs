@@ -115,7 +115,7 @@ export function testSummaries(text) {
     .split(/\r?\n/).map((l) => l.replace(/^\s*\d+(\t|→)/, "").trim());
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
-    if (!l) continue;
+    if (!l || l.length > 4000) continue; // no runner's summary line is that long
     // pytest: "==== 1 failed, 2 passed in 0.12s ====" or "-q": "1 failed, 2 passed in 0.12s"
     if (/^=*\s*(\d+ (failed|passed|errors?|skipped|xfailed|xpassed|deselected|warnings?|rerun)(, )?)+.*\bin [\d.]+ ?s(ec(ond)?s?)?\b/.test(l)) {
       if (/\b[1-9]\d* (failed|errors?)\b/.test(l)) out.fail = true;
@@ -186,7 +186,7 @@ export function snapshot(root) {
   const out = {};
   let raw = "";
   try {
-    raw = git(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".", ":(exclude).claude", ":(exclude).git", ":(exclude).shipyard*"]);
+    raw = git(root, ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".", ":(exclude).claude", ":(exclude).git", ":(exclude).shipyard*"]);
   } catch { return null; }
   const parts = raw.split("\0");
   for (let i = 0; i < parts.length; i++) {

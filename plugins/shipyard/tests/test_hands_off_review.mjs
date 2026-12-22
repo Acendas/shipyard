@@ -3,7 +3,7 @@
 // The session's own commit always passes; a commit is judged only for an agent that is not one of Shipyard's.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -256,6 +256,35 @@ test("M3: cursor set refuses a task away from single_task", () => cliProject(({ 
   const r = cli("cursor", "set", "execute", "task=T042");
   assert.equal(r.status, 2, r.stderr);
   assert.match(r.stderr, /single_task/);
+}));
+
+test("a repository file named through a link is judged where it really is", () => withProject((p) => {
+  const link = join(p.base, "link");
+  symlinkSync(p.repo, link);
+  const at = (tool_name, tool_input) => decide({ tool_name, session_id: "S1", cwd: link, tool_input }, p.data);
+  assert.equal(at("Edit", { file_path: join(link, "src", "app.py") })?.what, `Edit on ${join(link, "src", "app.py")}`);
+  assert.equal(at("Write", { file_path: join(link, "src", "new.py") })?.what, `Write on ${join(link, "src", "new.py")}`, "a file that does not exist yet");
+  assert.match(at("Bash", { command: "echo y > src/app.py" })?.what ?? "", /^shell redirection onto /);
+  assert.equal(at("Bash", { command: "git add -A && git commit -m x" }), null);
+  assert.equal(at("Edit", { file_path: join(link, ".git", "info", "exclude") }), null, "inside .git stays writable");
+  const dataLink = join(p.base, "data-link");
+  symlinkSync(p.data, dataLink);
+  assert.equal(at("Write", { file_path: join(dataLink, "notes.md") }), null, "the data folder through a link");
+  symlinkSync(p.data, join(p.repo, ".shipyard"));
+  assert.equal(bash(p, "echo y > .shipyard/notes.md"), null, "the project's own link to the data folder");
+}));
+
+test("code whose names point at each other, and nested loops, are given up on quickly", () => withProject((p) => {
+  const cycle = Array.from({ length: 300 }, () => "p = q\nq = p").join("\n") + "\n" + Array.from({ length: 20 }, () => "open(p, 'w').write('x')").join("\n");
+  let t0 = Date.now();
+  assert.equal(bash(p, `python3 - <<'PY'\n${cycle}\nPY`), null);
+  assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`);
+  const loops = ["a", "b", "c", "e", "f", "h"].map((v) => `for ${v} in 1 2 3 4 5 6 7 8 9 0; do`).join(" ") + " echo y > /tmp/$a$b$c$e$f$h;" + " done;".repeat(6);
+  t0 = Date.now();
+  assert.equal(bash(p, loops), null);
+  assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`);
+  assert.equal(bash(p, "for f in src/app.py README.md; do echo y > $f; done")?.what, "shell redirection onto src/app.py", "a small loop is still followed");
+  assert.equal(bash(p, "python3 -c \"p = 'src/app.py'; open(p, 'w').write('x')\"")?.what?.startsWith("python -c"), true, "a plain name is still followed");
 }));
 
 test("the string reader takes a long run of backslashes in well under a second", () => {

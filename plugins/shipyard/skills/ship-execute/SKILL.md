@@ -23,7 +23,7 @@ Execute the sprint's waves. Builder agents build every step; this session orches
 - writes a repository file from the shell: a `>`/`>>` redirect, `tee`, `sed -i`/`perl -i`, `cp`/`mv` onto it, or `python`/`node` code (heredoc, `-c`, a script) that opens it for writing;
 - runs `git apply`, `git am` or `patch` on the repository, or records `shipyard-data task-return` for a step (the builder records its own return; you accept it with `shipyard-data step accept-return`).
 
-**You may commit.** `git commit` is yours for work a builder left uncommitted, a merge and a state update. A commit is never a way to land a change of your own, because your own edits are refused.
+**You may commit.** `git commit` is yours for work a builder left uncommitted, a merge and a state update. A commit is never a way to land a change of your own.
 
 **Trying is already the violation.** A hook refuses these calls, but a refused call still breaks the rule and stays in the record. Never try one to see what happens.
 
