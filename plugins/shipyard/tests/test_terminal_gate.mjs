@@ -16,7 +16,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -295,6 +295,29 @@ test("execute terminal: over-cap parked allowed once terminal_parked_accepted is
     ]);
     const v = evaluateExecuteTerminal({ dataDir });
     assert.equal(v.allowed, true, `explicit acceptance must open the hatch; got: ${v.reasons.join("; ")}`);
+  });
+});
+
+test("execute terminal: a sprint with no id is refused with a command that opens the hatch", () => {
+  withTempDataDir((dataDir) => {
+    writeSprint(dataDir, {});
+    const p = join(dataDir, "sprints", "current", "SPRINT.md");
+    writeFileSync(p, readFileSync(p, "utf8").replace(/^id: .*\n/m, ""));
+    const evs = [
+      { type: "pipeline_tick_completed", pipeline: "ship-execute", stage: "wave_1_gate" },
+      { type: "pipeline_tick_completed", pipeline: "ship-execute", stage: "wave_2_gate" },
+      { type: "task_dispatch_returned", pipeline: "ship-execute", status: "complete", task_id: "T001", commit_sha: "a" },
+      { type: "task_blocked", task_id: "T002", reason: "persistent_failure" },
+      { type: "task_blocked", task_id: "T003", reason: "salvage_failed" },
+      { type: "sprint_complete_passed", sprint_id: "sprint-001" },
+      ...REVIEWED_DEFAULT,
+    ];
+    writeEvents(dataDir, evs);
+    const v = evaluateExecuteTerminal({ dataDir });
+    const reason = v.reasons.find((r) => r.includes("Parked ratio")) ?? "";
+    assert.match(reason, /events emit terminal_parked_accepted\`/, `no sprint= for a sprint that has no id; got: ${reason}`);
+    writeEvents(dataDir, [...evs, { type: "terminal_parked_accepted", accepted_by: "user" }]);
+    assert.ok(!evaluateExecuteTerminal({ dataDir }).reasons.some((r) => r.includes("Parked ratio")), "the printed command opens the hatch");
   });
 });
 

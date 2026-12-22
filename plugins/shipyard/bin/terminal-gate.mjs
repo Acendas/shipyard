@@ -514,13 +514,14 @@ export function evaluateExecuteTerminal({ dataDir }) {
     const maxRatio = readMaxParkedRatio(dataDir);
     // The person accepted one sprint's parked steps: an acceptance counts only for the sprint it names.
     const sprintId = String(parseFrontmatter(sprintContent).id || "").trim() || null;
-    const accepted = sprintId !== null && events.some((ev) => ev.type === "terminal_parked_accepted" && String(ev.sprint ?? "") === sprintId);
+    // A SPRINT.md with no id cannot be named: any acceptance counts there, or the way out would not exist.
+    const accepted = events.some((ev) => ev.type === "terminal_parked_accepted" && (sprintId === null || String(ev.sprint ?? "") === sprintId));
     if (ratio > maxRatio && !accepted) {
       const pct = (n) => `${Math.round(n * 100)}%`;
       reasons.push(
         `Parked ratio ${pct(ratio)} exceeds max ${pct(maxRatio)} — ${parkedInSprint.length} of ${allTaskIds.length} tasks parked ` +
           `(${parkedInSprint.join(", ")}). Complete more tasks, or record explicit user acceptance with ` +
-          `\`shipyard-data events emit terminal_parked_accepted sprint=${sprintId ?? "<sprint id>"}\` (only after confirming with the user — this is the deliberate escape hatch, not a rubber stamp).`,
+          `\`shipyard-data events emit terminal_parked_accepted${sprintId === null ? "" : ` sprint=${sprintId}`}\` (only after confirming with the user — this is the deliberate escape hatch, not a rubber stamp).`,
       );
     }
   }
