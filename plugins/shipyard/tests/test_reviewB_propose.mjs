@@ -101,6 +101,33 @@ test("rubric propose prints the proposals and exits 0; accept needs the owner's 
   } finally { f.cleanup(); }
 });
 
+test("proposeRules: the rule text is the first finding's summary, whole; a very long one ends at a word (#34)", () => {
+  const s = "Touched feature left unmigrated: the old format tests repeat rows of the new S001-AC-8 table and are not grouped into it (rb-tests-one-scenario-once)";
+  assert.ok(s.length > 140);
+  const fl = [s, "b finding", "c finding"].map((summary, i) => F(`test/t${i}.test.ts`, i, summary, "touched-feature-unmigrated"));
+  let p = proposeRules({ ledger: ledger([{ round: 1, findings_list: fl }]) });
+  assert.ok(p[0].rule.includes(s), `the whole summary, its rule id included; got: ${p[0].rule}`);
+  const long = Array.from({ length: 80 }, (_, i) => `word${i}`).join(" ");
+  p = proposeRules({ ledger: ledger([{ round: 1, findings_list: [long, "b", "c"].map((summary, i) => F(`src/l${i}.ts`, i, summary, "long-one")) }]) });
+  const text = p[0].rule.slice("no long one: ".length, p[0].rule.indexOf(" (seen"));
+  assert.ok(text.length <= 301 && text.endsWith("…"), text);
+  assert.match(text, /word\d+…$/, "ends at a whole word");
+});
+
+test("rubric: an unknown verb is refused with the verbs, never answered with the rubric (#35)", () => {
+  const f = seeded();
+  try {
+    let r = f.cli("rubric", "remove", "own-x");
+    assert.equal(r.status, 2, r.stdout);
+    assert.match(r.stderr, /remove is not a verb/);
+    assert.equal(r.stdout, "");
+    r = f.cli("rubric", "--for", "code");
+    assert.equal(r.status, 0, r.stderr);
+    r = f.cli("rubric");
+    assert.equal(r.status, 0, r.stderr);
+  } finally { f.cleanup(); }
+});
+
 test("rubric accept says when the row lands over the project cap", () => {
   const f = seeded();
   try {

@@ -364,6 +364,15 @@ export function storyClaims({ returns = [], findings = [] }) {
 /** A class seen this many times in a sprint's review rounds is proposed as a rule. */
 export const PROPOSE_AT = 3;
 const MIN_LITERAL = 4;
+/** A proposal's rule text is the first finding's summary, whole. Past this length it ends at a word, with an ellipsis (#34: a cut at 140 characters ended inside a rule id). */
+const RULE_TEXT_MAX = 300;
+function ruleText(summary) {
+  const s = String(summary ?? "").replace(/\s+/g, " ").trim();
+  if (s.length <= RULE_TEXT_MAX) return s;
+  const cut = s.slice(0, RULE_TEXT_MAX);
+  const at = cut.lastIndexOf(" ");
+  return `${(at > RULE_TEXT_MAX / 2 ? cut.slice(0, at) : cut).replace(/[\s,;:(\[]+$/, "")}…`;
+}
 
 /**
  * A snippet's code lines. A reviewer may join several lines into one snippet (`a():  /  assert b`);
@@ -416,7 +425,7 @@ export function proposeRules({ ledger, accepted = new Set() }) {
     const inTests = fs.filter((f) => String(f.concern ?? "").toLowerCase() === "tests" || isTestFile(f.file)).length;
     const kind = inTests * 2 > fs.length ? "tests" : "code";
     const id = `rp-${cls}`.slice(0, 48);
-    const rule = `no ${cls.replace(/-/g, " ")}: ${String(fs[0].summary ?? "").replace(/\s+/g, " ").trim().slice(0, 140)} (seen ${fs.length} times; fix every instance)`;
+    const rule = `no ${cls.replace(/-/g, " ")}: ${ruleText(fs[0].summary)} (seen ${fs.length} times; fix every instance)`;
     // A literal with a backtick or a line break cannot be written back inside a done rule's backticks: no done rule then.
     const shared = sharedLiteral(fs.map((f) => f.snippet));
     const lit = shared && !/[`\r\n]/.test(shared) ? shared : null;
@@ -576,6 +585,11 @@ export async function main(dataDir, args = []) {
     say(`RUBRIC · ${step}: ${r.items.length} open — send them back to the same builder as one warm fix`);
     for (const x of r.items) say(`  open  ${x.what === "endings" ? "ending " : x.what === "wiring" ? "wiring " : ""}${x.id}${x.reason ? `: ${x.reason}` : ""}`);
     process.exit(3);
+  }
+  // #35: `rubric remove <id>` printed the rubric and exited 0, as if it had worked.
+  if (args[0] !== undefined && !String(args[0]).startsWith("-")) {
+    process.stderr.write(`shipyard-data rubric: ${args[0]} is not a verb. Verbs: ids, propose, accept, add, done-rule add, open. With no verb: rubric [--for <${KINDS.join("|")}>] [--step <id>] [--json] [--write] prints the rules. No verb changes or removes a row that is already in rubric.md.\n`);
+    process.exit(2);
   }
   const kind = opt(args, "--for");
   if (kind !== undefined && !KINDS.includes(kind)) { process.stderr.write(`shipyard-data rubric: --for ${kind} is not known; use code, tests or ui\n`); process.exit(2); }
