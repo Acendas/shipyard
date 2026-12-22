@@ -24,6 +24,8 @@ import { cardAbove, commandStart, lastPersonTurn, explainedVerdict, decideSecond
 import { decideHelper } from "../bin/hooks/ask-after-explain.mjs";
 import { record } from "../bin/hooks/agent-ledger.mjs";
 import { buildReviewPack, renderReviewPack } from "../bin/review-pack.mjs";
+import { buildDecisionPrompt } from "../bin/decide.mjs";
+import { buildPrompt } from "../bin/haiku-router.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 let n = 0;
@@ -205,4 +207,14 @@ test("the model that really ran is logged from the Agent result, and the review 
     const hooks = JSON.parse(readFileSync(join(ROOT, "hooks", "hooks.json"), "utf8")).hooks;
     assert.match(JSON.stringify(hooks.PostToolUse.find((h) => h.matcher === "Agent")?.hooks ?? []), /agent-ledger/);
   } finally { f.cleanup(); }
+});
+
+test("a prompt that cuts its input says so, so the model can lower its confidence", () => {
+  const options = [{ label: "A", text: "fix now" }, { label: "B", text: "park" }];
+  const long = buildDecisionPrompt({ question: "Which?", options, facts: "x".repeat(24010) });
+  assert.match(long, /\[cut: 10 more characters of the facts are not shown\]\n<\/facts>/);
+  assert.doesNotMatch(buildDecisionPrompt({ question: "Which?", options, facts: "short" }), /\[cut:/);
+  assert.match(buildDecisionPrompt({ question: "Which?", options, facts: "" }), /\(none given\)/);
+  assert.match(buildPrompt("y".repeat(4003)), /\[cut: 3 more characters of the request are not shown\]\n<\/request>/);
+  assert.doesNotMatch(buildPrompt("add a CSV export"), /\[cut:/);
 });

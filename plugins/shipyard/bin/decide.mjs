@@ -31,12 +31,16 @@ function usage(msg) {
   process.exit(2);
 }
 
+/** The model is asked to lower its confidence when something is missing; it can only do that when a cut is said. */
+const FACTS_MAX = 24000;
 export function buildDecisionPrompt({ question, options, facts }) {
+  const all = facts || "(none given)";
+  const shown = all.length > FACTS_MAX ? `${all.slice(0, FACTS_MAX)}\n[cut: ${all.length - FACTS_MAX} more characters of the facts are not shown]` : all;
   return [
     "Decide which option applies.",
     "<question>", question, "</question>",
     "<options>", ...options.map((o) => `${o.label}: ${o.text}`), "</options>",
-    "<facts>", (facts || "(none given)").slice(0, 24000), "</facts>",
+    "<facts>", shown, "</facts>",
     `Answer with JSON: {"choice": one of ${options.map((o) => JSON.stringify(o.label)).join(", ")}, "reason": one sentence, "confidence": "high" | "medium" | "low"}.`,
   ].join("\n");
 }
