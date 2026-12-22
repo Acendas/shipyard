@@ -129,9 +129,9 @@ test("#20 an absolute path inside the project becomes relative in `fixes` and `f
     assert.ok(s2.wave > w1, `same file, later wave (got ${s2.wave} after ${w1})`);
     const p = readFileSync(join(f.d, "spec/steps", readdirSync(join(f.d, "spec/steps")).find((n) => n.startsWith(`${s2.id}-`))), "utf8");
     assert.match(p, /touches: \["src\/a\.ts"\]/);
-    // a path outside the project is kept as written, and named
-    r = f.cli("sprint", "fix-step", "add", "--story", "S001", "--title", "fix the step file", "--from", "review", "--touches", join(f.d, "spec/steps/P001-x.md"), "--probe", "npm test", "--dry-run");
+    // a path outside the project is kept as written, and named (a file of the data folder is refused: #21)
+    r = f.cli("sprint", "fix-step", "add", "--story", "S001", "--title", "fix a shared note", "--from", "review", "--touches", join(f.base, "elsewhere/notes.md"), "--probe", "npm test", "--dry-run");
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /P001-x\.md is outside the project folder/);
+    assert.match(r.stdout, /notes\.md is outside the project folder/);
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });

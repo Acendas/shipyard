@@ -44,7 +44,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as WS from "./write-steps.mjs";
 import { atomicWrite, logEvent } from "./_hook_lib.mjs";
@@ -177,6 +177,33 @@ export function touchesMapper(dataDir) {
     const rel = relOf(path) ?? (real(path) ? relOf(real(path)) : null);
     return rel ? { entry: `${rel}${part}`, outside: false } : { entry: t, outside: true };
   };
+}
+
+/**
+ * Is this file in Shipyard's data folder (a step file, a spec, a sprint note)? Such a file is in no
+ * repository, so a change to it makes no commit and no step can return one (#21). Given as written
+ * by a reviewer or a `touches:` entry: absolute, or through the checkout's `.shipyard` link.
+ * `rel` is `touchesMapper(dataDir)`: a path inside the project is the project's, whatever else
+ * holds (a repository kept inside the data folder). The answer only leaves a finding out of fix
+ * steps; it never settles one.
+ */
+export function inDataFolder(dataDir, file, rel = null) {
+  const norm = (p) => posix.normalize(String(p).replace(/\\/g, "/")).replace(/\/+$/, "");
+  const raw = String(file ?? "").trim().replace(/#.*$/, "").replace(/:\d+$/, "");
+  if (!raw) return false;
+  const p = norm(raw);
+  const real = (x) => { try { return norm(realpathSync(x)); } catch { return null; } };
+  const dirs = [...new Set([norm(dataDir), real(dataDir)].filter(Boolean))];
+  const inside = (x) => !!x && dirs.some((d) => x.startsWith(`${d}/`));
+  if (p.startsWith("/") || /^[A-Za-z]:\//.test(p)) {
+    if (rel) { try { if (!rel(p).outside) return false; } catch { /* unknown: judged by the folder */ } }
+    return inside(p) || inside(real(p));
+  }
+  // Through the link: only when the project's own `.shipyard` really leads to this data folder.
+  if (!p.startsWith(".shipyard/")) return false;
+  let root = "";
+  try { root = readFileSync(join(dataDir, ".project-root"), "utf8").trim(); } catch { return false; }
+  return !!root && inside(real(join(root, p)));
 }
 
 // ---------------------------------------------------------------- input
@@ -468,6 +495,8 @@ export function fixStepAdd(dataDir, o, { out = (s) => process.stdout.write(s) } 
   const rel = touchesMapper(dataDir);
   const outsideNotes = [];
   for (const f of fixes) {
+    // #21: a step returns a commit, and a file of the data folder is in no repository.
+    if (f.touches.length && f.touches.every((t) => inDataFolder(dataDir, t, rel))) problems.push(`fix "${f.title}": every file it touches is in Shipyard's data folder (${f.touches[0]}), which is in no repository, so the step could not return a commit. A step not started yet is changed with \`shipyard-data sprint revise-steps\`; the file of a started or finished step is a record and stays as it is`);
     const m = f.touches.map(rel);
     f.touches = [...new Set(m.map((x) => x.entry))];
     const away = m.filter((x) => x.outside).map((x) => x.entry);
