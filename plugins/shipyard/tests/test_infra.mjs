@@ -118,3 +118,58 @@ test("pytest's failed-only run is the configured test command with --lf, never a
     assert.equal(tasks(chain.d).length, 0, "the tool has the mode: no task is filed for it");
   } finally { chain.cleanup(); }
 });
+
+test("a check mark is only for a command that ran green; one that is set and not run is shown with ? (#32)", () => {
+  const p = project({ "pyproject.toml": "[tool.pytest.ini_options]\n", "tests/test_a.py": "def test_a():\n    pass\n" }, { unit: "pytest -q" });
+  try {
+    let r = p.run("infra", "apply");
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.match(r.out, /\? A command that runs the tests — pytest -q \(set; not run yet\)/);
+    assert.match(r.out, /\? After a fix, only the tests that failed run again — pytest -q --lf \(set; not run yet\)/);
+    assert.doesNotMatch(r.out, /✓ After a fix/);
+    assert.match(r.out, /not run green yet \(\?\)/);
+    const ev = (command, exit) => JSON.stringify({ ts: "2026-11-14T10:00:00Z", type: "command_run", name: "x", exit, seconds: 2, command }) + "\n";
+    // A run that failed proves nothing: the interpreter may not even have the tool.
+    writeFileSync(join(p.d, ".shipyard-events.jsonl"), ev("pytest -q --lf", 1), { flag: "a" });
+    r = p.run("infra", "check");
+    assert.match(r.out, /\? After a fix, only the tests that failed run again — pytest -q --lf \(set; ran 1 time and never green, last exit 1\)/);
+    writeFileSync(join(p.d, ".shipyard-events.jsonl"), ev("pytest -q --lf", 0) + ev("pytest -q", 0), { flag: "a" });
+    r = p.run("infra", "check");
+    assert.match(r.out, /✓ A command that runs the tests — pytest -q\n/);
+    assert.match(r.out, /✓ After a fix, only the tests that failed run again — pytest -q --lf\n/);
+    assert.equal(JSON.parse(p.run("infra", "check", "--json").out).items.find((i) => i.id === "failed-only").state, "ok");
+  } finally { p.cleanup(); }
+});
+
+test("onboarding names the pytest on PATH, and the module form only with none (#32)", async () => {
+  const { detectStack } = await import("../bin/init-data.mjs");
+  const base = mkdtempSync(join(tmpdir(), "infra-py-"));
+  const was = process.env.PATH;
+  try {
+    const repo = join(base, "repo"), bin = join(base, "bin");
+    mkdirSync(repo); mkdirSync(bin);
+    writeFileSync(join(repo, "pytest.ini"), "[pytest]\n");
+    process.env.PATH = join(base, "empty");
+    assert.equal(detectStack(repo).unit, "python3 -m pytest -q");
+    mkdirSync(join(base, "dirs", "pytest"), { recursive: true });
+    process.env.PATH = join(base, "dirs");
+    assert.equal(detectStack(repo).unit, "python3 -m pytest -q", "a folder named pytest is not a program");
+    writeFileSync(join(bin, process.platform === "win32" ? "pytest.EXE" : "pytest"), "", { mode: 0o755 });
+    process.env.PATH = bin;
+    assert.equal(detectStack(repo).unit, "pytest -q");
+  } finally { process.env.PATH = was; rmSync(base, { recursive: true, force: true }); }
+});
+
+test("a command with a placeholder is proven only by its own run, never by the whole-suite run (#32)", () => {
+  const p = project({ "README.md": "x\n" }, { unit: "pytest -q", runs: [3] });
+  try {
+    const cfg = join(p.d, "config.md");
+    writeFileSync(cfg, readFileSync(cfg, "utf8").replace('scoped: ""', 'scoped: "pytest -q {files}"'));
+    let r = p.run("infra", "check");
+    assert.match(r.out, /✓ A command that runs the tests — pytest -q\n/);
+    assert.match(r.out, /\? After a change, only the tests it can affect run — pytest -q \{files\} \(set; not run yet\)/);
+    writeFileSync(join(p.d, ".shipyard-events.jsonl"), JSON.stringify({ ts: "2026-11-14T11:00:00Z", type: "command_run", name: "s", exit: 0, seconds: 1, command: "pytest -q tests/test_a.py" }) + "\n", { flag: "a" });
+    r = p.run("infra", "check");
+    assert.match(r.out, /✓ After a change, only the tests it can affect run — pytest -q \{files\}\n/);
+  } finally { p.cleanup(); }
+});
