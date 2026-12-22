@@ -15,20 +15,30 @@
  * refused edit before its test. So this hook watches and coaches instead. Per
  * builder agent it keeps a small record, outside the repository, of:
  *   - each call that changed a test file or a source file (read from the
- *     working tree before and after each call, so every tool counts: Edit,
- *     Write, a heredoc, `sed -i`, a Python one-off),
+ *     working tree after each call and compared with the tree after the call
+ *     before, so every tool counts: Edit, Write, a heredoc, `sed -i`, a Python
+ *     one-off),
  *   - each test-runner summary line in a tool's output, failing or passing,
- *   - `git checkout` / `git restore` that puts a changed file back to HEAD
- *     (the change is undone and no longer counts), and commits.
+ *   - a changed file going back to what it was before the builder touched it
+ *     (the change is taken out and no longer counts), and commits.
+ * Only the builder's own changes count. A build in place shares the tree with
+ * the owner, so: the first call records the tree as it was found and blames
+ * nothing; an Edit or Write is blamed for the file it names and no other; a
+ * shell command is blamed for a changed source file only when it names that
+ * file and is not plainly a read or a test run.
  * After a call it says, at most twice per kind and only to the builder:
  *   order  a source file changed before any test file did (or in the same call):
- *          undo it with `git checkout -- <files>`, then test, red, change, green;
+ *          take the edit back out, then test, red, change, green;
  *   red    a source file changed after the test was written but before any run
- *          showed it failing: undo, run the test red, change again;
+ *          showed it failing: take it back out, run the test red, change again;
  *   green  a commit or the task return came with no passing run since the last
  *          source change: run the step's tests by name and see them pass.
+ * No message tells the builder to put a file back to its committed state: the
+ * file may hold a change that is not the builder's, and Shipyard sets such a
+ * change aside, it never discards one. The builder reverses its own edit.
+ * The message is added context for the builder; the call is never blocked.
  * A second order or red message waits until the builder has acted since the
- * last one: a run with a summary line, an undo or a commit. Calls sent in one
+ * last one: a run with a summary line, an edit taken back out or a commit. Calls sent in one
  * message all finish before the builder reads the first message, so such a
  * batch gets one message.
  * A tidy-up with no test change is fine when a passing run came before it.
@@ -38,12 +48,14 @@
  * whose session also edits a test file that cannot fail (neither test-first nor
  * a tidy-up). The order and red messages say what to do in each case.
  * Anything unexpected (no git, no record, a parse error) stays silent.
+ * The records (`<data>/.tdd-order/<agent>.json`, a few hundred bytes each) are
+ * not removed: archive-sprint has no sweep of scratch files in the data folder.
  */
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
 import { logEvent } from "../_hook_lib.mjs";
 
 const FILE_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
@@ -216,11 +228,13 @@ const STASH_CMD = /\bgit\s+(-C\s+\S+\s+)?stash\b/;
 const RETURN_CMD = /\bshipyard-data\s+task-return\b/;
 const WRITE_HINT = /(^|[^0-9&])>{1,2}\s*[^&\s|]|\btee\b|\bsed\s+(-\w*\s+)*-i|\bperl\s+(-\w*\s+)*-i|\bpython[\d.]*\b|\bnode\b|\bcp\b|\bmv\b|\bgit\s+(apply|am|checkout|restore|stash)\b|\bpatch\b/;
 
-/** A call that cannot have changed the tree (for the first call of a builder only). */
+const TEST_RUN = /\bpython[\d.]*\s+-m\s+(pytest|unittest|nose2?)\b/g;
+
+/** A call that plainly changes no file: a read, or a shell command with no sign of a write (a test run is none). */
 export function readOnlyCall(tool, command) {
   if (READ_ONLY_TOOLS.has(tool)) return true;
   if (tool !== "Bash") return false;
-  const c = String(command ?? "").replace(/\d?>\s*\/dev\/null|2>&1|>&2/g, "");
+  const c = String(command ?? "").replace(/\d?>\s*\/dev\/null|2>&1|>&2/g, "").replace(TEST_RUN, "");
   return !WRITE_HINT.test(c);
 }
 
@@ -235,42 +249,53 @@ function relPath(p, root, cwd) {
 /**
  * Fold one finished tool call into the record. Returns { state, changed: {test:[], source:[], reset:[]}, commit }.
  * `snapNow`/`headNow` are the tree after the call; `output` is the tool's output text.
+ * On the builder's first call there is no tree from before it: `snapNow` becomes the baseline and nothing is blamed.
  */
 export function recordCall(state, { tool, command = "", filePath = null, cwd = null, output = "", snapNow, headNow, firstCall = false }) {
   const st = state;
   st.call += 1;
   const call = st.call;
-  const prev = firstCall && readOnlyCall(tool, command) ? { ...snapNow } : (st.snap || {});
+  const prev = st.snap || {};
   const commit = Boolean(st.head && headNow && st.head !== headNow);
   const isReset = tool === "Bash" && RESET_CMD.test(command);
   const isStash = tool === "Bash" && STASH_CMD.test(command);
   const changed = { test: [], source: [], reset: [] };
-  const paths = new Set([...Object.keys(prev), ...Object.keys(snapNow)]);
-  if (FILE_TOOLS.has(tool)) {
-    const r = relPath(filePath, st.root, cwd);
-    if (r) paths.add(r);
-  }
-  for (const p of paths) {
-    const cls = fileClass(p);
-    if (!cls) continue;
-    const before = prev[p];
-    const after = snapNow[p];
-    const named = FILE_TOOLS.has(tool) && relPath(filePath, st.root, cwd) === p;
-    if (before === after && !named) continue;
-    if (after === undefined && before !== undefined && commit) continue; // committed, not changed
-    if (isStash) continue; // a stash neither changes nor undoes a change in the record
-    if (after === undefined && before !== undefined && isReset) {
-      let undone = false;
-      for (const e of st.src) if (e.path === p && !e.committed && !e.reset) { e.reset = true; undone = true; }
-      if (undone) changed.reset.push(p);
-      continue;
-    }
-    if (cls === "test") {
-      changed.test.push(p);
-      if (st.firstTest === null) st.firstTest = call;
-    } else {
-      changed.source.push(p);
-      st.src.push({ call, path: p, committed: false, reset: false });
+  const named = FILE_TOOLS.has(tool) ? relPath(filePath, st.root, cwd) : null;
+  const shellWrites = tool === "Bash" && !readOnlyCall(tool, command);
+  // Could this call have written the file? A file tool writes the one it names. A shell command is held to a
+  // source file only when it names it; a test file counts either way (that only spares the builder a message).
+  const couldWrite = (p, cls) => (named !== null ? p === named : shellWrites && (cls === "test" || String(command).includes(basename(p))));
+  if (firstCall) {
+    if (named && fileClass(named) === "test") st.firstTest = call;
+  } else {
+    const paths = new Set([...Object.keys(prev), ...Object.keys(snapNow)]);
+    if (named) paths.add(named);
+    for (const p of paths) {
+      const cls = fileClass(p);
+      if (!cls) continue;
+      const before = prev[p];
+      const after = snapNow[p];
+      if (before === after && p !== named) continue;
+      if (after === undefined && before !== undefined && commit) continue; // committed, not changed
+      if (isStash) continue; // a stash neither changes nor undoes a change in the record
+      // Back to what it was before the builder's first open change to it: the change is taken out.
+      const mine = st.src.filter((e) => e.path === p && !e.committed && !e.reset);
+      const back = mine.length > 0 && before !== after
+        && (("before" in mine[0] && (after ?? null) === mine[0].before) || (after === undefined && isReset));
+      if (back) {
+        for (const e of mine) e.reset = true;
+        changed.reset.push(p);
+        continue;
+      }
+      if (after === undefined && before !== undefined && isReset) continue;
+      if (!couldWrite(p, cls)) continue;
+      if (cls === "test") {
+        changed.test.push(p);
+        if (st.firstTest === null) st.firstTest = call;
+      } else {
+        changed.source.push(p);
+        st.src.push({ call, path: p, before: before ?? null, committed: false, reset: false });
+      }
     }
   }
   if (commit) for (const e of st.src) if (!e.reset) e.committed = true;
@@ -290,9 +315,13 @@ const list = (xs) => [...new Set(xs)].slice(0, 8).join(" ");
 const HAS_BEHAVIOUR = "An edit has behaviour when the step's probe or acceptance criteria check it, or when it adds or removes a log call, " +
   "an output, a raised error, a check or a write: a test can observe it (for a log record, capture records at every level).";
 
+// How to take an edit back out. Never by putting the file back to its committed state: it may hold a change that is not the builder's.
+const TAKE_OUT = "reverse only your own edit, with the tool that made it (edit the lines back; remove a file you created), and keep the text: you make the same change again later. " +
+  "Leave everything else in the file as it is: it may hold a change that is not yours. A copy kept elsewhere while the change stays in the file does not count.";
+
 export const ORDER_NUDGE = (files) =>
   `Shipyard test-first check (your call ran): source file(s) ${files} changed before this step's test was written and seen failing. ` +
-  `Undo that now with \`git checkout -- ${files}\` (only git checkout or git restore undoes it; a stash, a copy or \`git show HEAD:<file> > <file>\` does not). ` +
+  `The change belongs after the test. Take it back out of ${files} now: ${TAKE_OUT} ` +
   "Then, each in its own tool call: (1) write the test and change nothing else in that call; (2) run it through `shipyard-logcap run` with the project's test runner, selected by name, and see the runner's summary line report it failing; " +
   "(3) make the source change again (you know it already); (4) run the same tests and see the summary report them passing. " +
   "A probe or a `python -c` check is not a test run; if the runner the step names is not installed, use the one the project documents for contributors. " +
@@ -302,13 +331,13 @@ export const ORDER_NUDGE = (files) =>
 
 export const RED_NUDGE = (files) =>
   `Shipyard test-first check (your call ran): source file(s) ${files} changed after you wrote the test, but no test run since then has shown it failing. ` +
-  `Undo the change now with \`git checkout -- ${files}\`, run your new test through \`shipyard-logcap run\` with the project's test runner, selected by name, and see the runner's summary line report it failing; ` +
+  `Take the change back out of ${files} now: ${TAKE_OUT} Then run your new test through \`shipyard-logcap run\` with the project's test runner, selected by name, and see the runner's summary line report it failing; ` +
   "then make the change again and run the same tests to see them pass. A probe or a `python -c` check is not a test run; if the runner the step names is not installed, use the one the project documents for contributors. " +
   "If the test passes without the change, it does not test the change: fix the test first. " +
   "If the run hangs, or a timeout or a kill stops it, it printed no summary and is not red: make the test bound the slow call itself " +
   "(start it in a child process with a limit of a few seconds and fail the test when the limit passes), then run it red. " +
   "If this source edit changes no behaviour (a comment, an AC marker, a rename) and your test edits cannot fail, this session cannot make both: " +
-  "keep the undo, finish the test-file edits, and say in your commit message that the source edit is left for a separate tidy-up step. " +
+  "leave the source edit out, finish the test-file edits, and say in your commit message that the source edit is left for a separate tidy-up step. " +
   `${HAS_BEHAVIOUR} Never leave such an edit out: write that test and run it red; if no test you can write fails without the edit, return BLOCKED and say why.`;
 
 export const GREEN_NUDGE =
@@ -397,11 +426,9 @@ export function run(hookInput, env) {
   try { v = process_(hookInput, dataDir); } catch { v = null; }
   if (!v) return 0;
   try { if (dataDir) logEvent(dataDir, "builder_tdd_order_nudge", { kind: v.kind, agent: String(hookInput?.agent_id ?? "").slice(0, 40), files: v.files.slice(0, 160) }); } catch { /* best-effort */ }
+  // Added context only. `decision: "block"` after a call that already ran was never probed here, and the person
+  // would see it as an error.
   const event = String(hookInput?.hook_event_name ?? "PostToolUse");
-  if (event === "PostToolUse") {
-    process.stdout.write(JSON.stringify({ decision: "block", reason: v.message, hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: v.message } }));
-  } else {
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: v.message } }));
-  }
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: v.message } }));
   return 0;
 }

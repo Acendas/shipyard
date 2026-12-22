@@ -49,12 +49,12 @@ function sim() {
   return { st, step };
 }
 
-test("source before test: an order nudge naming the file, and checkout clears it", () => {
+test("source before test: an order nudge naming the file, and taking the change out clears it", () => {
   const { step } = sim();
   assert.equal(step({ command: "git branch --show-current" }), null);
   const v = step({ tool: "Edit", file: "pkg/mod.py", write: ["pkg/mod.py"] });
   assert.equal(v.kind, "order");
-  assert.match(v.message, /git checkout -- pkg\/mod\.py/);
+  assert.match(v.message, /Take it back out of pkg\/mod\.py/);
   assert.equal(step({ command: "git checkout -- pkg/mod.py", reset: ["pkg/mod.py"] }), null);
   assert.equal(step({ tool: "Write", file: "pkg/tests/test_mod.py", write: ["pkg/tests/test_mod.py"] }), null);
   assert.equal(step({ command: "shipyard-logcap run r -- pytest", out: "1 failed in 0.1s" }), null);
@@ -66,7 +66,7 @@ test("source before test: an order nudge naming the file, and checkout clears it
 test("test and fix in one call is out of order; a test then a fix with no red run gets a red nudge", () => {
   const a = sim();
   a.step({ command: "git status" });
-  assert.equal(a.step({ command: "python - <<EOF", write: ["tests/test_a.py", "pkg/a.py"] }).kind, "order");
+  assert.equal(a.step({ command: "python - <<'EOF'\nfor p in ('tests/test_a.py', 'pkg/a.py'):\n    open(p, 'a').write('x')\nEOF", write: ["tests/test_a.py", "pkg/a.py"] }).kind, "order");
   const b = sim();
   b.step({ command: "git status" });
   assert.equal(b.step({ tool: "Edit", file: "tests/test_a.py", write: ["tests/test_a.py"] }), null);
@@ -150,4 +150,116 @@ test("the red nudge covers the two cases with no usual red run: a hanging test a
   assert.match(w.message, /change no test file/);
   assert.match(w.message, /adds or removes a log call/);
   assert.match(w.message, /takes steps \(1\) to \(4\)/);
+});
+
+// ─── After the review: the builder is told only about its own changes, and never to discard one ───
+
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+
+// A real checkout that already holds somebody else's uncommitted edit (a build in place).
+function dirtyProject(fn) {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "tdd-order-")));
+  try {
+    const repo = join(base, "repo");
+    const data = join(base, "data");
+    for (const d of [join(repo, "src"), join(repo, "tests"), data]) mkdirSync(d, { recursive: true });
+    const put = (rel, text) => writeFileSync(join(repo, rel), text);
+    put("src/user.py", "a = 1\n"); put("src/other.py", "b = 1\n"); put("src/mine.py", "c = 1\n");
+    const git = (...a) => spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...a], { cwd: repo, encoding: "utf8" });
+    git("init", "-q"); git("add", "-A"); git("commit", "-qm", "init");
+    put("src/user.py", "a = 2  # the owner's own edit\n");
+    put("src/scratch.py", "# the owner's untracked file\n");
+    const call = (tool_name, tool_input, extra = {}) => H.process_({ tool_name, tool_input, agent_id: "b1", agent_type: "shipyard:shipyard-disciplined-builder", cwd: repo, ...extra }, data);
+    return fn({ repo, data, put, call });
+  } finally { rmSync(base, { recursive: true, force: true }); }
+}
+
+test("a builder's first call records the tree as found and blames nothing", () => {
+  dirtyProject(({ repo, put, call }) => {
+    put("tests/test_x.py", "def test_x():\n    assert False\n");
+    assert.equal(call("Edit", { file_path: join(repo, "tests", "test_x.py") }), null);
+  });
+  dirtyProject(({ call }) => {
+    assert.equal(call("Bash", { command: "python3 -m pytest tests -k x" }), null);
+    assert.equal(call("Bash", { command: "git commit -m x" }), null, "nothing of the builder's is open, so no run is asked for");
+  });
+  dirtyProject(({ repo, put, call }) => {
+    put("src/mine.py", "c = 2\n");
+    assert.equal(call("Edit", { file_path: join(repo, "src", "mine.py") }), null, "even a source edit: there is no tree from before it to compare with");
+  });
+});
+
+test("a change made by somebody else during the build is not the builder's", () => {
+  dirtyProject(({ repo, put, call }) => {
+    assert.equal(call("Bash", { command: "git status" }), null);
+    put("src/other.py", "b = 2  # the owner, while the build runs in place\n");
+    assert.equal(call("Bash", { command: "ls" }), null);
+    put("src/other.py", "b = 3\n");
+    assert.equal(call("Bash", { command: "python3 -m pytest tests -k x" }), null, "a test run writes no source file");
+    put("src/other.py", "b = 4\n");
+    put("src/mine.py", "c = 2\n");
+    const v = call("Edit", { file_path: join(repo, "src", "mine.py") });
+    assert.equal(v.kind, "order");
+    assert.equal(v.files, "src/mine.py", "an edit is blamed for its own file only");
+    assert.doesNotMatch(v.message, /other\.py|user\.py|scratch\.py/);
+  });
+  dirtyProject(({ put, call }) => {
+    assert.equal(call("Bash", { command: "git status" }), null);
+    put("src/other.py", "b = 2\n");
+    put("src/mine.py", "c = 2\n");
+    const v = call("Bash", { command: "sed -i '' 's/1/2/' src/mine.py" });
+    assert.equal(v.kind, "order");
+    assert.equal(v.files, "src/mine.py", "a shell command is blamed for the changed files it names");
+  });
+});
+
+test("no message tells the builder to discard a change", () => {
+  for (const m of [H.ORDER_NUDGE("src/a.py"), H.RED_NUDGE("src/a.py"), H.GREEN_NUDGE]) {
+    assert.doesNotMatch(m, /git (checkout|restore|reset|clean|stash)/);
+    assert.doesNotMatch(m, /\b(discard|throw away)\b/i);
+  }
+  assert.match(H.ORDER_NUDGE("src/a.py"), /after the test/);
+  assert.match(H.ORDER_NUDGE("src/a.py"), /only your own edit/);
+  assert.match(H.RED_NUDGE("src/a.py"), /only your own edit/);
+});
+
+test("taking the edit back out, as the message says, is seen as done", () => {
+  // src/a.py already holds somebody else's change ("o1") when the builder starts.
+  const st = H.freshState("/r", "h0");
+  let snap = { "src/a.py": "o1" };
+  let first = true;
+  const step = ({ tool = "Bash", command = "", file = null, set = {}, out = "" }) => {
+    snap = { ...snap, ...set };
+    for (const k of Object.keys(snap)) if (snap[k] === null) delete snap[k];
+    const info = H.recordCall(st, { tool, command, filePath: file ? `/r/${file}` : null, cwd: "/r", output: out, snapNow: { ...snap }, headNow: "h0", firstCall: first });
+    first = false;
+    return H.verdict(st, info, { command });
+  };
+  assert.equal(step({ command: "git status" }), null);
+  assert.equal(step({ tool: "Edit", file: "src/a.py", set: { "src/a.py": "m1" } }).kind, "order");
+  assert.equal(step({ tool: "Edit", file: "src/a.py", set: { "src/a.py": "o1" } }), null, "the builder's edit reversed: the other change is still there");
+  assert.ok(st.src.every((e) => e.reset));
+  assert.equal(step({ tool: "Write", file: "tests/test_a.py", set: { "tests/test_a.py": "t1" } }), null);
+  assert.equal(step({ command: "shipyard-logcap run r -- pytest tests/test_a.py", out: "1 failed in 0.1s" }), null);
+  assert.equal(step({ tool: "Edit", file: "src/a.py", set: { "src/a.py": "m2" } }), null, "test, red, change: in order now");
+  assert.equal(step({ command: "shipyard-logcap run g -- pytest tests/test_a.py", out: "1 passed in 0.1s" }), null);
+});
+
+test("the message goes to the builder as added context, never as a blocked call", () => {
+  dirtyProject(({ repo, data, put, call }) => {
+    assert.equal(call("Bash", { command: "git status" }), null);
+    put("src/mine.py", "c = 2\n");
+    const written = [];
+    const real = process.stdout.write;
+    process.stdout.write = (s) => { written.push(String(s)); return true; };
+    try {
+      H.run({ hook_event_name: "PostToolUse", tool_name: "Edit", tool_input: { file_path: join(repo, "src", "mine.py") }, agent_id: "b1", agent_type: "shipyard:shipyard-disciplined-builder", cwd: repo }, { SHIPYARD_DATA: data });
+    } finally { process.stdout.write = real; }
+    const o = JSON.parse(written.join(""));
+    assert.deepEqual(Object.keys(o), ["hookSpecificOutput"]);
+    assert.equal(o.hookSpecificOutput.hookEventName, "PostToolUse");
+    assert.match(o.hookSpecificOutput.additionalContext, /src\/mine\.py/);
+  });
 });
