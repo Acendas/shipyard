@@ -90,7 +90,10 @@ test("row 8: a commit in another repository is not refused; one in this reposito
 
 test("row 9: after a cd that cannot be followed a relative target is unknown; a cd in a subshell stays there", () => withProject((p) => {
   assert.equal(bash(p, 'cd "$(mktemp -d)" && echo x > y.txt'), null);
-  assert.equal(bash(p, "cd $SOMEWHERE && echo x > y.txt && git commit -m x"), null);
+  assert.equal(bash(p, "cd $SOMEWHERE && echo x > y.txt"), null);
+  assert.equal(bash(p, "cd $SOMEWHERE && git commit -m x")?.what, "git commit", "a commit is refused unless it is known to be elsewhere");
+  assert.equal(bash(p, 'cd "$(git rev-parse --show-toplevel)" && echo y > src/app.py')?.what, "shell redirection onto src/app.py", "the way to the root is followed");
+  assert.equal(bash(p, 'cd "$(git rev-parse --show-toplevel)" && git add -A && git commit -m fix')?.what, "git commit");
   assert.equal(bash(p, `cd "$(mktemp -d)" && echo x > ${p.repo}/src/app.py`)?.what, `shell redirection onto ${p.repo}/src/app.py`, "an absolute target is still judged");
   assert.equal(bash(p, "(cd /tmp && echo x > y.txt); echo hi > z.txt")?.what, "shell redirection onto z.txt");
   assert.equal(bash(p, "(cd /tmp && echo x > y.txt)"), null);
@@ -220,6 +223,19 @@ test("M3: a single_task cursor entered without the task takes it by cursor set, 
   r = cli("cursor", "set", "execute", "task=T042");
   assert.equal(r.status, 0, r.stderr);
   assert.match(cursor(), /^task: T042$/m);
+  assert.equal(edit(), null);
+}));
+
+test("M3: the next land-now run starts over a finished one", () => cliProject(({ cli, data, lock, edit, cursor }) => {
+  assert.equal(cli("cursor", "advance", "execute", "single_task", "task=T042").status, 0);
+  assert.equal(cli("task", "set-status", "T042", "done").status, 0);
+  assert.equal(cli("cursor", "advance", "execute", "terminal_single_task", "status=complete", "outcome=success", "reason=task_complete").status, 0);
+  writeFileSync(join(data, "spec", "tasks", "T043-next.md"), "---\nid: T043\ntitle: \"Next\"\ntype: task\nkind: chore\nparent: \"\"\nstatus: open\n---\n");
+  const r = cli("cursor", "advance", "execute", "single_task", "task=T043");
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(cursor(), /^task: T043$/m);
+  assert.match(cursor(), /^terminal: false$/m);
+  lock();
   assert.equal(edit(), null);
 }));
 

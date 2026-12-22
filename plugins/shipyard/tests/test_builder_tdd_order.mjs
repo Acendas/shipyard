@@ -213,6 +213,13 @@ test("a change made by somebody else during the build is not the builder's", () 
     assert.equal(v.kind, "order");
     assert.equal(v.files, "src/mine.py", "a shell command is blamed for the changed files it names");
   });
+  dirtyProject(({ put, call }) => {
+    assert.equal(call("Bash", { command: "git status" }), null);
+    put("src/mine.py", "c = 2\n");
+    const v = call("Bash", { command: "git apply /tmp/fix.diff" });
+    assert.equal(v.kind, "order", "a command that names none of the changed files may have written any of them");
+    assert.equal(v.files, "src/mine.py");
+  });
 });
 
 test("no message tells the builder to discard a change", () => {
