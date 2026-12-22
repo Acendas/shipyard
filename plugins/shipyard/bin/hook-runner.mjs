@@ -74,6 +74,17 @@ if (!env.SHIPYARD_DATA) {
   }
 }
 
+// orchestrator-hands-off speaks only while /ship-execute holds the execution lock. Without
+// that lock the hook module is not even loaded (it runs before every shell command and edit).
+if (scriptName === "orchestrator-hands-off") {
+  try {
+    const lock = JSON.parse(readFileSync(join(env.SHIPYARD_DATA, ".active-execution.json"), "utf8"));
+    if (!lock || lock.cleared || lock.skill !== "ship-execute") process.exit(0);
+  } catch {
+    process.exit(0);
+  }
+}
+
 // Parse stdin JSON into hookInput. Hooks that need raw text get an empty
 // object — they should treat absent fields as "no work to do" and exit 0.
 let hookInput = {};

@@ -5891,5 +5891,11 @@
     "pattern": "Such an edit is never a tidy-up and is never left out",
     "target": "agent:shipyard-disciplined-builder",
     "why": "The tidy-up case covers only edits with no behaviour; an edit that the probe, a criterion, a log or an output can observe gets a failing test first and is never left out."
+  },
+  {
+    "name": "single_task_cursor_records_the_unit",
+    "type": "contains",
+    "pattern": "cursor advance execute single_task task=<ID>",
+    "why": "A land-now task is built in the session itself; the hands-off hook knows such a run only from the task id the CLI recorded on the cursor."
   }
 ]

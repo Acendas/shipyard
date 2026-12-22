@@ -252,6 +252,8 @@ When all waves are done. In milestone mode the order is build, suite, then revie
 
 **Read and follow** `${CLAUDE_PLUGIN_ROOT}/skills/ship-execute/references/mode-task.md`.
 
+Enter the stage with the unit's id: `shipyard-data cursor advance execute single_task task=<ID>`. The cursor then records which unit this run is for; a land-now task is built in this session only while it does (the hands-off hook reads it).
+
 ---
 
 ## HOTFIX Mode (--hotfix) (stage_id: hotfix → terminal_hotfix)
