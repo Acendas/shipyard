@@ -5761,8 +5761,9 @@
     "type": "contains",
     "pattern": "gets no fix step from `story-review fixes`, because a step returns a commit and that file is in no repository",
     "target": "ref:pipeline-wave.md",
-    "why": "#21: a fix step for a step file could not return a commit; the finding stays owed and is decided another way",
-    "why": "issue 40: an assert-only auto probe stopped the sprint at sprint_demo_probes",
+    "why": "#21: a fix step for a step file could not return a commit; the finding stays owed and is decided another way"
+  },
+  {
     "name": "hands_off_intro",
     "type": "contains",
     "pattern": "Builder agents build every step; this session orchestrates them and never builds\\.",
