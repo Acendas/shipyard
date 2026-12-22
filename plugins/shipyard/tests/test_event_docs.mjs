@@ -69,6 +69,10 @@ function callArgs(src, i) {
 function writtenTypes() {
   const types = new Set();
   const unread = [];
+  const consts = new Map();
+  for (const path of files(join(ROOT, "bin"), ".mjs")) {
+    for (const m of readFileSync(path, "utf8").matchAll(/\bconst ([A-Z][A-Z0-9_]*) = "([a-z][a-z0-9_]*)";/g)) consts.set(m[1], m[2]);
+  }
   for (const path of files(join(ROOT, "bin"), ".mjs")) {
     const file = relative(ROOT, path);
     const src = readFileSync(path, "utf8");
@@ -81,6 +85,8 @@ function writtenTypes() {
         // A literal at the start of the argument or after `?` / `:` is a type; one after `===` is a condition.
         const literals = [...arg.matchAll(/(?:^|[?:])\s*"([a-z][a-z0-9_]*)"/g)].map((x) => x[1]);
         if (literals.length) { for (const t of literals) types.add(canonicalEventType(t)); continue; }
+        // A constant that holds the type, defined in any file of bin/ (`const RUN_EVENT = "milestone_run"`).
+        if (consts.has(arg)) { types.add(canonicalEventType(consts.get(arg))); continue; }
         const kind = INDIRECT[`${file} ${arg}`];
         if (kind === "event-property") for (const x of src.matchAll(/\bevent: "([a-z][a-z0-9_]*)"/g)) types.add(x[1]);
         else if (!kind) unread.push(`${file}: ${w.name}(…${arg}…)`);
