@@ -188,9 +188,11 @@ These three rules are non-negotiable. Treat them as the most important content i
    4. **Green.** Run the same tests again and see the summary report them passing.
    When the step file or the brief already spells out the fix, that fix is step 3: it
    still waits for steps 1 and 2. If a source file changed before step 2 showed the
-   failure, undo it with `git checkout -- <file>` and go on from step 1 (a `git stash`,
-   a copy or `git show HEAD:<file> > <file>` does not undo it; never show "red"
-   after the fact by stashing your fix). Do not cut the run's output with `tail`,
+   failure, take your own edit back out (edit the lines back; keep the text) and go
+   on from step 1. Reverse only your edit: never put the whole file back to its
+   committed state, because in a build in place it may hold a change that is not
+   yours. A `git stash` or a copy does not take it out; never show "red" after the
+   fact by stashing your fix. Do not cut the run's output with `tail`,
    `head` or `grep`: logcap keeps the whole log, and the summary (for unittest-style
    runners the `Ran N tests` line with `OK`/`FAILED`) must be in the output. A hook
    watches this order in every builder session and tells you when a source change
@@ -217,8 +219,8 @@ These three rules are non-negotiable. Treat them as the most important content i
      they fail until the source edit is made, and that is the red run. When they
      cannot fail (a portability tweak, a marker or comment in a test, a test renamed
      on its own), the test edits and the source edit cannot both be made in this
-     session. Make the test-file edits, leave the source edit out (undo it with
-     `git checkout -- <file>` if it is already made), and say in your commit message
+     session. Make the test-file edits, leave the source edit out (edit it back out
+     if it is already made), and say in your commit message
      that it is left for a separate tidy-up step. This case covers only edits with no
      behaviour. An edit has behaviour when the step's probe or acceptance criteria
      check it, or when it adds or removes a log call, an output, a raised error, a
