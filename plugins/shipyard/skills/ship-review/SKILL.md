@@ -38,7 +38,8 @@ $ARGUMENTS
 - Feature ID (S001) → Review specific feature
 - `--demo` → Include interactive demo (open browser, fill forms)
 - `--hotfix S001` → Fast-track hotfix review
-- `--retro-only` → Skip review, run only the retrospective- `--skip-retro` → After approval, skip the retrospective and go directly to release planning/archive.
+- `--retro-only` → Skip review, run only the retrospective
+- `--skip-retro` → After approval, skip the retrospective and go directly to release planning/archive.
 - No args → Review all completed tasks in current sprint, then run retrospective
 - No active sprint and no feature ID (sprint already archived: `current/` directory is empty or absent of `SPRINT.md`) → **No-op terminal path.** Run `shipyard-data cursor noop review sprint=<last-known-or-unknown> reason=sprint_already_archived` and echo its output. Exit cleanly without invoking AskUserQuestion.
 
@@ -312,8 +313,8 @@ The stop marker is load-bearing and **must be the final line**. The CLI guarante
 
 ## Rules
 
-- NEVER approve without running tests; an unverified approval ships unknown breakage. Auto-verify is mandatory.
-- NEVER skip user approval; release is the user's call. The user must explicitly approve.
+- Never approve without running tests; an unverified approval ships unknown breakage. Auto-verify is mandatory.
+- Never skip user approval; release is the user's call. The user must explicitly approve.
 - Retro runs automatically after sprint approval unless the user explicitly passes `--skip-retro`.
 - Shipyard does not create git tags or GitHub releases, and it never merges. The user handles that.
 - Shipyard does not push unless the owner said it may (`shipyard-data deliver allow --mode pr`, recorded in their words). While the mode is off, a hook refuses a push or a pull-request command typed in the shell; a connector call is not seen by the hook, so the recorded answer is the rule there. The CLI itself never pushes.

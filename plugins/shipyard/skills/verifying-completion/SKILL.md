@@ -59,7 +59,6 @@ If any of these are true, you are about to claim done without verification:
 - Trusting a subagent's return claim without confirming via `git log` and the captured probe output
 - Marking a checkbox `[x]` based on the previous iteration's evidence
 - Thinking "just this once" or "the test is flaky anyway"
-- Tired and wanting work over
 
 When you notice any of these, **stop, run the verifier, then proceed with real evidence**.
 

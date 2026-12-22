@@ -16,7 +16,7 @@ Shipyard keeps one lock per command family, in three lock files under the data d
 
 So a discussion runs beside planning and beside a sprint, and the next sprint is planned while the current one executes. What keeps them apart is where they write, not the lock: the running sprint (`sprints/current/`, its stories and steps) is read-only to everyone else, and a sprint planned ahead lives in `sprints/next/` (`ship-sprint/references/draft-ahead.md`). Each command's startup context names what is running beside it (`SHIPYARD_RUNNING_BESIDE=`). A caller that still asks for `planning --skill ship-discuss` gets the `discuss` lock.
 
-**Both files are CLI-owned.** `bin/skill-lock.mjs` (`shipyard-data lock acquire|release|check|status`) is the single writer. No skill body Reads or Writes these files directly — the PreToolUse hook denies any model Write/Edit to either basename, same as the pipeline cursors. Run the CLI, act on its exit code and JSON stdout line, and echo its stderr text (block message or recovery note) verbatim to the user.
+**All three files are CLI-owned.** `bin/skill-lock.mjs` (`shipyard-data lock acquire|release|check|status`) is the single writer. No skill body Reads or Writes these files directly — the PreToolUse hook denies any model Write/Edit to any of the three basenames, same as the pipeline cursors. Run the CLI, act on its exit code and JSON stdout line, and echo its stderr text (block message or recovery note) verbatim to the user.
 
 ## The Lock Shape (for reference — never hand-construct this)
 
@@ -54,9 +54,9 @@ Skill bodies should pass `CLAUDE_SESSION_ID` through normally (it's set in the e
 - **Acquire**: `shipyard-data lock acquire <planning|execution|discuss> --skill <ship-*> [--sprint <id>] [--wave <n>]`. Exit 0 with `{"acquired":true,...}` on stdout — proceed. Exit 3 with a `⛔` block message on stderr when held by another live session — echo the stderr text verbatim as your entire response and STOP, no further tool calls. A stale (>2h) or corrupt held lock is recovered automatically; the CLI prints a one-line recovery note on stderr — echo it, then proceed.
 - **Release**: `shipyard-data lock release <planning|execution|discuss> --skill <name>` on clean exit. Always exit 0 from the calling skill's perspective — held-by-another is a silent no-op, already-released is idempotent.
 - **Check** (read-only, no side effects): `shipyard-data lock check <planning|execution|discuss>` — use when you need to know a lock's state without acquiring it (e.g. `/ship-debug`'s pre-flight check).
-- **Status** (read-only, both locks in one call): `shipyard-data lock status` — used by `/ship-status`'s dashboard rendering.
+- **Status** (read-only, all three locks in one call): `shipyard-data lock status` — used by `/ship-status`'s dashboard rendering.
 
-Every acquire/release call automatically enforces the cross-lock mutual exclusion (planning vs. execution) in the same call — no separate "also check the other file" step is needed in skill bodies.
+Every acquire call also reports, in the same call, which other command families run beside it (`running_beside`); they never block (4.17), so no separate "also check the other file" step is needed in skill bodies.
 
 ## Failure Modes (CLI behavior, not skill-body procedure)
 

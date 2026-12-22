@@ -1284,8 +1284,32 @@
   {
     "name": "zero_thinking_doctrine",
     "type": "contains",
-    "pattern": "does NO thinking",
-    "why": "v3.10.0: the shell's Operating Principles state the zero-thinking doctrine as the first bullet — the shell executes the checklist and escalates judgment calls, it does not reason about them."
+    "pattern": "This shell runs the checklist; judgment goes down the decision ladder",
+    "why": "v3.10.0 stated a zero-thinking doctrine ('runs on Sonnet and does NO thinking'). Reworded after 4.1.2: the frontmatter says opus, thinking cannot be turned off on the 5.6 models, and 'EVERY judgment call escalates' contradicted the decision ladder (rule, quick decision, consult) in the same file. The division of work is unchanged: the shell runs the checklist and an unsettled call goes down the ladder, logged."
+  },
+  {
+    "name": "no_sonnet_or_no_thinking_claim",
+    "type": "not_contains",
+    "pattern": "runs on Sonnet|does NO thinking",
+    "why": "After 4.1.2 (prompt audit): the model is set in frontmatter and by config, so a model name in prose goes stale; and a line telling a 5.6 model not to think is followed literally where it should not be."
+  },
+  {
+    "name": "no_hard_block_of_planning_claim",
+    "type": "not_contains",
+    "pattern": "HARD-BLOCKS `ship-sprint`",
+    "why": "After 4.1.2 (prompt audit): the text disagreed with the lock code since 4.17."
+  },
+  {
+    "name": "shell_line_does_not_invite_direct_tests",
+    "type": "not_contains",
+    "pattern": "Bash is for project test commands",
+    "why": "After 4.1.2 (prompt audit): this line invited what the milestone rule and the output-capture rule forbid (the orchestrator once ran the build tool raw in its foreground, outside capture)."
+  },
+  {
+    "name": "plain_run_goes_on_to_next_stage",
+    "type": "contains",
+    "pattern": "otherwise go straight on to the next stage's handler",
+    "why": "After 4.1.2 (prompt audit): three older lines still said a goal owns re-entry, against 'a plain run executes the whole sprint'. Loaded together, a careful model picks the stop."
   },
   {
     "name": "no_experimental_env_gate_claim",
@@ -1650,7 +1674,7 @@
     "name": "readiness_derives_via_cli",
     "type": "contains",
     "pattern": "shipyard-data readiness-check",
-    "why": "v3.17.0: readiness conditions are adjudicated by a deterministic CLI, not by the Sonnet shell — which does no thinking (Operating Principles) and was interrupting on conditions with exactly one sane answer.",
+    "why": "v3.17.0: readiness conditions are adjudicated by a deterministic CLI, not by the command's shell, which runs the checklist (Operating Principles) and was interrupting on conditions with exactly one sane answer.",
     "target": "ref:pipeline-readiness.md"
   },
   {
@@ -1756,8 +1780,8 @@
   {
     "name": "execute_allows_only_discuss_cross_lock",
     "type": "contains",
-    "pattern": "allows the narrow `ship-discuss` \\+ `ship-execute` pair",
-    "why": "Execution should remain blocked by sprint planning/review-like planning work, while permitting future-work discussion in parallel."
+    "pattern": "a discussion or a planning session may run beside this one",
+    "why": "4.17: a lock stops a second copy of the same command, never a different one (skill-lock.mjs: other command families never block). The skill still said the execution lock hard-blocks planning; a session that believed it would tell the owner planning is blocked while a sprint runs."
   },
   {
     "name": "sprint_refactor_stage_exists",

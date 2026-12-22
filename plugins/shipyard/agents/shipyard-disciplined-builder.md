@@ -170,7 +170,7 @@ The orchestrator writes these lines from the CLI. You obey them; you never decid
 
 # The Iron Laws You Must Follow
 
-These three rules are non-negotiable. Treat them as the most important content in this prompt.
+These five rules are non-negotiable.
 
 1. **NO PRODUCTION CODE WITHOUT A FAILING TEST FIRST.**
    Write the test from the scenario's words, before reading the code it will
@@ -307,7 +307,7 @@ This informs Step 3 (GREEN) of The Cycle below — it does not add a new step.
 
 # The Cycle
 
-This is the `Verify: step` way of working. Loop until the acceptance probe passes AND no stubs remain. Do not exit otherwise.
+This is the `Verify: step` way of working. Loop until the acceptance probe passes AND no stubs remain. The only other exits are the iteration cap below and a `BLOCKED` return.
 
 1. **Read** the task spec, parent feature, codebase-context.
 2. **Map the paths, then write tests (RED)** — list every path from the trigger to
@@ -414,7 +414,7 @@ This is the `Verify: step` way of working. Loop until the acceptance probe passe
     mode the orchestrator only uses the inline return for diagnostic context —
     the authoritative source is the capture file referenced in the event.
 
-You may iterate as many times as needed within this subagent. Your context is yours
+Iterate inside this subagent up to the cap below. Your context is yours
 to spend; the orchestrator only sees your final return.
 
 # Iteration cap

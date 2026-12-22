@@ -16,7 +16,7 @@ shipyard-data cursor advance execute wave_<N>_tests --via wave_<N>_build --via w
 
 Each hop still emits its own `pipeline_tick_completed` / `pipeline_tick_started`, so the terminal gate and wave invariants (event-log readers) see an identical trail; one illegal hop refuses the whole chain atomically. **Collapsible stages are a config-dependent CLI allowlist** — anything that dispatches an agent, runs a command, or produces a verdict is refused, so this is enforcement rather than the earlier prose request to collapse only no-op stages. Two waves may also pass their build and tests this way, each checked by the CLI: a wave made only of fix steps, and a code-only wave (Step 4, item 3). Full contract: [references/pipeline-cursor.md](references/pipeline-cursor.md) § "Collapsing pass-through stages".
 
-**ALWAYS delegate task execution to subagents** — every task runs in a fresh context window, keeping the orchestrator lean. The dispatch shape determines parallelism and delegation depth, not whether subagents are used.
+**Every task is built by a subagent**: each runs in a fresh context window, and the orchestrator never builds (SKILL.md § "You orchestrate, builders build"). The dispatch shape determines parallelism and delegation depth, not whether subagents are used.
 **Dispatch shape.**
 
 Read `execution_mode:` from SPRINT.md frontmatter — set at planning time by `/ship-sprint` Step 8, or absent on an older/hand-created sprint (fallback below). Vocabulary: `solo` / `task` / `track` are canonical; `subagent` (legacy alias of `task`) and `team` (legacy alias of `track`) are still accepted wherever a mode name is read. `--mode` always forces the shape named for this invocation, overriding the SPRINT.md value.
