@@ -41,7 +41,7 @@ Task IDs are always included in the commit message for traceability.
 ## During Execution
 
 ### Solo Mode
-Builders work directly on the user's current branch, one at a time, with no worktree. Each task gets one atomic commit, made by the builder agent that built it (`dispatching-task-loop` § Which agent); the orchestrator dispatches the builders and never commits, edits or writes code itself.
+Builders work directly on the user's current branch, one at a time, with no worktree. Each task gets one atomic commit, made by the builder agent that built it (`dispatching-task-loop` § Which agent); the orchestrator dispatches the builders and never edits or writes a repository file itself. It may commit work a builder left uncommitted, a merge or a state update. A commit is never a way to land a change of its own, because its own edits are refused.
 
 ```bash
 # User is on feature/auth (or main, or whatever they chose)

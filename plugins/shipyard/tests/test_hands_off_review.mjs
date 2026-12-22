@@ -1,5 +1,6 @@
 // orchestrator-hands-off after its review: ordinary shell shapes are not refused, the lock is
 // matched by session id only, and a land-now task (`/ship-execute --task T###`) is built in the session.
+// The session's own commit always passes; a commit is judged only for an agent that is not one of Shipyard's.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -10,7 +11,6 @@ import { spawnSync } from "node:child_process";
 import * as HO from "../bin/hooks/orchestrator-hands-off.mjs";
 const { decide, pythonWriteTargets } = HO;
 const landNowRun = (d) => HO.landNowRun(d);
-import { writeReadinessCommit } from "../bin/readiness-commit.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ID = ["-c", "user.email=t@t", "-c", "user.name=t"];
@@ -42,6 +42,8 @@ function withProject(fn) {
 }
 
 const bash = (p, command, extra = {}) => decide({ tool_name: "Bash", session_id: "S1", cwd: p.repo, tool_input: { command }, ...extra }, p.data);
+const FOREIGN = { agent_id: "a2", agent_type: "general-purpose" };
+const foreign = (p, command) => bash(p, command, FOREIGN);
 
 test("rows 1-2: a comparison inside (( )) or [[ ]] is not a redirection", () => withProject((p) => {
   assert.equal(bash(p, "if (( n > 0 )); then echo y; fi"), null);
@@ -78,46 +80,55 @@ test("rows 6-7: a target git ignores is not refused; a builder worktree and a se
   assert.equal(bash(p, "cp .env .claude/worktrees/wt-1/.env")?.what, "cp onto .claude/worktrees/wt-1/.env", "ignored, but a builder's worktree");
 }));
 
-test("row 8: a commit in another repository is not refused; one in this repository is", () => withProject((p) => {
-  assert.equal(bash(p, `git -C ${p.other} commit -m x`), null);
-  assert.equal(bash(p, `cd ${p.other} && git add -A && git commit -m x`), null);
+test("row 8: an agent's commit in another repository is not refused; one in this repository is", () => withProject((p) => {
+  assert.equal(foreign(p, `git -C ${p.other} commit -m x`), null);
+  assert.equal(foreign(p, `cd ${p.other} && git add -A && git commit -m x`), null);
+  assert.equal(foreign(p, `cd ${p.other} && git apply /tmp/fix.diff`), null);
   assert.equal(bash(p, `cd ${p.other} && git apply /tmp/fix.diff`), null);
-  assert.equal(bash(p, "git commit -m x")?.what, "git commit");
-  assert.equal(bash(p, `git -C ${p.repo} commit -m x`)?.what, "git commit");
-  assert.equal(bash(p, "cd src && git commit -m x")?.what, "git commit");
-  assert.equal(bash(p, `cd ${p.other} && git status; cd ${p.repo} && git commit -m x`)?.what, "git commit");
+  for (const command of ["git commit -m x", `git -C ${p.repo} commit -m x`, "cd src && git commit -m x", `cd ${p.other} && git status; cd ${p.repo} && git commit -m x`]) {
+    const v = foreign(p, command);
+    assert.equal(v?.what, "git commit", command);
+    assert.equal(v?.event, "foreign_agent_write_refused", command);
+    assert.equal(bash(p, command), null, `the session's own: ${command}`);
+  }
+  assert.equal(bash(p, `git -C ${p.repo} apply /tmp/fix.diff`)?.what, "git apply", "the session's git apply here is still refused");
 }));
 
 test("row 9: after a cd that cannot be followed a relative target is unknown; a cd in a subshell stays there", () => withProject((p) => {
   assert.equal(bash(p, 'cd "$(mktemp -d)" && echo x > y.txt'), null);
   assert.equal(bash(p, "cd $SOMEWHERE && echo x > y.txt"), null);
-  assert.equal(bash(p, "cd $SOMEWHERE && git commit -m x")?.what, "git commit", "a commit is refused unless it is known to be elsewhere");
+  assert.equal(foreign(p, "cd $SOMEWHERE && git commit -m x")?.what, "git commit", "an agent's commit is refused unless it is known to be elsewhere");
+  assert.equal(bash(p, "cd $SOMEWHERE && git commit -m x"), null, "the session's own commit passes wherever it stands");
   assert.equal(bash(p, 'cd "$(git rev-parse --show-toplevel)" && echo y > src/app.py')?.what, "shell redirection onto src/app.py", "the way to the root is followed");
-  assert.equal(bash(p, 'cd "$(git rev-parse --show-toplevel)" && git add -A && git commit -m fix')?.what, "git commit");
+  assert.equal(foreign(p, 'cd "$(git rev-parse --show-toplevel)" && git add -A && git commit -m fix')?.what, "git commit");
+  assert.equal(bash(p, 'cd "$(git rev-parse --show-toplevel)" && git add -A && git commit -m fix'), null);
   assert.equal(bash(p, `cd "$(mktemp -d)" && echo x > ${p.repo}/src/app.py`)?.what, `shell redirection onto ${p.repo}/src/app.py`, "an absolute target is still judged");
   assert.equal(bash(p, "(cd /tmp && echo x > y.txt); echo hi > z.txt")?.what, "shell redirection onto z.txt");
   assert.equal(bash(p, "(cd /tmp && echo x > y.txt)"), null);
 }));
 
-test("row 10: the recorded readiness commit also matches behind a cd, with 2>&1, and in either quote style", () => withProject((p) => {
+test("row 10: the session's commit passes behind a cd, with 2>&1, in either quote style, and with a here-document message", () => withProject((p) => {
   const command = "git add -- 'CHANGELOG.md' && git commit -m 'chore(shipyard): pre-sprint residue'";
-  writeReadinessCommit(p.data, { command, paths: ["CHANGELOG.md"] });
   assert.equal(bash(p, command), null);
   assert.equal(bash(p, `cd ${p.repo} && ${command}`), null);
   assert.equal(bash(p, `${command} 2>&1`), null);
   assert.equal(bash(p, command.replace(/'/g, '"')), null);
-  assert.equal(bash(p, `cd ${p.repo} && ${command.replace(/'/g, '"')} 2>&1`), null);
-  assert.equal(bash(p, `${command} && echo y > src/app.py`)?.what, "git commit", "any other write");
-  assert.equal(bash(p, `cd ${p.repo} && ${command} && git commit -am more`)?.what, "git commit");
-  assert.equal(bash(p, "git add -A && git commit -m 'chore(shipyard): pre-sprint residue'")?.what, "git commit", "other paths");
-  assert.equal(bash(p, "git commit -m 'chore(shipyard): pre-sprint residue'")?.what, "git commit", "half of it");
+  assert.equal(bash(p, "git add -A && git commit -m more && git commit --allow-empty -m again"), null);
+  assert.equal(bash(p, "git merge --squash shipyard/wt-1 && git commit -m 'feat(P001): merge the step'"), null);
+  assert.equal(bash(p, "git add src/app.py && git commit --no-edit"), null, "a commit after a conflict");
+  assert.equal(bash(p, "git commit -F - <<'EOF'\nfix: a > b\nEOF"), null);
+  assert.equal(bash(p, "git commit -m \"$(cat <<'EOF'\nfix: a > b\nEOF\n)\""), null);
 }));
 
-test("row 10: a recorded command with an expansion in it matches only letter for letter", () => withProject((p) => {
-  const command = "git add -- 'a$(id).md' && git commit -m 'chore(shipyard): pre-sprint residue'";
-  writeReadinessCommit(p.data, { command, paths: ["a$(id).md"] });
-  assert.equal(bash(p, command), null);
-  assert.equal(bash(p, command.replace(/'/g, '"'))?.what, "git commit");
+test("row 10: a write of the session's own beside the commit is refused for the write", () => withProject((p) => {
+  const command = "git add -- 'CHANGELOG.md' && git commit -m 'chore(shipyard): pre-sprint residue'";
+  assert.equal(bash(p, `${command} && echo y > src/app.py`)?.what, "shell redirection onto src/app.py");
+  assert.equal(bash(p, `echo y > src/app.py && ${command}`)?.what, "shell redirection onto src/app.py");
+  assert.equal(bash(p, "git apply /tmp/fix.diff && git commit -am x")?.what, "git apply");
+  assert.equal(bash(p, "patch -p1 < /tmp/fix.diff && git commit -am x")?.what, "patch");
+  assert.equal(bash(p, `python3 -c "open('src/app.py','w').write('x = 2')" && git commit -am x`)?.what?.includes("writes src/app.py"), true);
+  assert.equal(foreign(p, command)?.event, "foreign_agent_write_refused");
+  assert.equal(bash(p, command, { agent_id: "a1", agent_type: "shipyard:shipyard-disciplined-builder" }), null);
 }));
 
 test("the lock is matched by session id only", () => withProject((p) => {
@@ -259,7 +270,7 @@ test("the string reader takes a long run of backslashes in well under a second",
 test("the runner leaves at once when no ship-execute lock is held", () => withProject((p) => {
   const run = () => spawnSync("node", [join(ROOT, "bin", "hook-runner.mjs"), "orchestrator-hands-off"], {
     cwd: p.repo, encoding: "utf8", env: { ...process.env, SHIPYARD_DATA: p.data },
-    input: JSON.stringify({ tool_name: "Bash", session_id: "S1", cwd: p.repo, tool_input: { command: "git commit -qam fix" } }),
+    input: JSON.stringify({ tool_name: "Bash", session_id: "S1", cwd: p.repo, tool_input: { command: "sed -i 's/1/2/' src/app.py" } }),
   });
   assert.match(run().stdout, /"permissionDecision":"deny"/);
   p.lock({ skill: "ship-review", session_id: "S1", cleared: null });

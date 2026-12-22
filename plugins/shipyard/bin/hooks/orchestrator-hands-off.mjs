@@ -28,17 +28,26 @@
  * (`-c`, stdin or a here-document, or a script kept outside the repository)
  * that opens a repository file for writing or calls write_text / write_bytes
  * on it, `node -e` code whose write call names a repository file,
- * `git commit`, `git apply`, `git am` and `patch`. Integration
+ * `git apply`, `git am` and `patch`. From an agent that is not one of
+ * Shipyard's, `git commit` as well. Integration
  * (`git merge`, `git rebase`, `git cherry-pick`, `git stash`, `git worktree`)
  * is never refused. Any error fails open.
+ *
+ * The session's own `git commit` always passes. The session never edits or
+ * writes a repository file. It may commit: work a builder left uncommitted,
+ * a merge, a state update. A commit is never a way to land a change of its
+ * own, because its own edits are refused. A replay of a real sprint showed
+ * that about half of the orchestrator's commits are of this kind, and no CLI
+ * verb replaces them. A write elsewhere in the same command is still refused
+ * (`echo y > src/app.py && git commit -am x` is refused for the redirection).
  *
  * Not refused, on purpose: a target git ignores (a build log; one
  * `git check-ignore`, run only when the call would be refused; a builder's
  * worktree is still refused), a target the code builds at run time (a
  * variable, argv), a relative target after a `cd` that cannot be followed, and
- * a commit known to be in another repository (`git -C <dir>`,
- * `cd <dir> && git commit`; after a `cd` that cannot be followed a commit is
- * still refused).
+ * for an agent that is not one of Shipyard's, a commit known to be in another
+ * repository (`git -C <dir>`, `cd <dir> && git commit`; after a `cd` that
+ * cannot be followed its commit is still refused).
  * A path with a backslash in it is not judged, so the hook does nothing on
  * Windows. It is a reminder, not a wall: `rm`, `touch`, a script file and
  * other ways to write are not looked for.
@@ -49,18 +58,6 @@
  * (`cursor advance execute single_task task=<ID>`), and that task's record in
  * `spec/tasks/` has a land-now kind. A sprint step run alone (`--task P###`)
  * goes to a builder and stays refused.
- *
- * Two commits of the session's own are Shipyard's flow, and each passes only
- * under the flow's own condition for it (a write elsewhere in the same command
- * is still refused):
- *   - preflight's initial commit (ship-execute SKILL.md, Pre-flight step 3),
- *     while `git log -1` fails in the repository, the same test that step
- *     uses: "`git log -1` — fails → no commits";
- *   - the readiness residue commit, when the command is the one
- *     `readiness-check` printed as `commit_dirty` and recorded since the
- *     execution lock was taken (readiness-commit.mjs): the same words, with
- *     or without a leading `cd <root> &&`, a trailing `2>&1`, and in either
- *     quote style. A record that cannot be read lets nothing through.
  */
 import { readFileSync, readdirSync, realpathSync, existsSync, statSync } from "node:fs";
 import { join, resolve as resolvePath, isAbsolute, dirname, relative, sep, basename } from "node:path";
@@ -68,7 +65,6 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { logEvent } from "../_hook_lib.mjs";
 import { LOCK_FILES } from "../skill-lock.mjs";
 import { normalizeStage } from "../pipeline-stages.mjs";
-import { readReadinessCommit } from "../readiness-commit.mjs";
 import { TASK_KINDS } from "../vocab.mjs";
 
 const FILE_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
@@ -76,7 +72,7 @@ const EXECUTE_CURSOR = join("sprints", "current", "EXECUTE-CURSOR.md");
 const REFACTOR_STAGES = new Set(["sprint_refactor", "wave_refactor"]);
 
 export const ORCHESTRATOR_REFUSED = (what) =>
-  `Shipyard: refused (${what}). While /ship-execute runs, this session is the orchestrator, and the orchestrator never writes, edits or commits repository files: not a one-line fix, not a test, not in solo mode. ` +
+  `Shipyard: refused (${what}). While /ship-execute runs, this session is the orchestrator, and the orchestrator never edits or writes a repository file: not a one-line fix, not a test, not in solo mode. It may commit (work a builder left uncommitted, a merge, a state update), and a commit is never a way to land a change of its own, because its own edits are refused. ` +
   "Every step is built by a Shipyard builder agent: `shipyard:shipyard-disciplined-builder` for a step that proves itself, `shipyard:shipyard-unit-writer` for a code-only step (`Verify: deferred`). Dispatch it the way the `dispatching-task-loop` playbook says (its section Which agent picks the agent): name it `builder-<step id>`, take model and effort from `shipyard-data resolve-model build --subject <step id>`, and in solo mode omit `isolation` so it builds in place on the working branch. " +
   "The builder writes the test or the code its step names, runs the probe when the step has one, commits, and records its own `shipyard-data task-return`; you then run the orchestrator-side gate (`shipyard-data step accept-return`). " +
   "A later fix (a review finding, a failing test, a leftover change) goes back to that builder with SendMessage, or to a new builder for a fix step (`shipyard-data sprint fix-step add`). Never hand the change to a general-purpose agent, and never record `task-return` for a step no builder built. " +
@@ -141,56 +137,8 @@ export function landNowRun(dataDir) {
   }
 }
 
-/** When the execution lock was taken (its `started`, in ms), or null when it cannot be read. */
-function lockStarted(dataDir) {
-  try {
-    const t = Date.parse(String(JSON.parse(readFileSync(join(dataDir, LOCK_FILES.execution), "utf8"))?.started ?? ""));
-    return Number.isFinite(t) ? t : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * May the session's own `git commit` in this command run? Preflight's initial
- * commit while `git log -1` fails; the readiness residue commit when the
- * command is exactly the recorded one, recorded since the lock was taken.
- */
-export function commitAllowed(command, root, dataDir, opts = {}) {
-  try {
-    git(root, ["log", "-1"]);
-  } catch {
-    return true;
-  }
-  const rec = dataDir ? readReadinessCommit(dataDir) : null;
-  const started = dataDir ? lockStarted(dataDir) : null;
-  if (!rec || started === null || Date.parse(rec.at) < started) return false;
-  const ran = String(command).trim();
-  const want = rec.command.trim();
-  if (ran === want) return true;
-  // An expansion means different things in different quotes: such a record matches letter for letter only.
-  if (/[$`\\]/.test(want)) return false;
-  const cwd = opts.cwd || root;
-  return commandShape(ran, cwd, root) === commandShape(want, root, root);
-}
-
 function real(p) {
   try { return realpathSync(p); } catch { return p; }
-}
-
-/**
- * A command as its words: quotes and descriptor copies (`2>&1`) are gone, and
- * so is a leading `cd` into the repository's root. Any other difference stays.
- */
-function commandShape(command, cwd, root) {
-  const cmds = parseShell(command).filter((c) => !c.sub)
-    .map((c) => [c.argv.map((w) => w.text), c.redirs.map((r) => [r.op, r.target]), c.heredocs, c.herestrings]);
-  const first = cmds[0]?.[0] ?? [];
-  if (cmds.length > 1 && first.length === 2 && first[0] === "cd" && !cmds[0][1].length && !/[$`~]/.test(first[1])) {
-    const to = resolvePath(cwd, first[1]);
-    if (to === root || real(to) === real(root)) cmds.shift();
-  }
-  return JSON.stringify(cmds);
 }
 
 /** True when the ship-execute cursor stands at `sprint_refactor` or `wave_<N>_refactor`. */
@@ -753,7 +701,7 @@ function wordsFinding(cmd, ctx, depth) {
     const sub = args[k];
     const rest = args.slice(k + 1);
     const here = () => gitHere(gitCwd, known, moved, ctx);
-    if (sub === "commit" && !rest.includes("--dry-run") && !ctx.commitAllowed && here()) return hit("git commit");
+    if (sub === "commit" && !rest.includes("--dry-run") && !ctx.sessionCommit && here()) return hit("git commit");
     if (sub === "apply" && !rest.some((a) => ["--check", "--stat", "--numstat", "--summary"].includes(a)) && here()) return hit("git apply");
     if (sub === "am" && !rest.some((a) => ["--abort", "--show-current-patch"].includes(a)) && here()) return hit("git am");
     if (sub === "mv") { const at = { ...ctx, cwd: gitCwd, cwdKnown: known }; const p = anyRepo(nonOptions(rest), at); if (p) return hit(`git mv onto ${p}`, p, at); }
@@ -895,11 +843,15 @@ function track(cmd, ctx) {
   }
 }
 
-/** Every repository write a shell command makes, in order: [{ what, path }]. */
+/**
+ * Every repository write a shell command makes, in order: [{ what, path }].
+ * `ctx.sessionCommit` is set for the session's own call: its `git commit` is
+ * then no finding. Without it (an agent's call) a commit here is one.
+ */
 export function shellFindings(command, ctx, depth = 0) {
   const local = {
     cwd: ctx.cwd, cwdKnown: ctx.cwdKnown !== false, cwdMoved: !!ctx.cwdMoved, root: ctx.root, dataDir: ctx.dataDir ?? null,
-    commitAllowed: !!ctx.commitAllowed, vars: { ...(ctx.vars ?? {}) }, loops: { ...(ctx.loops ?? {}) },
+    sessionCommit: !!ctx.sessionCommit, vars: { ...(ctx.vars ?? {}) }, loops: { ...(ctx.loops ?? {}) },
   };
   const out = [];
   const subshells = []; // what a `cd` or an assignment inside ( ... ) changes ends with it
@@ -959,10 +911,7 @@ export function decide(hookInput, dataDir, opts = {}) {
     if (repoFile(p, cwd, root, dataDir)) findings = [hit(`${tool} on ${p}`, p, { cwd, root })];
   } else {
     const command = String(hookInput?.tool_input?.command ?? "");
-    findings = shellFindings(command, { cwd, root, dataDir });
-    if (!agentId && findings.some((f) => f.what === "git commit") && commitAllowed(command, root, dataDir, { cwd })) {
-      findings = shellFindings(command, { cwd, root, dataDir, commitAllowed: true });
-    }
+    findings = shellFindings(command, { cwd, root, dataDir, sessionCommit: !agentId });
   }
   if (!findings.length) return null;
   findings = withoutIgnored(findings, root); // the only extra git call, and only for a call about to be refused
