@@ -1,7 +1,8 @@
 /** fixG: a confirming round must confirm a fix that happened; the ways forward are CLI verbs. Run: node --test tests/test_fixG_story_review.mjs */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { fixture, RET, commit, git } from "./fixG_fixture.mjs";
 import { storySettled } from "../bin/terminal-gate.mjs";
 
@@ -282,4 +283,82 @@ test("#22 storySettled: a round that waited only on findings the owner then acce
   // the owner's word with no ids still ends the wait, as before
   const plain = events.slice(0, 2).concat([ev({ type: "story_review_dispositioned", via: "accepted", round: 1, answer: "keep all" })]);
   assert.deepEqual(storySettled(plain, "S001", "sprint-001"), { verdict: "changes", settled: true });
+});
+
+test("#21 a finding on a data-folder file gets no fix step, stays owed, and a data-only fix step is refused", () => {
+  const f = fixture();
+  try {
+    const stepFile = join(f.d, "spec/steps", "P002-x.md");
+    const STALE = ["[patterns][confidence:90]", stepFile, 3, "the step file holds a stale section", ["  kind: defect"]];
+    let r = f.cli("story-review", "record", "S002", "--verdict", "changes", "--code", "FINDINGS", "--returns", f.ret("r1.md", RET(["src/c.ts"], [["[bugs][confidence:90]", "src/c.ts", 4, "off by one", ["  kind: defect"]], STALE])));
+    assert.equal(r.status, 0, r.stderr);
+    const round = JSON.parse(readFileSync(join(f.d, "sprints/current/.story-reviews.json"), "utf8")).stories.S002.rounds[0];
+    assert.deepEqual([round.findings_list.length, round.defects], [2, 2], "the round is recorded as before: both are findings");
+    // Only the code finding gets a fix step; the other is named with the ways to decide it.
+    r = f.cli("story-review", "fixes", "S002", "--probe", "npm test");
+    assert.equal(r.status, 0, r.stderr);
+    const fixes = JSON.parse(r.stdout.slice(0, r.stdout.lastIndexOf("}") + 1)).fixes;
+    assert.equal(fixes.length, 1);
+    assert.deepEqual([fixes[0].touches, fixes[0].finding], [["src/c.ts"], "S002-r1-1"]);
+    assert.match(r.stdout, /1 finding left out, no fix step \(S002-r1-2\)/);
+    assert.match(r.stdout, /--via no_change --finding <id>/);
+    // By hand: a fix step whose every file is in the data folder is refused.
+    r = f.cli("sprint", "fix-step", "add", "--story", "S002", "--title", "tidy the step file", "--from", "review", "--finding", "S002-r1-2", "--touches", stepFile, "--probe", "npm test");
+    assert.equal(r.status, 3, r.stdout);
+    assert.match(r.stderr, /could not return a commit/);
+    // The finding is still owed: an approve over it does not settle the story.
+    assert.equal(f.cli("story-review", "disposition", "S002", "--via", "patch_steps").status, 0);
+    assert.equal(storySettled(f.events(), "S002", "sprint-001").settled, false);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+});
+
+test("#21 a round whose only finding is on a data-folder file: nothing is written, and it settles through no_change, never by itself", () => {
+  const f = fixture();
+  try {
+    const STALE = ["[patterns][confidence:90]", join(f.d, "spec/steps", "P001-x.md"), 3, "the step file holds a stale section", ["  kind: defect"]];
+    let r = f.cli("story-review", "record", "S001", "--verdict", "changes", "--code", "FINDINGS", "--returns", f.ret("r1.md", RET(["src/a.ts", "src/b.ts"], [STALE])));
+    assert.equal(r.status, 0, r.stderr);
+    r = f.cli("story-review", "fixes", "S001", "--probe", "npm test");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /nothing written/);
+    assert.match(r.stdout, /1 finding left out, no fix step \(S001-r1-1\)/);
+    assert.equal(f.cli("story-review", "disposition", "S001", "--via", "patch_steps").status, 0);
+    // A plain approve does not make it go away: a defect is owed.
+    r = approve(f, "r2.md", [], ["src/a.ts", "src/b.ts"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(settledOf(f).settled, false, "an owed defect is never settled by an approve alone");
+    // The reviewer of the next round says it no longer holds, and the decision is recorded: settled, with no commit.
+    r = approve(f, "r3.md", ["NOT_REPRODUCED: S001-r1-1"], ["src/a.ts", "src/b.ts"]);
+    assert.equal(r.status, 0, r.stderr);
+    r = f.cli("story-review", "disposition", "S001", "--via", "no_change", "--finding", "S001-r1-1", "--reason", "the step file was corrected; no code is involved");
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(settledOf(f).settled, true);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+});
+
+test("#21 a spec or gap finding that cites the spec file is owed like any other: it never turns green by its path", () => {
+  const f = fixture();
+  try {
+    const MISSING = ["[P001][MISSING]", join(f.d, "spec/stories", "S001-x.md"), 5, "AC 2: the refund path is not implemented anywhere"];
+    const r = f.cli("story-review", "record", "S001", "--verdict", "approve", "--code", "CLEAN", "--returns", f.ret("r1.md", RET(["src/a.ts", "src/b.ts"], [MISSING])));
+    assert.equal(r.status, 0, r.stderr);
+    const round = JSON.parse(readFileSync(join(f.d, "sprints/current/.story-reviews.json"), "utf8")).stories.S001.rounds[0];
+    assert.equal(round.findings_list.length, 1);
+    assert.equal(settledOf(f).settled, false);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+});
+
+test("#21 inDataFolder: a path that leaves the data folder, or lies inside the project, is the project's", async () => {
+  const { inDataFolder, touchesMapper } = await import("../bin/fix-step.mjs");
+  const f = fixture();
+  try {
+    const rel = touchesMapper(f.d);
+    assert.equal(inDataFolder(f.d, join(f.d, "spec/steps/P001-x.md") + ":3", rel), true);
+    assert.equal(inDataFolder(f.d, f.d + "/../repo/src/a.ts", rel), false);
+    assert.equal(inDataFolder(f.d, join(f.repo, "src/a.ts"), rel), false);
+    assert.equal(inDataFolder(f.d, ".shipyard/../src/a.ts", rel), false);
+    assert.equal(inDataFolder(f.d, ".shipyard/spec/steps/P001-x.md", rel), false, "the project has no .shipyard link to this folder");
+    assert.equal(inDataFolder(f.d, "src/a.ts", rel), false);
+    for (const odd of [null, undefined, "", "no implementation found", 5]) assert.equal(inDataFolder(f.d, odd, rel), false);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
 });

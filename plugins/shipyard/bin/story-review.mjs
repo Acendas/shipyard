@@ -74,7 +74,7 @@ import { mkdirSync } from "node:fs";
 import { stepKind } from "./rubric.mjs";
 import { isTestFile } from "./test-files.mjs";
 import { doneCounts, doneRules, runDoneList } from "./done-list.mjs";
-import { outsideFixWork, outsideLine, touchesMapper } from "./fix-step.mjs";
+import { inDataFolder, outsideFixWork, outsideLine, touchesMapper } from "./fix-step.mjs";
 import { mutationLine, mutationRunning, mutationShown, readMutation, readMutationState, survivorLine, unresolved, waitCode, waitLine } from "./mutation-record.mjs";
 
 export const LEDGER_BASENAME = ".story-reviews.json";
@@ -861,12 +861,19 @@ export async function main(dataDir, args = []) {
     if (!found.length && Number(r.findings_unparsed) > 0) { process.stderr.write(`shipyard-data story-review: round ${r.round} of ${story}: its returns say they hold ${r.findings_unparsed} finding${r.findings_unparsed === 1 ? "" : "s"}, and they were not parsed (none is in the block shape \`[concern] summary\` then \`  file: path:line\`). Have the reviewer write them in that shape and record the round again with --returns\n`); process.exit(3); }
     if (!found.length) { process.stderr.write(`shipyard-data story-review: round ${r.round} of ${story} has no saved findings (record it with --returns)\n`); process.exit(3); }
     const batchTidy = readBatchTidy(dataDir);
-    const defects = batchTidy ? found.filter((f) => f.finding_class !== "tidy") : found;
-    const tidy = batchTidy ? found.filter((f) => f.finding_class === "tidy") : [];
     const rel = touchesMapper(dataDir);
+    // #21: a fix step returns a commit, and a file of Shipyard's data folder (a step file, a spec) is
+    // in no repository. A finding on one gets no fix step. It stays a finding, owed like any other:
+    // only a later round or the owner's words settle it, so nothing real can turn green here.
+    const noStep = found.filter((f) => inDataFolder(dataDir, f.file, rel));
+    const stepable = found.filter((f) => !noStep.includes(f));
+    const noStepNote = noStep.length ? `${noStep.length} finding${noStep.length === 1 ? "" : "s"} left out, no fix step (${noStep.map((f) => f.id).join(", ")}): ${noStep.length === 1 ? "it names a file" : "they name files"} in Shipyard's data folder (${[...new Set(noStep.map((f) => String(f.file).replace(/:\d+$/, "")))].slice(0, 3).join(", ")}), which is in no repository, so a step could not return a commit for it. A step not started yet is changed with \`shipyard-data sprint revise-steps\`. Each stays owed until it is decided (after \`story-review disposition ${story} --via patch_steps\`, as for any round): when the next round's reviewer writes \`NOT_REPRODUCED: <id>\`, close it with \`shipyard-data story-review disposition ${story} --via no_change --finding <id> --reason "<why>"\`; when it is a real gap in the story, it needs code: add a fix step that names the code files (\`shipyard-data sprint fix-step add --finding <id> --touches <code files>\`); or the owner accepts it (\`--via accepted --answer "<their words>"\`)\n` : "";
+    const defects = batchTidy ? stepable.filter((f) => f.finding_class !== "tidy") : stepable;
+    const tidy = batchTidy ? stepable.filter((f) => f.finding_class === "tidy") : [];
     const write = (fixes, tail = "") => {
       for (const x of fixes) x.touches = [...new Set(x.touches.map((t) => rel(t).entry))];
       const text = JSON.stringify({ fixes }, null, 2) + "\n";
+      tail += noStepNote;
       if (o.out) { atomicWrite(o.out, text); process.stdout.write(`${fixes.length} fix step${fixes.length === 1 ? "" : "s"} for ${fixes.reduce((n, x) => n + x.finding.split(",").length, 0)} finding${found.length === 1 ? "" : "s"} written to ${o.out}; next: shipyard-data sprint fix-step add --input ${o.out}\n${tail}`); }
       else process.stdout.write(text + tail);
     };
@@ -897,7 +904,8 @@ export async function main(dataDir, args = []) {
     const tidyLeft = tidy.filter((f) => !live.has(f.id));
     const heldSteps = [...new Set(defects.filter((f) => live.has(f.id)).map((f) => live.get(f.id)))];
     const tidyStep = (depends) => { const t = tidyFix(depends); t.touches = [...new Set(tidyLeft.map((f) => f.file).filter(Boolean))]; t.finding = tidyLeft.map((f) => f.id).join(","); t.title = `tidy, review round ${r.round}: ${tidyLeft.length} finding${tidyLeft.length === 1 ? "" : "s"}`; t.what = [t.what.split("\n")[0], ...tidyLeft.map(findingLine)].join("\n"); return t; };
-    if (!defectsNew.length && !tidyLeft.length) { process.stdout.write(`${story}: round ${r.round}: every finding is already held: ${already.map((f) => `${f.id} (${live.get(f.id)})`).join(", ")}; nothing written\n`); return; }
+    if (!defectsNew.length && !tidyLeft.length && !already.length) { process.stdout.write(`${story}: round ${r.round}: nothing written\n${noStepNote}`); return; }
+    if (!defectsNew.length && !tidyLeft.length) { process.stdout.write(`${story}: round ${r.round}: every finding is already held: ${already.map((f) => `${f.id} (${live.get(f.id)})`).join(", ")}; nothing written\n${noStepNote}`); return; }
     if (!defectsNew.length) { write([tidyStep(heldSteps)], note); return; }
     const n = o.batch !== undefined ? Number(o.batch) : readFixBatch(dataDir);
     const groups = batchFindings(defectsNew, Number.isInteger(n) && n > 0 ? n : readFixBatch(dataDir));
