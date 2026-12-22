@@ -196,8 +196,11 @@ export function inDataFolder(dataDir, file, rel = null) {
   const dirs = [...new Set([norm(dataDir), real(dataDir)].filter(Boolean))];
   const inside = (x) => !!x && dirs.some((d) => x.startsWith(`${d}/`));
   if (p.startsWith("/") || /^[A-Za-z]:\//.test(p)) {
-    if (rel) { try { if (!rel(p).outside) return false; } catch { /* unknown: judged by the folder */ } }
-    return inside(p) || inside(real(p));
+    // Judged where the file really is: a path through the project's `.shipyard` link is spelled
+    // inside the project and lies in the data folder.
+    const at = real(p) ?? p;
+    if (rel) { try { if (!rel(at).outside) return false; } catch { /* unknown: judged by the folder */ } }
+    return inside(at);
   }
   // Through the link: only when the project's own `.shipyard` really leads to this data folder.
   if (!p.startsWith(".shipyard/")) return false;
