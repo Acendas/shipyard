@@ -1813,6 +1813,24 @@ test("accept-return takes a hotfix story id: commit anchored, event written, the
   } finally { p.cleanup(); }
 });
 
+test("a hotfix or a single task starts over the finished cursor of an earlier short run; a finished sprint still refuses", () => {
+  for (const stage of ["single_task", "hotfix"]) {
+    const p = makeProject();
+    try {
+      seedSprint(p);
+      const cur = join(p.dataDir, "sprints", "current", "EXECUTE-CURSOR.md");
+      writeFileSync(cur, "---\npipeline: ship-execute\nstage: terminal_single_task\nstatus: complete\nterminal: true\n---\n");
+      let r = p.run(["cursor", "advance", "execute", stage], { expectFail: false });
+      assert.equal(r.code, 0, `${stage}: ${r.stderr}`);
+      assert.match(readFileSync(cur, "utf8"), new RegExp(`stage: ${stage}`));
+      writeFileSync(cur, "---\npipeline: ship-execute\nstage: terminal_handoff_to_review\nstatus: complete\nterminal: true\nsprint: sprint-001\n---\n");
+      r = p.run(["cursor", "advance", "execute", stage]);
+      assert.notEqual(r.code, 0, stage);
+      assert.match(r.stderr, /already terminal/);
+    } finally { p.cleanup(); }
+  }
+});
+
 test("a sprint starts over the finished cursor of a hotfix or single task; any other finished cursor still refuses (4.0)", () => {
   const p = makeProject();
   try {

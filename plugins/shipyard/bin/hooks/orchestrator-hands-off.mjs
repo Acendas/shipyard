@@ -36,7 +36,8 @@
  * The session's own `git commit` always passes. The session never edits or
  * writes a repository file. It may commit: work a builder left uncommitted,
  * a merge, a state update. A commit is never a way to land a change of its
- * own, because its own edits are refused. A replay of a real sprint showed
+ * own. The hook does not see every write (`xargs sed -i`, `find -exec`, text
+ * inside `$( )`), so a commit can land those: a reminder, not a wall. A replay of a real sprint showed
  * that about half of the orchestrator's commits are of this kind, and no CLI
  * verb replaces them. A write elsewhere in the same command is still refused
  * (`echo y > src/app.py && git commit -am x` is refused for the redirection).
@@ -72,7 +73,7 @@ const EXECUTE_CURSOR = join("sprints", "current", "EXECUTE-CURSOR.md");
 const REFACTOR_STAGES = new Set(["sprint_refactor", "wave_refactor"]);
 
 export const ORCHESTRATOR_REFUSED = (what) =>
-  `Shipyard: refused (${what}). While /ship-execute runs, this session is the orchestrator, and the orchestrator never edits or writes a repository file: not a one-line fix, not a test, not in solo mode. It may commit (work a builder left uncommitted, a merge, a state update), and a commit is never a way to land a change of its own, because its own edits are refused. ` +
+  `Shipyard: refused (${what}). While /ship-execute runs, this session is the orchestrator, and the orchestrator never edits or writes a repository file: not a one-line fix, not a test, not in solo mode. It may commit (work a builder left uncommitted, a merge, a state update), and a commit is never a way to land a change of its own. ` +
   "Every step is built by a Shipyard builder agent: `shipyard:shipyard-disciplined-builder` for a step that proves itself, `shipyard:shipyard-unit-writer` for a code-only step (`Verify: deferred`). Dispatch it the way the `dispatching-task-loop` playbook says (its section Which agent picks the agent): name it `builder-<step id>`, take model and effort from `shipyard-data resolve-model build --subject <step id>`, and in solo mode omit `isolation` so it builds in place on the working branch. " +
   "The builder writes the test or the code its step names, runs the probe when the step has one, commits, and records its own `shipyard-data task-return`; you then run the orchestrator-side gate (`shipyard-data step accept-return`). " +
   "A later fix (a review finding, a failing test, a leftover change) goes back to that builder with SendMessage, or to a new builder for a fix step (`shipyard-data sprint fix-step add`). Never hand the change to a general-purpose agent, and never record `task-return` for a step no builder built. " +
@@ -141,6 +142,20 @@ function real(p) {
   try { return realpathSync(p); } catch { return p; }
 }
 
+/** A path with its nearest existing folder resolved; the part that does not exist yet is kept as written. */
+function realNearest(p) {
+  let head = p;
+  const tail = [];
+  for (let k = 0; k < 64; k++) {
+    try { return join(realpathSync(head), ...tail); } catch { /* go up */ }
+    const up = dirname(head);
+    if (up === head) break;
+    tail.unshift(basename(head));
+    head = up;
+  }
+  return p;
+}
+
 /** True when the ship-execute cursor stands at `sprint_refactor` or `wave_<N>_refactor`. */
 export function refactorStage(dataDir) {
   if (!dataDir) return false;
@@ -185,9 +200,16 @@ export function repoFile(path, cwd, root, dataDir = null) {
   if (!p || p.startsWith("~") || p.startsWith("-") || /[$`*?]/.test(p)) return false;
   if (/["'\n\r|;<>^\\]/.test(p)) return false; // a script or an expression, not a file name
   if (p === "/dev/null" || p.startsWith("/dev/") || p.startsWith("/proc/")) return false;
-  const abs = isAbsolute(p) ? resolvePath(p) : resolvePath(cwd || root, p);
+  let abs = isAbsolute(p) ? resolvePath(p) : resolvePath(cwd || root, p);
   if (dataDir && inside(abs, resolvePath(dataDir))) return false;
-  if (!inside(abs, root)) return false;
+  if (!inside(abs, root)) {
+    // The same file named through a link (/tmp for /private/tmp, a linked checkout): judge it where it really is.
+    const at = realNearest(abs);
+    if (at === abs || !inside(at, real(root))) return false;
+    if (dataDir && inside(at, real(resolvePath(dataDir)))) return false;
+    abs = at;
+    root = real(root);
+  }
   const rel = relative(root, abs);
   if (rel === "") return false;
   const parts = rel.split(sep);
@@ -418,6 +440,7 @@ function expand(text, ctx) {
       for (const v of values) next.push(s.slice(0, m.index) + v + s.slice(m.index + m[0].length));
     }
     out = next;
+    if (out.length > 256) return []; // nested loops multiply: too many to follow
     if (!changed) break;
   }
   return out.filter((s) => !/[$`]/.test(s));
@@ -521,9 +544,15 @@ function receiverBefore(code, idx) {
   return code.slice(s + 1, j + 1);
 }
 
+// One command's code is followed for a bounded number of steps: names that point at each other would not end.
+let pySteps = 0;
+const PY_STEPS_MAX = 4000;
+
 function pyResolve(expr, code, depth = 0) {
   const e = String(expr ?? "").trim();
   if (!e || depth > 4) return null;
+  if (depth === 0) pySteps = 0;
+  if (++pySteps > PY_STEPS_MAX) return null;
   const lit = pyLiteral(e);
   if (lit !== null) return /[{}]/.test(lit) && /^[fF]/.test(e) ? null : [lit];
   let m = e.match(/^(?:pathlib\.)?(?:Pure)?(?:Posix)?Path\((.*)\)$/s);

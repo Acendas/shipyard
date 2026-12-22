@@ -616,9 +616,9 @@ export function cursorAdvance(dataDir, pipelineArg, stage, rest, { now = new Dat
   const finishedShortRun = prior && String(prior.fm.terminal).toLowerCase() === "true"
     && ["terminal_hotfix", "terminal_single_task"].includes(priorStage)
     && String(prior.fm.status ?? "").toLowerCase() === "complete"
-    // `single_task` too: with no sprint a `--task` run enters there, and the
-    // second land-now run was refused over the first one's cursor.
-    && (stage === "preflight" || stage === "single_task");
+    // `single_task` and `hotfix` too: with no sprint a `--task` or `--hotfix` run
+    // enters there, and the second such run was refused over the first one's cursor.
+    && (stage === "preflight" || stage === "single_task" || stage === "hotfix");
   if (finishedShortRun) {
     logEvent(dataDir, "finished_short_run_cursor_replaced", { pipeline, was: priorStage });
     prior = null;

@@ -40,7 +40,7 @@ The orchestrator dispatches a subagent with `isolation: "worktree"` on the `Agen
 
 ```
 Agent(
-  subagent_type: "general-purpose",
+  subagent_type: "shipyard:shipyard-disciplined-builder",   // the builder `dispatching-task-loop` § Which agent names
   model: <model= from `shipyard-data resolve-model <role>`, or omit if empty>,
   effort: <effort= from `shipyard-data resolve-model <role>`, or omit if empty>,
   isolation: "worktree",
