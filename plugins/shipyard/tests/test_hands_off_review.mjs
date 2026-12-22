@@ -275,7 +275,11 @@ test("a repository file named through a link is judged where it really is", () =
   symlinkSync(p.data, dataLink);
   assert.equal(at("Write", { file_path: join(dataLink, "notes.md") }), null, "the data folder through a link");
   symlinkSync(p.data, join(p.repo, ".shipyard"));
-  assert.equal(bash(p, "echo y > .shipyard/notes.md"), null, "the project's own link to the data folder");
+  assert.equal(at("Bash", { command: "echo y > .shipyard/notes.md" }), null, "the project's own link to the data folder");
+  const inner = join(p.repo, "records");
+  mkdirSync(inner);
+  writeFileSync(join(inner, ".active-execution.json"), JSON.stringify({ skill: "ship-execute", session_id: "S1", started: new Date().toISOString() }));
+  assert.equal(decide({ tool_name: "Write", session_id: "S1", cwd: link, tool_input: { file_path: join(link, "records", "notes.md") } }, inner), null, "a data folder inside the checkout, through the link");
 }));
 
 test("code whose names point at each other, and nested loops, are given up on quickly", () => withProject((p) => {
@@ -286,7 +290,10 @@ test("code whose names point at each other, and nested loops, are given up on qu
   const loops = ["a", "b", "c", "e", "f", "h"].map((v) => `for ${v} in 1 2 3 4 5 6 7 8 9 0; do`).join(" ") + " echo y > /tmp/$a$b$c$e$f$h;" + " done;".repeat(6);
   t0 = Date.now();
   assert.equal(bash(p, loops), null);
-  assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`);
+  assert.ok(Date.now() - t0 < 300, `${Date.now() - t0} ms`);
+  t0 = Date.now();
+  assert.match(bash(p, loops.replace("/tmp/", "src/"))?.what ?? "", /^shell redirection onto src\//, "the first names of a huge loop are still judged");
+  assert.ok(Date.now() - t0 < 1000, `${Date.now() - t0} ms`);
   assert.equal(bash(p, "for f in src/app.py README.md; do echo y > $f; done")?.what, "shell redirection onto src/app.py", "a small loop is still followed");
   assert.equal(bash(p, "python3 -c \"p = 'src/app.py'; open(p, 'w').write('x')\"")?.what?.startsWith("python -c"), true, "a plain name is still followed");
 }));

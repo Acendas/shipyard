@@ -440,7 +440,7 @@ function expand(text, ctx) {
       for (const v of values) next.push(s.slice(0, m.index) + v + s.slice(m.index + m[0].length));
     }
     out = next;
-    if (out.length > 256) return []; // nested loops multiply: too many to follow
+    if (out.length > 256) out = out.slice(0, 256); // nested loops multiply: the first ones are enough to judge
     if (!changed) break;
   }
   return out.filter((s) => !/[$`]/.test(s));

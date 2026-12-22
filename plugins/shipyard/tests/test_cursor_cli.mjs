@@ -1819,7 +1819,7 @@ test("a hotfix or a single task starts over the finished cursor of an earlier sh
     try {
       seedSprint(p);
       const cur = join(p.dataDir, "sprints", "current", "EXECUTE-CURSOR.md");
-      writeFileSync(cur, "---\npipeline: ship-execute\nstage: terminal_single_task\nstatus: complete\nterminal: true\n---\n");
+      writeFileSync(cur, `---\npipeline: ship-execute\nstage: terminal_${stage === "hotfix" ? "hotfix" : "single_task"}\nstatus: complete\nterminal: true\n---\n`);
       let r = p.run(["cursor", "advance", "execute", stage], { expectFail: false });
       assert.equal(r.code, 0, `${stage}: ${r.stderr}`);
       assert.match(readFileSync(cur, "utf8"), new RegExp(`stage: ${stage}`));
