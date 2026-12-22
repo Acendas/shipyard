@@ -316,8 +316,11 @@ test("execute terminal: a sprint with no id is refused with a command that opens
     const v = evaluateExecuteTerminal({ dataDir });
     const reason = v.reasons.find((r) => r.includes("Parked ratio")) ?? "";
     assert.match(reason, /events emit terminal_parked_accepted\`/, `no sprint= for a sprint that has no id; got: ${reason}`);
-    writeEvents(dataDir, [...evs, { type: "terminal_parked_accepted", accepted_by: "user" }]);
-    assert.ok(!evaluateExecuteTerminal({ dataDir }).reasons.some((r) => r.includes("Parked ratio")), "the printed command opens the hatch");
+    const held = (acceptance) => { writeEvents(dataDir, [...evs, acceptance]); return evaluateExecuteTerminal({ dataDir }).reasons.some((r) => r.includes("Parked ratio")); };
+    assert.equal(held({ type: "terminal_parked_accepted", sprint: "sprint-000", accepted_by: "user" }), true, "an acceptance made for another sprint is not this one's");
+    assert.equal(held({ type: "terminal_parked_accepted", accepted_by: "user", ts: "2026-05-18T00:00:00Z" }), true, "nor is one made before this sprint started");
+    assert.equal(held({ type: "terminal_parked_accepted", accepted_by: "user", ts: "2026-05-20T00:00:00Z" }), false, "the printed command opens the hatch");
+    assert.equal(held({ type: "terminal_parked_accepted", accepted_by: "user" }), false, "nor is one made now");
   });
 });
 
