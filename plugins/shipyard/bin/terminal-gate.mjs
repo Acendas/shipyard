@@ -514,8 +514,13 @@ export function evaluateExecuteTerminal({ dataDir }) {
     const maxRatio = readMaxParkedRatio(dataDir);
     // The person accepted one sprint's parked steps: an acceptance counts only for the sprint it names.
     const sprintId = String(parseFrontmatter(sprintContent).id || "").trim() || null;
-    // A SPRINT.md with no id cannot be named: any acceptance counts there, or the way out would not exist.
-    const accepted = events.some((ev) => ev.type === "terminal_parked_accepted" && (sprintId === null || String(ev.sprint ?? "") === sprintId));
+    // A SPRINT.md with no id cannot be named, and the way out must still exist: there an acceptance
+    // counts when it names no sprint and was made since this sprint started (an older one, or one
+    // made for another sprint, is not consent to these parked steps).
+    const startedMs = Date.parse(String(parseFrontmatter(sprintContent).started_at ?? "").trim().replace(/^["']|["']$/g, ""));
+    const sinceStart = (ev) => !Number.isFinite(startedMs) || !(Date.parse(String(ev.ts ?? "")) < startedMs);
+    const accepted = events.some((ev) => ev.type === "terminal_parked_accepted"
+      && (sprintId === null ? !String(ev.sprint ?? "").trim() && sinceStart(ev) : String(ev.sprint ?? "") === sprintId));
     if (ratio > maxRatio && !accepted) {
       const pct = (n) => `${Math.round(n * 100)}%`;
       reasons.push(
