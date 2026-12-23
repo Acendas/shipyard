@@ -3069,5 +3069,26 @@
   "pattern": "Record the search\\.",
   "target": "ref:bug-lane.md",
   "why": "A fix for only the reporter's example leaves the fault in place for every other input that reaches it."
+ },
+ {
+  "name": "outside_page_never_required",
+  "type": "contains",
+  "pattern": "An outside page is never required: a search or fetch that is refused, or that would wait for the person's permission, is dropped",
+  "target": "ref:phase-1-research.md",
+  "why": "A research helper stopped a discussion at a permission prompt for a web page on a change that followed a pattern already in the code."
+ },
+ {
+  "name": "pattern_in_code_gets_no_outside_search",
+  "type": "contains",
+  "pattern": "needs no outside search and gets none",
+  "target": "ref:phase-1-research.md",
+  "why": "Outside research is for new ground only."
+ },
+ {
+  "name": "helper_brief_drops_a_refused_outside_search",
+  "type": "contains",
+  "pattern": "a search or fetch that is refused or would wait for a\\s+permission is dropped and the findings say so",
+  "target": "ref:new-mode.md",
+  "why": "The watched stop was a research helper at a permission prompt; its brief still ordered the outside search."
  }
 ]

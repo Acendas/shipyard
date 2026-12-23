@@ -19,7 +19,7 @@ import { eventMatches, inSprintWindow, isStepSpawn, SHA_RE } from "./vocab.mjs";
 import { atomicWrite } from "./_hook_lib.mjs";
 import { getProjectRoot } from "./shipyard-resolver.mjs";
 import { readDesign } from "./design.mjs";
-import { evaluateFreshness, FULL_SUITE_KEY } from "./verify-ledger.mjs";
+import { fullSuiteFreshness, FULL_SUITE_KEY } from "./verify-ledger.mjs";
 import { hasConfiguredCommand, readMutantsPerStory } from "./config-read.mjs";
 import { displayIds, showId } from "./display-id.mjs";
 import { findShortcuts, projectFolder } from "./shortcuts.mjs";
@@ -234,7 +234,7 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
       status: String(sfm.status ?? ""),
       points: num(sfm.story_points),
       type: String(sfm.type ?? ""),
-      scenarios: text ? (text.match(/@AC-\d+/g) || []).length : 0,
+      scenarios: text ? new Set(text.match(/@AC-\d+/g) || []).size : 0, // a tag named again in a table or a note is the same criterion
       ui: /^ui:\s*true\b/m.test(text ?? ""),
       design: (() => { const d = readDesign(text ?? ""); return !d ? null : d.waived && !d.hash ? "waived" : d.version ? `v${d.version}` : null; })(),
       review: reviewed ? { verdict: reviewed.verdict ?? "", spec: reviewed.spec ?? "", gaps: num(reviewed.gaps), code: reviewed.code ?? "", code_findings: num(reviewed.code_findings), design: reviewed.design ?? "", design_findings: num(reviewed.design_findings), disposition: dispo ? dispo.via : null } : null,
@@ -276,6 +276,13 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
     spec_findings_stories: stories.filter((s) => s.review?.spec === "FINDINGS").length,
     gaps_found: stories.reduce((n, s) => n + (s.review?.gaps ?? 0), 0),
     code_findings: stories.reduce((n, s) => n + (s.review?.code_findings ?? 0), 0),
+    // every round, not the last one: a story fixed and reviewed again ends on 0, and "0 findings" then hid the work
+    // What is known, no more: how many times a finding was reported over the rounds of the stories reviewed more
+    // than once (a finding left open is reported again), and whether a round's count could not be read.
+    findings_reported: stories.reduce((n, s) => n + (s.rounds && s.rounds.count > 1 ? s.rounds.findings.reduce((a, x) => a + (x === null ? 0 : num(x)), 0) : 0), 0),
+    rounds_of_those: stories.reduce((n, s) => n + (s.rounds && s.rounds.count > 1 ? s.rounds.count : 0), 0),
+    rounds_not_parsed: stories.some((s) => s.rounds && s.rounds.count > 1 && s.rounds.findings.some((x) => x === null)),
+    stories_many_rounds: stories.filter((s) => s.rounds && s.rounds.count > 1).length,
     patch_steps: added.length,
     dispositions: stories.reduce((m, s) => { if (s.review?.disposition) m[s.review.disposition] = (m[s.review.disposition] ?? 0) + 1; return m; }, {}),
     outside_touches: of("step_outside_touches").filter((e) => num(e.v) >= 3).map((e) => ({ step: String(e.step ?? ""), count: num(e.count), collides: String(e.collides ?? "") })),
@@ -310,7 +317,7 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
     warm_fixes: attempts.filter((e) => e.mode === "warm").length,
     consults: of("escalation_consult_dispatched").length,
     full_suite_runs: of("verification_recorded").length,
-    suite_proof: (() => { try { const r = evaluateFreshness(dataDir, { key: FULL_SUITE_KEY }); return r.fresh ? { key: FULL_SUITE_KEY, fresh: true, recorded_at: String(r.entry.recordedAt ?? ""), command: String(r.entry.command ?? "") } : { key: FULL_SUITE_KEY, fresh: false, reason: r.reason }; } catch { return { key: FULL_SUITE_KEY, fresh: false, reason: "unevaluable" }; } })(),
+    suite_proof: (() => { try { const r = fullSuiteFreshness(dataDir); return r.fresh ? { key: FULL_SUITE_KEY, fresh: true, recorded_at: String(r.entry.recordedAt ?? ""), command: r.via === "tiers" ? r.commands.join("`, `") : String(r.entry.command ?? ""), ...(r.via === "tiers" ? { via: "tiers", tiers: r.tiers } : {}) } : { key: FULL_SUITE_KEY, fresh: false, reason: r.reason }; } catch { return { key: FULL_SUITE_KEY, fresh: false, reason: "unevaluable" }; } })(),
     suite_reuses: of("verification_reused").length,
     // 4.0: every captured build and test run, with its time. The largest
     // single cost of a real sprint was invisible in its review.
@@ -456,8 +463,10 @@ function sprintCounts(dataDir) {
   return { budget, outside, numbers };
 }
 
+/** The counts on the line are each story's last round; when a story was reviewed more than once the line says so, with how often findings were reported over those rounds. "" for an older pack. */
+const lastRoundNote = (q) => (q.stories_many_rounds > 0 ? ` (each story's last round; over the ${q.rounds_of_those} rounds of the ${q.stories_many_rounds} stor${q.stories_many_rounds === 1 ? "y" : "ies"} reviewed more than once, findings were reported ${q.findings_reported} time${q.findings_reported === 1 ? "" : "s"}${q.rounds_not_parsed ? ", and a round's findings could not be read" : ""})` : "");
 const proofLine = (e) => !e.suite_proof ? "not evaluated" : e.suite_proof.fresh
-  ? `fresh for this tree${e.suite_proof.command ? `: \`${e.suite_proof.command}\`` : ""}, recorded ${e.suite_proof.recorded_at} — reuse it, do not re-run`
+  ? `fresh for this tree${e.suite_proof.command ? `: \`${e.suite_proof.command}\`` : ""}${e.suite_proof.via === "tiers" ? ` (every configured test tier passed on this code: ${e.suite_proof.tiers.join(", ")})` : ""}, recorded ${e.suite_proof.recorded_at} — reuse it, do not re-run`
   : `stale (${e.suite_proof.reason}) — re-run and record under ${e.suite_proof.key}`;
 
 export function renderReviewPack(p) {
@@ -483,7 +492,7 @@ export function renderReviewPack(p) {
   L.push("", "## Quality work done during the sprint", "");
   const q = p.quality;
   L.push(`- Wave spec verification: ${q.wave_spec_verify.runs} runs — ${q.wave_spec_verify.met} met, ${q.wave_spec_verify.partial} partial, ${q.wave_spec_verify.missing} missing, ${q.wave_spec_verify.over_built} over-built`);
-  L.push(`- Story reviews: ${q.story_reviews} — ${q.spec_findings_stories} with spec findings, ${q.gaps_found} gaps, ${q.code_findings} code-review findings`);
+  L.push(`- Story reviews: ${q.story_reviews} — ${q.spec_findings_stories} with spec findings, ${q.gaps_found} gaps, ${q.code_findings} code-review findings${lastRoundNote(q)}`);
   L.push(`- Fixed in the sprint: ${q.patch_steps} patch step(s)${Object.keys(q.dispositions).length ? `; dispositions: ${Object.entries(q.dispositions).map(([k, v]) => `${k} ${v}`).join(", ")}` : ""}`);
   L.push(`- Cross-story code review: ${q.cross_story_code_review ? "ran" : p.stories.length <= 1 ? "not needed (one story)" : "not run"}`);
   if (q.test_checks?.steps) L.push(`- Test checks when tests were written: ${q.test_checks.steps} step${q.test_checks.steps === 1 ? "" : "s"}, ${q.test_checks.findings} finding${q.test_checks.findings === 1 ? "" : "s"} sent back to the builder`);
@@ -613,7 +622,7 @@ export function renderReviewDocument(p) {
 
   h(4);
   L.push(`- Wave spec checks: ${q.wave_spec_verify.runs} runs — ${q.wave_spec_verify.met} met, ${q.wave_spec_verify.partial} partial, ${q.wave_spec_verify.missing} missing, ${q.wave_spec_verify.over_built} over-built`);
-  L.push(`- Story reviews: ${q.story_reviews} — ${q.gaps_found} gaps, ${q.code_findings} code-review findings`);
+  L.push(`- Story reviews: ${q.story_reviews} — ${q.gaps_found} gaps, ${q.code_findings} code-review findings${lastRoundNote(q)}`);
   L.push(`- Fixed inside the sprint: ${q.patch_steps} fix step(s)${Object.keys(q.dispositions).length ? ` (${Object.entries(q.dispositions).map(([k, v]) => `${k} ${v}`).join(", ")})` : ""}`);
   L.push(`- Cross-story code review: ${q.cross_story_code_review ? "ran" : p.stories.length <= 1 ? "not needed (one story)" : "not run"}`);
   if (q.test_checks?.steps) L.push(`- Test checks when tests were written: ${q.test_checks.steps} step${q.test_checks.steps === 1 ? "" : "s"}, ${q.test_checks.findings} finding${q.test_checks.findings === 1 ? "" : "s"} sent back to the builder`);
@@ -673,7 +682,7 @@ export function renderReviewDocument(p) {
   if (undone.length || nd.parked_steps.length) L.push("", FILL("for each item above: why, and where it goes next"));
 
   h(8);
-  if (!nd.ideas_captured.length) L.push("Nothing was captured during the sprint.");
+  if (!nd.ideas_captured.length) L.push("No idea was captured during the sprint.");
   for (const i of nd.ideas_captured) {
     const decision = !i.kind ? "not triaged" : i.kind === "defect" ? (i.fixed_by ? `defect, ${i.severity}: fixed in the sprint by ${i.fixed_by}` : `defect, ${i.severity}: left for the backlog${i.reason ? ` because ${i.reason}` : ""}`) : `${i.kind}${i.reason ? `: ${i.reason}` : ""}`;
     L.push(`- ${showId(tix, i.id)} ${i.title} — ${decision}`);

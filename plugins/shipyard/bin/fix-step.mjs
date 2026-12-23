@@ -43,7 +43,7 @@
  * verbs of this change (fix-step, numbers, branch).
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as WS from "./write-steps.mjs";
@@ -247,6 +247,38 @@ function checkFix(raw, i, label, problems) {
 }
 
 // ---------------------------------------------------------------- placement
+
+/**
+ * Test files of the project that a probe command names (`node --test tests/a.test.js` → tests/a.test.js).
+ * Only a file that looks like a test (its name, or a test folder in its path): a config, a script, a
+ * grep target or a redirect target is run or read by the probe, not changed by the fix. A probe that
+ * changes folder (`cd app && …`) names files of another place: nothing is taken from it.
+ */
+const TEST_FILE = /(^|\/)(tests?|specs?|__tests__|e2e)\/|(\.|_)(test|spec)\.[A-Za-z0-9]+$|(^|\/)test_[^/]+$/i;
+const NOT_A_SUBJECT = new Set([">", ">>", "<", "2>", "2>>", "&>", "-c", "--config", "-r", "--require", "--import", "--loader", "-p", "--project"]);
+const READS_ONLY = new Set(["bash", "sh", "zsh", "cat", "diff", "grep", "rg", "source", ".", "jq", "sed", "awk", "head", "tail", "ls", "test", "[", "markdownlint", "wc", "cmp"]);
+const NOT_CODE = /\.(sh|json|txt|md|ya?ml|snap|csv|html|xml|log)$/i;
+export function probeFiles(dataDir, probe) {
+  const project = (readIf(join(dataDir, ".project-root")) ?? "").trim();
+  if (!project || !probe || /(^|[\s;&|(])(cd|pushd)\s|\s(--prefix|-C)[\s=]/.test(String(probe))) return [];
+  const out = new Set();
+  for (const part of String(probe).split(/&&|\|\||[;|]/)) {
+    const words = part.replace(/(\d?>>?|<)(?=\S)/g, "$1 ").split(/[\s()]+/).filter(Boolean);
+    const first = words.find((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
+    if (!first || READS_ONLY.has(first.replace(/^.*\//, ""))) continue;
+    probePart(words, project, out);
+  }
+  return [...out];
+}
+function probePart(words, project, out) {
+  for (let i = 0; i < words.length; i++) {
+    if (i > 0 && NOT_A_SUBJECT.has(words[i - 1])) continue;
+    if (NOT_CODE.test(words[i].replace(/^["']|["']$/g, ""))) continue;
+    const t = words[i].replace(/^["']|["']$/g, "").replace(/\\/g, "/").replace(/^\.\//, "");
+    if (!t || t.startsWith("-") || t.startsWith("/") || /^[A-Za-z]:\//.test(t) || t.includes("..") || /[*?$`=]/.test(t) || !/\.[A-Za-z0-9]+$/.test(t) || !TEST_FILE.test(t)) continue;
+    try { if (statSync(join(project, t)).isFile()) out.add(t); } catch { /* not a file of the project */ }
+  }
+}
 
 /**
  * Place each fix in the earliest legal wave: not dispatched, after every
@@ -529,6 +561,16 @@ export function fixStepAdd(dataDir, o, { out = (s) => process.stdout.write(s) } 
   });
   const dispatched = dispatchedWaves(dataDir, sprint);
   const { placed } = placeFixes({ waves, dispatched, recs, fixes, cap: readMaxAgents(dataDir) });
+  // Two fixes of one review round once shared a wave and were both written into the story's test file;
+  // the second ended as "already covered". Said, not placed apart: every fix of a round carries the
+  // story's probe, so keeping them apart would give each fix a wave of its own.
+  const sameWave = new Map();
+  fixes.forEach((f, i) => { const w = placed[i].wave; if (!sameWave.has(w)) sameWave.set(w, []); sameWave.get(w).push(f); });
+  for (const [wave, list] of sameWave) {
+    const by = new Map();
+    for (const f of list) for (const p of probeFiles(dataDir, f.probe)) { if (!by.has(p)) by.set(p, []); by.get(p).push(f.title); }
+    for (const [file, titles] of by) if (titles.length > 1) outsideNotes.push(`note: ${titles.length} fixes of wave ${wave} are proven by ${file}. When more than one of them adds tests there, their branches meet in that file: findings that say the same thing belong in one fix`);
+  }
 
   const gone = writerMissing();
   if (gone) throw err(1, `the step writer (bin/write-steps.mjs) does not export ${gone.join(", ")}; nothing was written (a plugin bug: report it)`);

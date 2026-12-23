@@ -221,7 +221,7 @@ export function decideExecute(dataDir, hookInput) {
     reason:
       `${BUILD_GOES_ON} It is at "${stage}". Do the next thing that is ready, now. ` +
       "When all that is left is waiting (builders, a review, a job on another machine), start your own wake-up before you end the turn: " +
-      "one Bash call, `shipyard-data wake`, with run_in_background: true; then end the turn with no message. " +
+      "one Bash call, `shipyard-data wake`, with run_in_background: true; then end the turn with no message. One is enough: while it runs, later turns end without starting another. " +
       "When it ends you are woken: look at what you waited for yourself, a helper that has handed back will not tell you. " +
       "To stop on purpose: shipyard-data cursor pause execute --note \"<why>\"." + oldAgentsNote(dataDir),
   };

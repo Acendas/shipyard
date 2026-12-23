@@ -524,6 +524,30 @@ test("review terminal_approved: denies release without a fresh full-suite verifi
   });
 });
 
+test("review terminal_approved: every configured tier proven on this code is the full-suite proof; one tier of two is not (after 4.1.2)", () => {
+  withTempDataDir((dataDir) => {
+    writeSprint(dataDir, { features: ["F001"] });
+    writeVerdict(dataDir, "F001", "approve");
+    writeEvents(dataDir, [{ type: "pipeline_tick_completed", pipeline: "ship-review", stage: "demo_user" }]);
+    const repo = join(dataDir, "_test-repo");
+    mkdirSync(repo, { recursive: true });
+    git(["init", "-q"], repo);
+    git(["config", "commit.gpgsign", "false"], repo);
+    writeFileSync(join(repo, "a.txt"), "content\n");
+    git(["add", "-A"], repo);
+    git(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init"], repo);
+    writeFileSync(join(dataDir, ".project-root"), repo + "\n");
+    writeFileSync(join(dataDir, "config.md"), '---\ntest_commands:\n  unit: "npm test"\n  e2e: "npm run e2e"\n---\n');
+    const capturePath = join(dataDir, "capture.log");
+    writeFileSync(capturePath, "all green\n");
+    const suiteReason = () => evaluateReviewTerminal({ dataDir, terminalStage: "terminal_approved" }).reasons.some((r) => r.includes(FULL_SUITE_KEY));
+    assert.equal(recordVerification(dataDir, { key: "sprint-end-unit", command: "npm test", exitCode: 0, capturePath }).ok, true);
+    assert.equal(suiteReason(), true, "the journeys never ran on this code");
+    assert.equal(recordVerification(dataDir, { key: "sprint-end-e2e", command: "npm run e2e", exitCode: 0, capturePath }).ok, true);
+    assert.equal(suiteReason(), false, "both tiers passed on this code");
+  });
+});
+
 test("review terminal_approved: denies release when the recorded full-suite proof is stale (tree changed)", () => {
   withTempDataDir((dataDir) => {
     writeSprint(dataDir, { features: ["F001"] });

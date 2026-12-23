@@ -5986,5 +5986,24 @@
     "type": "contains",
     "pattern": "cursor advance execute single_task task=<ID>",
     "why": "A land-now task is built in the session itself; the hands-off hook knows such a run only from the task id the CLI recorded on the cursor."
+  },
+  {
+    "name": "one_wake_up_at_a_time",
+    "type": "contains",
+    "pattern": "One wake-up at a time: while one runs, a later turn ends without starting another",
+    "why": "A watched build started a new timer at the end of every turn; five ended one after another, each a turn of its own."
+  },
+  {
+    "name": "ended_build_wake_gets_no_action",
+    "type": "contains",
+    "pattern": "A wake-up that says \"NOTHING TO WAIT FOR\" gets no answer and no action",
+    "why": "A timer left over from the build ended inside the review and the session answered it."
+  },
+  {
+    "name": "suite_proven_by_its_tiers",
+    "type": "contains",
+    "pattern": "every configured `test_commands` tier has its own fresh proof on this code",
+    "target": "ref:pipeline-sprint-complete.md",
+    "why": "Two sprints ran the suite again at review because the aggregate record was a sentence the session skipped."
   }
 ]

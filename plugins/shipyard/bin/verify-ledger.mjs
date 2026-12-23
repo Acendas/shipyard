@@ -47,6 +47,7 @@ import { join, relative, resolve as pathResolve, sep } from "node:path";
 import { atomicWrite, logEvent, withLockfile } from "./_hook_lib.mjs";
 import { getProjectRoot } from "./shipyard-resolver.mjs";
 import { parseFrontmatterList } from "./frontmatter-list.mjs";
+import { readBlockScalar } from "./config-read.mjs";
 
 export const LEDGER_BASENAME = ".verification-ledger.json";
 
@@ -305,6 +306,41 @@ export function evaluateFreshness(dataDir, opts = {}) {
   return first;
 }
 
+/**
+ * Is the whole suite proven for this code? Under its own name, or (after
+ * 4.1.2) because every configured test tier has a fresh proof of its own.
+ *
+ * Two sprints in a row ended with a green `npm test` recorded by logcap under
+ * the command's key, while the copy under `sprint_full_tests` was a sentence
+ * in a skill that the session skipped. The review then read "no recorded
+ * verification for key=sprint_full_tests" and ran the suite again. The tiers
+ * are the suite: when each configured one passed on this code, it passed.
+ * No tier configured means there is nothing to stand in: the named key decides.
+ */
+const SUITE_TIERS = ["unit", "integration", "e2e"];
+export function fullSuiteFreshness(dataDir, opts = {}) {
+  const named = evaluateFreshness(dataDir, { ttlHours: opts.ttlHours, key: FULL_SUITE_KEY });
+  if (named.fresh) return named;
+  let tiers = [];
+  try {
+    tiers = SUITE_TIERS.map((tier) => ({ tier, command: String(readBlockScalar(dataDir, "test_commands", tier) ?? "").trim() })).filter((x) => x.command);
+  } catch { return named; }
+  if (!tiers.length) return named;
+  const proofs = tiers.map((x) => ({ ...x, r: evaluateFreshness(dataDir, { ttlHours: opts.ttlHours, key: `test_commands.${x.tier}`, command: x.command }) }));
+  if (!proofs.every((p) => p.r.fresh)) return named;
+  // A proof taken from a sub-folder covers that folder only: it never stands for the suite of a wider place.
+  const root = resolveProjectRootForVerify(dataDir);
+  const here = root ? projectScope(root) : "";
+  const covers = (s) => s === "" || s === here || here.startsWith(s + sep);
+  if (!proofs.every((p) => covers(typeof p.r.entry.scope === "string" ? p.r.entry.scope : ""))) return named;
+  // A red result recorded later under the suite's or the tier's own name is the last word on this code.
+  const { ledger } = readLedgerSafe(dataDir);
+  const laterRed = (key, proof) => { const e = ledger?.[key]; return Boolean(e && typeof e === "object" && Number(e.exitCode) !== 0 && String(e.recordedAt ?? "") >= String(proof.recordedAt ?? "")); };
+  if (proofs.some((p) => laterRed(FULL_SUITE_KEY, p.r.entry) || laterRed(`test_commands.${p.tier}`, p.r.entry))) return named;
+  const oldest = proofs.map((p) => p.r.entry).sort((a, b) => String(a.recordedAt).localeCompare(String(b.recordedAt)))[0];
+  return { fresh: true, entry: oldest, via: "tiers", tiers: proofs.map((p) => p.tier), commands: [...new Set(proofs.map((p) => p.command))] };
+}
+
 function evaluateKey(dataDir, opts = {}) {
   const { key, command, ttlHours = DEFAULT_TTL_HOURS } = opts;
   if (!key) return { fresh: false, reason: "no key given" };
@@ -514,7 +550,10 @@ export function checkVerification(dataDir, { key, command, ttlHours } = {}) {
   if (!key || command === undefined) {
     return { ok: false, code: 2, message: "usage: verify check --key <k> --command <literal> [--ttl-hours <n>]" };
   }
-  const result = evaluateFreshness(dataDir, { key, command, ttlHours });
+  let result = evaluateFreshness(dataDir, { key, command, ttlHours });
+  // the whole suite is also proven by its tiers (fullSuiteFreshness)
+  // only the tiers' answer: a named proof of another command stays stale here, as before
+  if (!result.fresh && key === FULL_SUITE_KEY) { const whole = fullSuiteFreshness(dataDir, { ttlHours }); if (whole.fresh && whole.via === "tiers") result = whole; }
   if (!result.fresh) {
     return { ok: false, code: 3, message: `STALE — ${result.reason}` };
   }
@@ -523,7 +562,7 @@ export function checkVerification(dataDir, { key, command, ttlHours } = {}) {
   } catch {
     /* best-effort */
   }
-  return { ok: true, code: 0, message: `FRESH — key=${key} recorded ${result.entry.recordedAt}` };
+  return { ok: true, code: 0, message: `FRESH — key=${key} recorded ${result.entry.recordedAt}${result.via === "tiers" ? ` (every configured test tier passed on this code: ${result.tiers.join(", ")})` : ""}` };
 }
 
 /**
@@ -560,6 +599,34 @@ export function proveByCommand(dataDir, { command, capturePath, script = null } 
     if (ok && script) for (const part of chainParts(script)) recordVerification(dataDir, { key: commandKey(part), command: part, exitCode: 0, capturePath });
     return { recorded: ok, reason: ok ? null : String(r.message ?? "").replace(/^verify record: /, "") || null };
   } catch { return { recorded: false, reason: null }; }
+}
+
+/**
+ * Called by `shipyard-logcap run` after a red run (after 4.1.2): a green proof of this same command is
+ * no longer the last word on it. Every entry that holds a green result of the command (its own key and
+ * any name it was also recorded under) is replaced by the red one, so the next reader runs it again.
+ *
+ * Before, logcap wrote green runs only. A suite that passed in wave 1 and failed at the sprint's end on
+ * the same code kept its green entry, and once the tiers could stand for the whole suite the release
+ * gate read it as proven. Nothing is written when no green entry exists (a red run needs no record to
+ * be "not proven"), outside the ledger's checkout, or with tracked files changed (the entry is stale
+ * for that state anyway). Returns the number of entries replaced.
+ */
+export function disproveByCommand(dataDir, { command, capturePath, exitCode } = {}) {
+  try {
+    const exit = Number(exitCode);
+    if (!dataDir || !command || !capturePath || !Number.isInteger(exit) || exit === 0 || !inLedgerCheckout(dataDir)) return 0;
+    const { ledger, parseError } = readLedgerSafe(dataDir);
+    if (parseError || !ledger || typeof ledger !== "object") return 0;
+    const hash = sha256(command);
+    let n = 0;
+    for (const key of Object.keys(ledger)) {
+      const e = ledger[key];
+      if (!e || typeof e !== "object" || e.commandHash !== hash || Number(e.exitCode) !== 0) continue;
+      if (recordVerification(dataDir, { key, command, exitCode: exit, capturePath }).ok === true) n++;
+    }
+    return n;
+  } catch { return 0; }
 }
 
 /**

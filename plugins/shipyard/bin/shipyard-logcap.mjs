@@ -556,6 +556,16 @@ async function recordProof(name, text, logPath, cmdArgs) {
   } catch { return { recorded: false, reason: null }; }
 }
 
+/** After a red run: a green proof of this same command on record is replaced by the red result (the ledger decides). */
+async function recordRed(text, logPath, exitCode) {
+  try {
+    const dataDir = getDataDir({ silent: true });
+    if (!dataDir || !existsSync(dataDir)) return 0;
+    const { disproveByCommand } = await import("./verify-ledger.mjs");
+    return disproveByCommand(dataDir, { command: text, capturePath: logPath, exitCode });
+  } catch { return 0; }
+}
+
 /**
  * Take a place at the build gate, or leave with QUEUED (exit 75) when the wait
  * ran out. Returns null for a command the gate does not hold: anything that is
@@ -1099,6 +1109,9 @@ async function cmdRun(args) {
       writeRunMeta(logPath, { ...done, not_proved: proof.reason });
       process.stderr.write(`logcap: passed, but not recorded as proof: ${proof.reason}\n  A story held for its milestone stays held until a green run is recorded: commit or restore the changed files, then run again.\n`);
     }
+  } else if (exitCode !== 0 && exitCode !== 75 && !durationElapsed) {
+    // The command ran and failed: an earlier green run of it is no longer proof (75 is "not finished", never a result).
+    await recordRed(proofText, logPath, exitCode);
   }
 
   if (opts.keep !== null) {

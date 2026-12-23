@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildReviewPack, renderReviewPack, renderReviewDocument, checkReviewDocument, REVIEW_SECTIONS } from "../bin/review-pack.mjs";
 import { validateTransition } from "../bin/pipeline-stages.mjs";
+import { recordVerification } from "../bin/verify-ledger.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const CLI = join(ROOT, "bin", "shipyard-data.mjs");
@@ -110,10 +111,43 @@ test("review-pack: outcome, evidence, quality, decisions, effort and not-done co
     const md = renderReviewPack(p);
     for (const h of ["## Outcome", "## Stories and their evidence", "## Quality work done during the sprint", "## Decisions made without asking", "## Effort", "## Not done, and found but not done"]) assert.ok(md.includes(h), h);
     assert.match(md, /FINDINGS \(2\)/);
+    {
+      // after 4.1.2: a tag named again outside its scenario is the same criterion, and a second round that
+      // found nothing does not turn the sprint's review work into "0 findings"
+      const sf = join(d, "spec/stories", readdirSync(join(d, "spec/stories")).find((n) => n.startsWith("S001")));
+      const story = readFileSync(sf, "utf8"), log = readFileSync(join(d, ".shipyard-events.jsonl"), "utf8");
+      writeFileSync(sf, story + "\n| @AC-1 | shown in a table |\n| @AC-2 | and again |\n");
+      writeFileSync(join(d, ".shipyard-events.jsonl"), log + JSON.stringify({ ts: "2026-11-13T10:15:00Z", type: "story_reviewed", story: "S001", sprint: "sprint-006", verdict: "approve", spec: "PASS", gaps: 0, code: "CLEAN", code_findings: 0, round: 2 }) + "\n");
+      const q = buildReviewPack(d);
+      assert.equal(q.stories.find((s) => s.id === "S001").scenarios, 2);
+      assert.deepEqual([q.quality.code_findings, q.quality.gaps_found, q.quality.findings_reported, q.quality.rounds_of_those, q.quality.stories_many_rounds, q.quality.rounds_not_parsed], [0, 0, 3, 2, 1, false]);
+      assert.match(renderReviewPack(q), /0 gaps, 0 code-review findings \(each story's last round; over the 2 rounds of the 1 story reviewed more than once, findings were reported 3 times\)/);
+      // a round whose findings could not be read is said, never counted as none
+      writeFileSync(join(d, ".shipyard-events.jsonl"), log
+        + JSON.stringify({ ts: "2026-11-13T10:15:00Z", type: "story_reviewed", story: "S001", sprint: "sprint-006", verdict: "changes", spec: "PASS", gaps: 0, code: "FINDINGS", code_findings: 2, round: 2, findings: 2, findings_unparsed: 4 }) + "\n"
+        + JSON.stringify({ ts: "2026-11-13T10:16:00Z", type: "story_reviewed", story: "S001", sprint: "sprint-006", verdict: "approve", spec: "PASS", gaps: 0, code: "CLEAN", code_findings: 0, round: 3, findings: 0 }) + "\n");
+      assert.match(renderReviewPack(buildReviewPack(d)), /over the 3 rounds of the 1 story reviewed more than once, findings were reported 3 times, and a round's findings could not be read\)/);
+      writeFileSync(sf, story); writeFileSync(join(d, ".shipyard-events.jsonl"), log);
+    }
     const r = cli(d, "review-pack", "--json");
     assert.equal(r.status, 0, r.stderr);
     assert.equal(JSON.parse(r.stdout).outcome.points_delivered, 5);
     assert.equal(cli(d, "review-pack", "--sprint", "sprint-999").status, 3);
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test("the review reads the suite as proven when every configured tier passed on this code (after 4.1.2)", () => {
+  const { base, d } = fixture('test_commands:\n  unit: "npm test"\n');
+  try {
+    const repo = join(base, "repo"); mkdirSync(repo, { recursive: true });
+    const g = (...a) => execFileSync("git", a, { cwd: repo, stdio: "pipe" });
+    g("init", "-q"); writeFileSync(join(repo, "a.txt"), "one\n"); g("add", "-A"); g("-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init");
+    writeFileSync(join(d, ".project-root"), repo + "\n");
+    assert.match(renderReviewPack(buildReviewPack(d)), /Full suite proof: stale/);
+    const cap = join(base, "cap.log"); writeFileSync(cap, "PASS\n");
+    const rec = recordVerification(d, { key: "sprint-full-tests", command: "npm test", exitCode: 0, capturePath: cap });
+    assert.equal(rec.ok, true, rec.message);
+    assert.match(renderReviewPack(buildReviewPack(d)), /Full suite proof: fresh for this tree: `npm test` \(every configured test tier passed on this code: unit\), recorded .* reuse it, do not re-run/);
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
 

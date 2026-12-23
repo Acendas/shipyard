@@ -112,8 +112,10 @@ Plugin root: ${CLAUDE_PLUGIN_ROOT}
 1. Run the full Phase 1.5 research protocol in
    ${CLAUDE_PLUGIN_ROOT}/skills/ship-discuss/references/phase-1-research.md,
    in its documented order: (1) constitution check (tensions + gaps);
-   (2) internal research; (3) how others solve it (WebSearch established
-   products / complaints / security pitfalls; WebFetch docs);
+   (2) internal research; (3) how others solve it, only for new ground
+   (WebSearch established products / complaints / security pitfalls;
+   WebFetch docs); a search or fetch that is refused or would wait for a
+   permission is dropped and the findings say so;
    (4) Architecture visualization — diagrams gated on architectural
    significance, not participation (the seven types, each with its own
    trigger, plus the skip criteria); (5) data-modeling guidance (gated) —

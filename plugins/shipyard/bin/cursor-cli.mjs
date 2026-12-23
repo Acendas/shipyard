@@ -1103,7 +1103,7 @@ export function cursorAdvance(dataDir, pipelineArg, stage, rest, { now = new Dat
     const waveBit = merged.wave_number != null ? ` wave ${merged.wave_number},` : "";
     const pacing =
       normalizeStage(pipeline, stage)?.key === "wave_waiting"
-        ? " Background workers are running. Before you end the turn to wait, start your own wake-up: `shipyard-data wake` as a Bash call with run_in_background: true."
+        ? " Background workers are running. Before you end the turn to wait, start your own wake-up unless one is already running: `shipyard-data wake` as a Bash call with run_in_background: true."
         : "";
     process.stdout.write(`▶ TICK COMPLETE —${waveBit} stage ${stage}. /goal continues.${pacing}\n`);
   }

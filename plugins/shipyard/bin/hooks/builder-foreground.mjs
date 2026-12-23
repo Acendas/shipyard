@@ -466,9 +466,63 @@ export function decide(hookInput, dataDir = null, opts = {}) {
   return v ?? let_through;
 }
 
+/**
+ * A builder removes a folder only by a path written out in full (after 4.1.2).
+ *
+ * In a watched sprint a fix builder checked its tests on scratch copies and
+ * cleared them with `rm -rf $S/$m`. Claude Code asks the person before a
+ * recursive removal through a variable that may be empty, so an unattended
+ * build stood still at a prompt. Refused here, the builder rewrites the
+ * command and nobody is asked. `"${S:?}"/x` cannot be empty and passes.
+ */
+export const BUILDER_RM = "Shipyard: a builder removes a folder only by a path written out in full.";
+export const BUILDER_RM_HOW = "This command removes a folder through a path built from a shell variable (rm -r $X/...). An empty variable would remove the wrong folder, and the session would stop to ask the person. Write the path out in full, or guard each variable (\"${X:?}\"/name), or leave the removal out and use a fresh folder name. Then run the command again.";
+const LEADING = new Set(["do", "then", "else", "elif", "if", "while", "until", "sudo", "command", "{", "(", "!", "time"]);
+/** A segment's words for the rm test: nothing from a comment on, no redirect and no redirect target. */
+const rmWords = (seg) => {
+  const out = [];
+  const words = Array.isArray(seg) ? seg.map(String) : String(seg).trim().split(/\s+/);
+  for (let k = 0; k < words.length; k++) {
+    const t = words[k];
+    if (t.startsWith("#")) break;
+    if (/^\d*(?:>>?|<)&?$/.test(t)) { k++; continue; } // "2>" "$ERR"
+    if (/^\d*(?:>>?|<)/.test(t)) continue;               // "2>$ERR", "2>&1"
+    out.push(t);
+  }
+  return out;
+};
+export function removesByVariable(command, depth = 0) {
+  for (const seg of segments(String(command ?? ""))) {
+    const w = commandWords(seg);
+    if (w.splitString != null) { if (depth < MAX_DEPTH && removesByVariable(w.splitString, depth + 1)) return true; continue; }
+    let i = 0;
+    while (i < w.length && (LEADING.has(w[i]) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[i]))) i++;
+    if (i >= w.length) continue;
+    const tool = baseName(w[i]);
+    if (SHELLS.has(tool)) {
+      const c = w.findIndex((t, k) => k > i && /^-[a-z]*c$/.test(t));
+      if (c !== -1 && w[c + 1] != null && depth < MAX_DEPTH && removesByVariable(w[c + 1], depth + 1)) return true;
+      continue;
+    }
+    if (tool === "eval") { if (depth < MAX_DEPTH && removesByVariable(w.slice(i + 1).join(" "), depth + 1)) return true; continue; }
+    if (tool !== "rm") continue;
+    const plain = rmWords(seg);
+    const at = plain.findIndex((t) => baseName(t) === "rm");
+    const rest = at === -1 ? [] : plain.slice(at + 1);
+    if (!rest.some((a) => a === "--recursive" || /^-[A-Za-z]*[rR][A-Za-z]*$/.test(a))) continue;
+    const paths = rest.filter((a) => !a.startsWith("-"));
+    // no path left in the command's own words: it came from a command substitution (`rm -rf $(…)/x`), which
+    // the reader cuts out as a command of its own. The platform asks the person for that too.
+    if (!paths.length) { if (w.fromStdin) continue; return true; } // `… | xargs rm -rf`: the paths come from the pipe
+    if (paths.some((a) => /[$`]/.test(a.replace(/\$\{[A-Za-z_][A-Za-z0-9_]*:\?[^}]*\}/g, "")))) return true;
+  }
+  return false;
+}
+
 /** The builder's own rules: a deny verdict, or null. */
 function decideBuilder(hookInput, dataDir, opts) {
   if (!isBuilder(hookInput)) return null;
+  try { if (removesByVariable(hookInput?.tool_input?.command)) return { reason: BUILDER_RM, context: BUILDER_RM_HOW, event: "builder_rm_by_variable_refused" }; } catch { /* unreadable: not this rule */ }
   const cfg = dataDir ? readGateConfig(dataDir) : null;
   const sigs = cfg ? heavySignatures(cfg.commands) : new Set();
   // Rule A first, so a builder is not told to rerun in the foreground a command that would then be refused.

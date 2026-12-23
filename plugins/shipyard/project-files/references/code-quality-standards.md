@@ -202,8 +202,12 @@ agent for how findings get scored and routed.
 
 ### Construct
 <!-- rubric: rb-code-refusal-logged verified -->
-- Log a refusal (rejected input, a refused action, a dropped result) as well
-  as showing it, so the reason can be found later.
+- Where the code ends a person's request or action (a handler, a job, a
+  screen action), log a refusal (rejected input, a refused action, a dropped
+  result) as well as showing it, so the reason can be found later. A function
+  that hands the refusal to its caller (it throws or returns it) adds no log
+  of its own: the caller that ends the action logs it. Use the project's
+  logger; a project with none gets none added.
 - Log at error boundaries with enough context to act on it — and never log
   raw PII or secrets.
 - Add a metric for any new code path a human will want to watch in

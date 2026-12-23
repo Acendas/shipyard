@@ -36,7 +36,7 @@ import { eventMatches, inSprintWindow, WAVE_UNIT_ID_RE, WAVE_UNIT_ID_SRC } from 
 import { EVENTS_ARCHIVE_DIR } from "./_hook_lib.mjs";
 import { readStoryReview } from "./config-read.mjs";
 import { join } from "node:path";
-import { evaluateFreshness, FULL_SUITE_KEY } from "./verify-ledger.mjs";
+import { fullSuiteFreshness, FULL_SUITE_KEY } from "./verify-ledger.mjs";
 import { parseFrontmatterList, splitItems } from "./frontmatter-list.mjs";
 import { readMaxParkedRatio, readTriageSprintFindings } from "./config-read.mjs";
 import { sprintFindings } from "./sprint-findings.mjs";
@@ -669,7 +669,7 @@ export function evaluateReviewTerminal({ dataDir, terminalStage }) {
     // verification-evidence ledger (P1). "Fresh" is evaluated the same way
     // Stage 1a's own reuse decision is — same predicate, same fail-safe
     // direction (any unevaluable condition => stale => deny).
-    const freshness = evaluateFreshness(dataDir, { key: FULL_SUITE_KEY });
+    const freshness = fullSuiteFreshness(dataDir); // the named key, or every configured tier proven on this code
     if (!freshness.fresh) {
       reasons.push(
         `Missing fresh full-suite verification proof (ledger key="${FULL_SUITE_KEY}") — ${freshness.reason}. ` +
