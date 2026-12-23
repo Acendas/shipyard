@@ -751,7 +751,7 @@ export async function main(dataDir, args = []) {
     const rows = Object.entries(ledger.stories ?? {}).filter(([s]) => !o._[0] || s === o._[0]).flatMap(([s, entry]) => roundsOf(entry).flatMap((r) => roundFindings(s, r).filter((f) => f.finding_class === "choice" || f.decided).map((f) => ({ story: s, id: f.id, summary: String(f.summary ?? ""), decided: f.decided ?? null }))));
     if (o.json) { process.stdout.write(JSON.stringify({ choices: rows }) + "\n"); return; }
     if (!rows.length) { process.stdout.write(`${o._[0] ?? "the sprint"}: no review finding was a choice the story does not make\n`); return; }
-    for (const x of rows) process.stdout.write(`${x.id}  ${x.decided ? `decided (${x.decided.source}${x.decided.provisional ? ", provisional: the owner's to change" : ""}${x.decided.change ? ", code changes" : ", as built"}): ${x.decided.text}` : `OPEN: ${x.summary.slice(0, 160)}`}\n`);
+    for (const x of rows) process.stdout.write(`${x.id}  ${x.decided ? `decided (${x.decided.source}${x.decided.provisional ? ", provisional: the owner's to change" : ""}${x.decided.code_differs ? ", not built yet: new work" : x.decided.change ? ", code changes" : ", as built"}): ${x.decided.text}` : `OPEN: ${x.summary.slice(0, 160)}`}\n`);
     return;
   }
   if (sub === "disposition") {
@@ -785,8 +785,9 @@ export async function main(dataDir, args = []) {
     // A fix made in the sprint is confirmed on its own diff: the story then
     // waits for a later round (storySettled reads the marker).
     // A round that holds only criteria has nothing to send to fix steps: sending it there would let any later commit "confirm" it.
-    if (o.via === "patch_steps" && last && Number(last.criteria) > 0 && !Number(last.defects) && !Number(last.tidy) && !Number(last.findings_unparsed) && !owedNow.rounds.length) {
-      process.stderr.write(`shipyard-data story-review: round ${last.round} of ${story} holds only criteria the story does not have: there is nothing to fix${last.criteria_unaccounted ? `, and it was kept as changes because ${last.criteria_unaccounted}` : ""}. Record the round again with every reviewer's saved return (--returns); a reviewer finding that is a real defect is written with kind: defect. Nothing was recorded.\n`);
+    if (o.via === "patch_steps" && last && (Number(last.criteria) > 0 || Number(last.choices) > 0) && !Number(last.defects) && !Number(last.tidy) && !Number(last.findings_unparsed) && !owedNow.rounds.length) {
+      const kept = last.criteria_unaccounted || (last.choice_flip && last.choice_flip !== "ok" ? last.choice_flip : "");
+      process.stderr.write(`shipyard-data story-review: round ${last.round} of ${story} holds only ${Number(last.choices) > 0 ? (Number(last.criteria) > 0 ? "decided choices and criteria the story does not have" : "choices that are decided as built") : "criteria the story does not have"}: there is nothing to fix${kept ? `, and it was kept as changes because ${kept}` : ""}. Record the round again with every reviewer's saved return (--returns); a reviewer finding that is a real defect is written with kind: defect. Nothing was recorded.\n`);
       process.exit(3);
     }
     const confirm = o.via === "patch_steps" ? "round" : null;
@@ -1160,7 +1161,9 @@ function decideChoice(dataDir, { o, sprintId }) {
     if (f.finding_class !== "choice") fail(3, `${id} is a ${f.finding_class}, not a choice: ${f.finding_class === "defect" ? "it gets a fix step" : "nothing is decided for it"}`);
     picked.push({ id, r, i: Number(m[2]) - 1, replaces });
   }
-  const since = Math.max(...picked.map((p) => Date.parse(p.r.at)).filter(Number.isFinite));
+  // The event log writes whole seconds, a round has milliseconds: an event of the round's own second is after it.
+  const roundAt = (r) => Math.floor(Date.parse(r.at) / 1000) * 1000;
+  const since = Math.max(...picked.map((p) => roundAt(p.r)).filter(Number.isFinite));
   let evs = [];
   try { evs = readSprintEvents(dataDir, sprintId); } catch { evs = []; }
   const after = evs.filter((e) => !Number.isFinite(since) || Date.parse(e.ts) >= since);
@@ -1172,8 +1175,11 @@ function decideChoice(dataDir, { o, sprintId }) {
   // --change makes a defect only while the story is open and the choice was never decided. On a settled story, or when
   // the owner replaces a provisional line, the rule is recorded with "the code does not do this yet": new work, shown
   // in the review as not done. Nothing settled is reopened (two reopen paths were built and each made a false green).
-  const differs = change && (storySettled(evs, story, sprintId).settled || picked.some((p) => p.replaces));
-  const makeDefect = change && !differs;
+  // Each finding is judged by itself: one command over a decided and an undecided choice must not lose the undecided one's fix.
+  const settledNow = storySettled(evs, story, sprintId).settled;
+  for (const p of picked) { p.differs = change && (settledNow || p.r.choices_decided === true); p.makeDefect = change && !p.differs; }
+  const differs = picked.some((p) => p.differs), makeDefect = picked.some((p) => p.makeDefect);
+  const differIds = picked.filter((p) => p.differs).map((p) => p.id), defectIds = picked.filter((p) => p.makeDefect).map((p) => p.id);
   const exactly = (e, id) => String(e.subject ?? "").trim() === id;
   let answer = "";
   let source = o.source;
@@ -1189,14 +1195,14 @@ function decideChoice(dataDir, { o, sprintId }) {
     if (provisional) fail(2, "a line of the story is not provisional");
   } else if (o.source === "quick") {
     // One decision per choice: it names the finding, and it is newer than that finding's round.
-    const lacking = picked.filter((p) => !quick.some((e) => (e.decided === true || e.decided === "true") && exactly(e, p.id) && !(tsOf(e) < Date.parse(p.r.at))));
+    const lacking = picked.filter((p) => !quick.some((e) => (e.decided === true || e.decided === "true") && exactly(e, p.id) && !(tsOf(e) < roundAt(p.r))));
     if (lacking.length) fail(3, `no quick decision that decided names ${lacking.map((p) => p.id).join(", ")} since its round; one decision settles one choice (\`shipyard-data decide --story ${story} --subject ${ids[0]} --question "…" --option "…" --option "…"\`). When it could not decide, go on to the consult`);
     if (provisional) fail(2, "a quick decision that decided is not provisional");
   } else {
     // The consult is this choice's: its events name the story or the finding (subject=<finding id>).
     // One consult may take several choices of a story at once, when its events name each (subject=<id>,<id>); naming the story alone is not naming the choice.
     const consultOf = (p) => {
-      const d = after.map((e, i) => (e.type === "escalation_consult_dispatched" && names(e, p.id) && !(tsOf(e) < Date.parse(p.r.at)) ? i : -1)).filter((i) => i >= 0).pop() ?? -1;
+      const d = after.map((e, i) => (e.type === "escalation_consult_dispatched" && names(e, p.id) && !(tsOf(e) < roundAt(p.r)) ? i : -1)).filter((i) => i >= 0).pop() ?? -1;
       return { d, back: d >= 0 ? after.slice(d + 1).filter((e) => e.type === "escalation_consult_returned" && names(e, p.id)).pop() ?? null : null };
     };
     const cs = picked.map(consultOf);
@@ -1210,7 +1216,10 @@ function decideChoice(dataDir, { o, sprintId }) {
       let quickOn = true;
       try { quickOn = readQuickDecisions(dataDir); } catch { quickOn = true; }
       const tried = !quickOn || quick.some((e) => !(e.decided === true || e.decided === "true"));
-      if (!(none && di < 0 && tried)) fail(3, `no consult came back since round ${picked[0].r.round}${none && di < 0 ? " and none can run (off, or the sprint's consults are used up): try the quick decision first; when it cannot decide, record this with --provisional" : `: run the think-tier consult on the choice (the story's text, the readings, what the code does) with subject=${ids[0]} on its events, then record its rule here`}`);
+      // A consult that was sent and died (logged `escalation_consult_failed` for the finding) is no consult: with none left to run, the choice is kept as built.
+      const died = cs.every((c, i) => c.back || c.d < 0 || after.slice(c.d + 1).some((e) => e.type === "escalation_consult_failed" && names(e, picked[i].id)));
+      const noneLeft = none && (di < 0 || died);
+      if (!(noneLeft && tried)) fail(3, `no consult came back since round ${picked[0].r.round}${noneLeft ? " and none can run (off, or the sprint's consults are used up): try the quick decision first; when it cannot decide, record this with --provisional" : none ? `, the one that was sent has no return, and none is left to run: when its agent died, record that (\`shipyard-data events emit escalation_consult_failed pipeline=ship-execute subject=${ids[0]} reason=agent_died\`), try the quick decision, and when it cannot decide, record this with --provisional` : `: run the think-tier consult on the choice (the story's text, the readings, what the code does) with subject=${ids[0]} on its events, then record its rule here`}`);
       if (!provisional) fail(3, "no consult can run and the quick decision could not decide: record what is built with --provisional (the owner sees it at the review)");
       source = "none";
     } else {
@@ -1223,14 +1232,16 @@ function decideChoice(dataDir, { o, sprintId }) {
   const line = source === "owner"
     ? `DECIDED: ${text} (owner, ${sprint} review finding ${ids.join(", ")}: "${answer.slice(0, 300)}")`
     : `DECIDED (build, ${source === "none" ? "no decider could settle it" : source}${provisional ? ", provisional: the owner's to change at the review" : ""}, ${sprint}, ${ids.join(", ")}): ${text}`;
+  // A rule the code does not follow yet says so where every reviewer reads it, or the next round reports the code against it.
+  const lineOut = differs && !makeDefect ? `${line} (not built yet: new work, not a defect of this story)` : line;
   if (picked.some((p) => p.replaces)) supersedeDecision(dataDir, story, picked.filter((p) => p.replaces).map((p) => p.id));
-  if (!appendDecision(dataDir, story, line)) fail(3, `${story} has no story file to write the decision into`);
+  if (!appendDecision(dataDir, story, lineOut)) fail(3, `${story} has no story file to write the decision into`);
   const at = new Date().toISOString();
   for (const p of picked) {
     const list = [...(p.r.findings_list ?? [])];
-    list[p.i] = { ...list[p.i], finding_class: makeDefect ? "defect" : "choice", decided: { text, source, at, ...(provisional ? { provisional: true } : {}), ...(makeDefect ? { change: true } : {}), ...(differs ? { code_differs: true } : {}), ...(answer ? { answer: answer.slice(0, 500) } : {}) } };
+    list[p.i] = { ...list[p.i], finding_class: p.makeDefect ? "defect" : "choice", decided: { text, source, at, ...(provisional ? { provisional: true } : {}), ...(p.makeDefect ? { change: true } : {}), ...(p.differs ? { code_differs: true } : {}), ...(answer ? { answer: answer.slice(0, 500) } : {}) } };
     p.r.findings_list = list;
-    if (makeDefect) { p.r.defects = (Number(p.r.defects) || 0) + 1; p.r.choices = Math.max(0, (Number(p.r.choices) || 0) - 1); if (p.r.choice_flip) delete p.r.choice_flip; }
+    if (p.makeDefect) { p.r.defects = (Number(p.r.defects) || 0) + 1; p.r.choices = Math.max(0, (Number(p.r.choices) || 0) - 1); if (p.r.choice_flip) delete p.r.choice_flip; }
   }
   // The round that held nothing but choices (and criteria) reads as the approve it would have been, once the last is decided as built.
   const last = rounds[rounds.length - 1];
@@ -1257,18 +1268,18 @@ function decideChoice(dataDir, { o, sprintId }) {
   ledger.stories[story] = { ...ledger.stories[story], rounds };
   atomicWrite(ledgerPath(dataDir), JSON.stringify(ledger, null, 2) + "\n");
   try {
-    logEvent(dataDir, "story_decided", { story, sprint, findings: ids, source, text: text.slice(0, 500), ...(provisional ? { provisional: true } : {}), ...(makeDefect ? { change: true } : {}), ...(differs ? { code_differs: true } : {}), ...(answer ? { answer: answer.slice(0, 300) } : {}) });
+    logEvent(dataDir, "story_decided", { story, sprint, findings: ids, source, text: text.slice(0, 500), ...(provisional ? { provisional: true } : {}), ...(makeDefect ? { change: true, ...(differs ? { changed: defectIds } : {}) } : {}), ...(differs ? { code_differs: true, ...(makeDefect ? { differs: differIds } : {}) } : {}), ...(answer ? { answer: answer.slice(0, 300) } : {}) });
     // The quick decision logged its own decision when it ran: one line per choice under "Decisions made for you".
     if (o.source !== "quick") logEvent(dataDir, "execute_decision", { sprint, stage: "story_review", subject: story, source: source === "story" ? "rule" : source === "none" ? "parked" : source, decision: `${story}: ${provisional ? "kept as built, yours to change: " : ""}${text}`.slice(0, 500), rationale: `review finding ${ids.join(", ")}: a choice the story did not make${makeDefect ? "; the code changes to follow it" : differs ? "; the code does not do this yet: the change is new work" : "; the code already does this"}` });
     if (flipped) logEvent(dataDir, "story_reviewed", { story, sprint, verdict: "approve", spec: last.spec ?? "", gaps: last.gaps ?? "", code: last.code ?? "", code_findings: last.code_findings ?? "", design: last.design ?? "", design_findings: last.design_findings ?? "", head: last.head ?? "", round: last.round, coverage: last.coverage, unread: (last.unread ?? []).length, findings: last.findings ?? "", ...(last.not_reproduced?.length ? { not_reproduced: last.not_reproduced } : {}), ...(last.confirm_head !== undefined && last.confirm_head !== "" ? { confirm_head: last.confirm_head, confirm_waits: idsOf(last.confirm_waits), confirm_note: last.confirm_note ?? "", ...(last.confirm_unknown ? { confirm_unknown: true } : {}) } : {}), findings_file: last.findings_file ?? "", defects: 0, tidy: 0, ...(last.criteria ? { criteria: last.criteria } : {}), choices: last.choices ?? 0, choices_decided: true, ...(last.open_steps?.length ? { open_steps: last.open_steps } : {}) });
   } catch { /* best-effort */ }
   process.stdout.write(`${story}: ${ids.join(", ")} decided${provisional ? " (provisional: kept as built, the owner's to change at the review)" : ""}; written into the story's Decision Log\n`);
-  if (differs) process.stdout.write(`${story}: the code does not do this yet, and ${picked.some((p) => p.replaces) ? "a decided line" : "a settled story"} is not reopened: file the change as new work (a task or a bug story through /ship-discuss). The review lists it as not done.\n`);
-  if (makeDefect) process.stdout.write(`${story}: the code must change to follow it: ${ids.join(", ")} ${ids.length === 1 ? "is" : "are"} now a defect that carries the rule (\`shipyard-data story-review fixes ${story} --round ${picked[0].r.round} --probe "<cmd>" --out <file>\`, then \`sprint fix-step add --input <file>\` and \`story-review disposition ${story} --via patch_steps\`)\n`);
+  if (differs) process.stdout.write(`${story}: ${differIds.join(", ")}: the code does not do this yet, and ${settledNow ? "a settled story" : "a round that already reads as approve"} is not reopened: file the change as new work (a task or a bug story through /ship-discuss). The review lists it as not done.\n`);
+  if (makeDefect) process.stdout.write(`${story}: the code must change to follow it: ${defectIds.join(", ")} ${defectIds.length === 1 ? "is" : "are"} now a defect that carries the rule (\`shipyard-data story-review fixes ${story} --round ${picked[0].r.round} --probe "<cmd>" --out <file>\`, then \`sprint fix-step add --input <file>\` and \`story-review disposition ${story} --via patch_steps\`)\n`);
   const left = openChoices(story, rounds);
   if (left.length) process.stdout.write(`${story}: still open: ${left.map((c) => c.id).join(", ")}\n`);
   else if (flipped) { const after2 = storySettled(readSprintEvents(dataDir, sprintId), story, sprintId); process.stdout.write(`${story}: round ${last.round} held nothing to fix: it reads as approve${after2.settled ? "; settled" : after2.waits ? `; still waits: ${after2.waits}` : ""}\n`); }
-  else if (why) process.stdout.write(`${story}: round ${last.round} stays changes: ${why}\n`);
+  else if (why) process.stdout.write(`${story}: round ${last.round} stays changes: ${why}. Nothing in it is left to fix: record the round again with every reviewer's saved return (\`story-review record ${story} … --returns\`); do not send it to fix steps.\n`);
 }
 
 /** One finding as a line of a fix step; a classed one is fixed everywhere in the story's files. */

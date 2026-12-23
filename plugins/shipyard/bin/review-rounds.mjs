@@ -250,7 +250,7 @@ export function isChoiceFinding(f, { perspective = null } = {}) {
   if (TEST_CANNOT_FAIL_CLASS.test(String(f.class ?? ""))) return false;
   return true;
 }
-const ABOUT_A_TEST = /\b(?:tests?|assert\w*|checks?|specs?|mocks?|stubs?|mutants?|mutation|vacuous|tautolog\w*)\b/i;
+const ABOUT_A_TEST = /\b(?:tests?|assert\w*|mocks?|stubs?|mutants?|mutation|vacuous|tautolog\w*)\b/i;
 const CHOICE_NEVER_CONCERNS = new Set(["tests", "test", "missing", "security", "mutation", "done", "accessibility"]);
 
 /** True for a finding that needs a fix: not tidy, not a criterion to discuss, not a choice still to decide. One rule for every counter. */

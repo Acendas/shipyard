@@ -6052,7 +6052,13 @@
   {
     "name": "park_needs_the_last_rung",
     "type": "contains",
-    "pattern": "while the last rung is not on record since the build's last logged decision for that subject",
+    "pattern": "while the last rung is not on record for that subject",
     "why": "parking was a way around the ladder: no quick decision and no consult before two stops"
+  },
+  {
+    "name": "consult_that_says_park_is_logged_parked",
+    "type": "contains",
+    "pattern": "When the consult itself says to park, log that line as `source=parked`",
+    "why": "a sure consult that said park was logged source=consult and the park was then refused"
   }
 ]

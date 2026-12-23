@@ -81,6 +81,7 @@ import { readyOwed, readySettled } from "./build-gate.mjs";
 import { noteIsolation, runOwnIsolation } from "./readiness-check.mjs";
 import { milestoneSkips } from "./milestone.mjs";
 import { reviewRoundsNote } from "./story-review.mjs";
+import { roundFindings } from "./review-rounds.mjs";
 
 /** Edges of the sprint end that only milestone mode may take (4.1, review after green). */
 const MILESTONE_ONLY_EDGES = new Set([
@@ -1315,6 +1316,16 @@ const PARK_RULE_REASONS = new Set(["milestone_red", "milestone_build_red", "mile
  * counts. Read over the sprint's own events, never a fixed tail. Returns the text to refuse
  * with, or null.
  */
+/** Ids of the running sprint's review findings whose class is `choice` (decided or not). Unreadable ledger: none. */
+function reviewChoiceIds(dataDir) {
+  const out = new Set();
+  try {
+    const ledger = JSON.parse(readFileSync(join(dataDir, "sprints", "current", ".story-reviews.json"), "utf8"));
+    for (const [story, entry] of Object.entries(ledger?.stories ?? {})) for (const r of (Array.isArray(entry?.rounds) ? entry.rounds : [])) for (const f of roundFindings(story, r)) if (f.finding_class === "choice") out.add(f.id);
+  } catch { /* none */ }
+  return out;
+}
+
 export function parkNeedsLadder(dataDir, pipeline, prior, reason, events = null, subject = "") {
   if (pipeline !== "ship-execute" || !prior) return null;
   const status = String(prior.fm?.status ?? "");
@@ -1341,29 +1352,45 @@ export function parkNeedsLadder(dataDir, pipeline, prior, reason, events = null,
   events.slice(start + 1).forEach((e, i) => {
     const t = String(e?.type ?? "");
     if (/^pipeline_tick_/.test(t) && exec(e)) lastTick = i;
-    else if (t === "pipeline_terminal" && exec(e)) st.clear(); // a park that was taken used what allowed it
+    else if (t === "pipeline_terminal" && exec(e)) {
+      // A park that was taken used what allowed it, and only that: the consult about another step is still that step's.
+      const outcome = String(e.outcome ?? "");
+      if (outcome === "noop") return;
+      if (outcome !== "escalated") { st.clear(); return; }
+      const parked = list(e.subject);
+      if (parked.length) { for (const s of parked) if (st.has(s)) close(st.get(s)); }
+      else for (const g of st.values()) close(g);
+    }
     else if (t === "escalation_consult_dispatched") for (const s of subjects(e)) { const g = of(s); g.inFlight = true; g.ever = true; }
     else if (t === "escalation_consult_returned") { for (const s of subjects(e)) { const g = of(s); if (g.inFlight) { g.inFlight = false; g.open = true; g.sure = String(e.confidence ?? "").trim().toLowerCase() !== "low"; g.at = i; } } }
     else if (t === "escalation_consult_failed") { for (const s of subjects(e)) { const g = of(s); if (g.ever || g.quick?.decided) { g.inFlight = false; g.open = true; g.sure = false; g.at = i; } } }
     else if (t === "quick_decision") for (const s of subjects(e)) of(s).quick = { decided: yes(e.decided), choice: String(e.choice ?? ""), at: i };
-    else if (t === "story_decided") { for (const s of [...list(e.findings), ...list(e.story)]) if (st.has(s)) close(st.get(s)); }
+    else if (t === "story_decided") { for (const s of list(e.findings)) if (st.has(s)) close(st.get(s)); }
     else if (t === "execute_decision") {
       const src = String(e.source ?? "");
       if (src === "parked") return;
+      // The review's own lines (a decided choice, a disposition) are about a finding, never about the story's or a step's consult.
+      if (/^story_review/.test(String(e.stage ?? ""))) return;
+      // "The consult said to park" is the park's own record, whatever source word it was logged with.
+      if (src === "consult" && /^\s*(?:park\b|parked\b|escalate\b)/i.test(String(e.decision ?? ""))) return;
       const mine = subjects(e).filter((s) => st.has(s)).map((s) => st.get(s));
       // A consult's decision logged with no subject the consult had: it is the latest sure consult's.
       if (!mine.length && src === "consult") { const g = [...st.values()].filter((x) => x.open && x.sure).sort((a, b) => b.at - a.at)[0]; if (g) mine.push(g); }
       for (const g of mine) {
         if (src === "quick" && g.quick?.decided) continue; // the quick decision's own record
-        if (src === "consult" && g.open && !g.sure) continue; // a low consult's own record: the park it allows is still owed
+        if (g.open && !g.sure) continue; // a low consult settled nothing: no later line about the subject (its own record, a disposition) takes away the park it allows
         close(g);
       }
     }
   });
-  const named = String(subject ?? "").trim();
-  // A choice a review found is never parked, so the consult about one (subject = a finding id) opens no park.
-  const isFinding = (s) => /^[A-Za-z]+\d+-r\d+-\d+$/.test(s);
-  const mineNow = [...st.entries()].filter(([s]) => !isFinding(s) && (!named || s === named)).map(([, g]) => g);
+  const namedList = list(subject);
+  const named = namedList.join(",");
+  // A choice a review found is never parked, so the consult about one opens no park. A defect finding is parked like a step.
+  const choiceIds = reviewChoiceIds(dataDir);
+  const isChoice = (s) => choiceIds.has(s);
+  const namedChoices = namedList.filter(isChoice);
+  if (namedChoices.length) return `cursor escalate: ${namedChoices.join(", ")} ${namedChoices.length === 1 ? "is a choice" : "are choices"} the story does not make, and a choice is never parked: record it with \`shipyard-data story-review decide\` (\`--provisional\` keeps what is built and shows it to the owner at the review). Nothing was changed.`;
+  const mineNow = [...st.entries()].filter(([s]) => !isChoice(s) && (!namedList.length || namedList.includes(s))).map(([, g]) => g);
   const fresh = (at) => named || at > lastTick;
   if (mineNow.some((g) => g.open && fresh(g.at))) return null;
   let esc = { enabled: true, cap: 6 }, quickOn = true;
@@ -1428,6 +1455,7 @@ export function cursorEscalate(dataDir, pipelineArg, rest, { now = new Date() } 
     sprint: sprintIdOf(merged, prior),
     outcome: "escalated",
     reason,
+    ...(fields.subject ? { subject: fields.subject } : {}),
   });
   try {
     writeProgress(dataDir);

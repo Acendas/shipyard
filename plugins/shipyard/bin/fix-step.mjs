@@ -511,7 +511,10 @@ export function undecidedChoices(dataDir, fixes) {
     const rounds = Array.isArray(ledger?.stories?.[f.story]?.rounds) ? ledger.stories[f.story].rounds : [];
     const all = rounds.flatMap((r) => roundFindings(f.story, r));
     const closed = list(f.finding).filter((id) => all.some((x) => x.id === id && x.finding_class === "choice" && x.decided));
-    if (closed.length) problems.push(`fix "${f.title}": ${closed.join(", ")} ${closed.length === 1 ? "was" : "were"} decided as built, so there is nothing to fix${all.some((x) => closed.includes(x.id) && x.decided?.provisional) ? " (a provisional line changes only on the owner's word: `story-review decide … --source owner --answer \"…\" --change`)" : ""}`);
+    const newWork = closed.filter((id) => all.some((x) => x.id === id && x.decided?.code_differs));
+    if (newWork.length) problems.push(`fix "${f.title}": ${newWork.join(", ")} ${newWork.length === 1 ? "is" : "are"} decided, and the change is new work, not a fix of this review: file it as a task or a bug story through /ship-discuss`);
+    const asBuilt = closed.filter((id) => !newWork.includes(id));
+    if (asBuilt.length) problems.push(`fix "${f.title}": ${asBuilt.join(", ")} ${asBuilt.length === 1 ? "was" : "were"} decided as built, so there is nothing to fix${all.some((x) => closed.includes(x.id) && x.decided?.provisional) ? " (a provisional line changes only on the owner's word: `story-review decide … --source owner --answer \"…\" --change`)" : ""}`);
     const open = list(f.finding).filter((id) => all.some((x) => x.id === id && x.finding_class === "choice" && !x.decided));
     if (open.length) problems.push(`fix "${f.title}": ${open.join(", ")} ${open.length === 1 ? "is a choice" : "are choices"} the story does not make, so there is nothing to fix yet. Decide ${open.length === 1 ? "it" : "each"} once (\`shipyard-data story-review decide ${f.story} --finding <id> --text "<the rule>" --source <story|quick|consult|owner>\`; add --change when the code must change), then add the step`);
   }

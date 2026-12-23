@@ -474,7 +474,7 @@ export function decide(dataDir, hookInput) {
       "(1) rule: a defect found in the sprint is fixed in the sprint as a patch step (only severity: low may go to the backlog); " +
       "(2) a bounded call (the options are written down): one quick light-tier decision (shipyard-data decide --question ... --option A=... --option B=... --story <S###>; it reads the story itself); " +
       "(3) one think-tier consult (escalating-to-thinker); " +
-      "(4) park it: shipyard-data cursor escalate execute reason=<code>. " +
+      "(4) park it: shipyard-data cursor escalate execute reason=<code> subject=<id>. " +
       "Log the outcome: shipyard-data events emit execute_decision stage=<stage> subject=<id> source=rule|quick|consult|parked decision=\"...\" rationale=\"...\". " +
       "The story's own words (criteria, DECIDED lines) outrank a plan row: when they answer it, that is the decision. " +
       "A build that pauses itself to ask is held the same way until the consult came back with low confidence; every pause is reported at the sprint review as a planning gap.",

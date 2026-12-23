@@ -140,6 +140,8 @@ test("park gate, by event log: the record is per subject; rule stops are free by
     const failed = (s) => ({ type: "escalation_consult_failed", subject: s, reason: "recommendation_failed" });
     const dec = (source, subject) => ({ type: "execute_decision", source, subject });
     const gate = (reason, evs, subject = "") => parkNeedsLadder(p.dataDir, "ship-execute", prior, reason, [tick, ...evs], subject);
+    mkdirSync(join(p.dataDir, "sprints", "current"), { recursive: true });
+    writeFileSync(join(p.dataDir, "sprints", "current", ".story-reviews.json"), JSON.stringify({ stories: { S001: { rounds: [{ round: 1, at: new Date().toISOString(), findings_list: [{ summary: "where reading resumes", kind: "choice", finding_class: "choice" }, { summary: "off by one", kind: "defect", finding_class: "defect" }] }] } } }));
     for (const r of ["milestone_red", "milestone_build_red", "milestone_unmapped", "tree_unreadable", "user_flow_probe_missing", "user_flow_probe_failed", "risk_cap_reached", "hard_ceiling_stage_sprint_full_tests"]) assert.equal(gate(r, [dec("rule", "x")]), null, r);
     for (const r of ["stale_question_for_owner", "presumed_dead_builder", "milestone_red_owner_choice", "hard_ceiling_stage_wave_1_build", "session_budget"]) assert.ok(gate(r, []), r);
     // the documented ways through
@@ -160,6 +162,23 @@ test("park gate, by event log: the record is per subject; rule stops are free by
     assert.equal(gate("blocked_step", [D("P1"), back("P1", "low"), next], "P1"), null, "named, it does");
     assert.ok(gate("blocked_step", [D("P1"), back("P1", "low")], "P2"), "another subject's consult");
     assert.ok(gate("blocked_step", [D("P1"), back("P1", "low"), { type: "pipeline_terminal", pipeline: "ship-execute", outcome: "escalated" }]), "a park that was taken used it");
+    // third review: a finding id is parked like a step unless it is a choice; a choice is refused with its own way out
+    assert.equal(gate("fix_blocked", [D("S001-r1-2"), back("S001-r1-2", "low")], "S001-r1-2"), null, "a defect finding with a low consult");
+    assert.match(gate("owner_choice", [D("S001-r1-1"), back("S001-r1-1", "low")], "S001-r1-1"), /a choice is never parked: record it with `shipyard-data story-review decide`/);
+    assert.doesNotMatch(gate("owner_choice", [D("S001-r1-1"), back("S001-r1-1", "low")], "S001-r1-1"), /this park is accepted/);
+    // deciding a choice uses up the choice's consult only
+    const decided = { type: "story_decided", story: "S001", findings: ["S001-r1-1"] }, own = { type: "execute_decision", stage: "story_review", source: "consult", subject: "S001" };
+    assert.equal(gate("blocked_story", [D("S001"), back("S001", "low"), decided, own], "S001"), null, "the story's own low consult survives a decided choice");
+    assert.equal(gate("blocked_step", [D("P5"), back("P5", "high"), D("S001-r1-1"), back("S001-r1-1", "high"), decided, own, failed("P5")], "P5"), null, "and so does another step's");
+    assert.equal(gate("blocked_step", [D("P1"), back("P1", "high"), { type: "execute_decision", source: "consult", subject: "P1", decision: "park P1: the fixture cannot be built here" }], "P1"), null, "the consult said to park");
+    assert.equal(gate("blocked_story", [D("S001"), back("S001", "low"), { type: "execute_decision", stage: "wave_2_boundary", source: "rule", subject: "S001", decision: "2 findings → patch step P009" }], "S001"), null, "a disposition line about the story does not take a low consult's park");
+    // a park clears what it used, nothing else; a no-op clears nothing
+    const term = (outcome, subject) => ({ type: "pipeline_terminal", pipeline: "ship-execute", outcome, ...(subject ? { subject } : {}) });
+    assert.equal(gate("blocked_step", [D("P1"), back("P1", "low"), term("noop")], "P1"), null, "a no-op tick");
+    assert.equal(gate("blocked_step", [D("P1"), back("P1", "low"), term("escalated", "P2")], "P1"), null, "another step was parked");
+    assert.ok(gate("blocked_step", [D("P1"), back("P1", "low"), term("escalated", "P1")], "P1"), "its own park used it");
+    assert.equal(gate("blocked_step", [D("P1"), term("escalated"), back("P1", "low")], "P1"), null, "a consult still out when something else was parked");
+    assert.equal(gate("blocked_step", [D("P1,P2"), back("P1,P2", "low")], "P1,P2"), null, "a park of two steps the consult named");
     const q = { type: "quick_decision", subject: "P1", decided: true, choice: "A" };
     assert.match(gate("blocked_step", [q, dec("quick", "P1")]), /already chose "A": apply it/);
     assert.equal(gate("blocked_step", [q, dec("quick", "P1"), failed("P1")]), null);

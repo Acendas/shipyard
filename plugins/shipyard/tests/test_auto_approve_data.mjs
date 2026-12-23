@@ -9,7 +9,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, mkdirSync, symlinkSync, existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { run as runHook } from "../bin/hooks/auto-approve-data.mjs";
 
@@ -796,4 +797,20 @@ test("cli-owned deny: the shared .ports.json beside projects/ is DENIED", async 
     const { stdout } = await runWithEnv({ tool_name: "Write", tool_input: { file_path: join(root, ".ports.json"), content: "{}" } }, { SHIPYARD_DATA: sd });
     assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "deny");
   });
+});
+
+test("a Shipyard helper's write into the plugin's own folder is DENIED; the session's own and another agent's are left alone", async () => {
+  const root = mkdtempSync(join(tmpdir(), "sy-own-"));
+  try {
+    const sd = join(root, "projects", "abc123"); mkdirSync(sd, { recursive: true });
+    const own = join(dirname(dirname(fileURLToPath(import.meta.url))), "skills", "tdd-cycle", "references", "test-economy.md");
+    const call = (extra) => runWithEnv({ tool_name: "Write", tool_input: { file_path: own, content: "placeholder\n" }, ...extra }, { SHIPYARD_DATA: sd });
+    const helper = await call({ agent_id: "a1", agent_type: "shipyard:shipyard-unit-writer" });
+    const out = JSON.parse(helper.stdout).hookSpecificOutput;
+    assert.equal(out.permissionDecision, "deny");
+    assert.doesNotMatch(out.permissionDecisionReason, /shipyard-data|`|--/, "the line the person sees holds no steps");
+    assert.match(out.additionalContext, /inside the project folder/);
+    assert.equal((await call({})).stdout.trim(), "", "the session itself: not this rule's business");
+    assert.equal((await call({ agent_id: "a2", agent_type: "general-purpose" })).stdout.trim(), "", "another agent: left to the platform");
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
