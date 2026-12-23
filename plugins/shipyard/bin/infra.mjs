@@ -53,6 +53,21 @@ function blockScalar(config, block, key) {
   return "";
 }
 
+/** `key:` with nothing after it and `- item` lines under it: a YAML list where one command line is expected. */
+export function writtenAsList(config, block, key) {
+  const lines = String(config ?? "").split(/\r?\n/);
+  const start = lines.findIndex((l) => new RegExp(`^${block}:\\s*$`).test(l));
+  if (start === -1) return false;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^\S/.test(lines[i])) break;
+    const m = lines[i].match(new RegExp(`^(\\s+)${key}:\\s*(#.*)?$`));
+    if (!m) continue;
+    const next = lines.slice(i + 1).find((l) => l.trim() && !l.trim().startsWith("#")) ?? "";
+    return new RegExp(`^\\s{${m[1].length},}-\\s+\\S`).test(next);
+  }
+  return false;
+}
+
 function projectFolder(dataDir, projectDir) {
   const root = readIf(join(dataDir, ".project-root")).trim();
   if (!root) return { root: "", folder: "" };
@@ -160,6 +175,7 @@ export function infraReport(dataDir, { projectDir = null } = {}) {
   const items = [];
 
   if (unit) items.push(setItem(dataDir, "test-command", "A command that runs the tests", unit));
+  else if (writtenAsList(config, "test_commands", "unit")) items.push({ id: "test-command", title: "A command that runs the tests", state: "missing", detail: "`test_commands.unit` is written as a list, and a list is read as nothing: write it as one line, the commands joined by ` && `" });
   else if (stack.unit) items.push({ id: "test-command", title: "A command that runs the tests", state: "missing", detail: `none set; this project's own files point at \`${stack.unit}\``, fix: { type: "config", key: "test-commands-unit", value: stack.unit } });
   else items.push({ id: "test-command", title: "A command that runs the tests", state: "missing", detail: "none set and none found in the project; set it with `shipyard-data config set test-commands-unit \"<command>\"`" });
 

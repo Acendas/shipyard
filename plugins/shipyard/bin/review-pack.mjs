@@ -234,7 +234,7 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
       status: String(sfm.status ?? ""),
       points: num(sfm.story_points),
       type: String(sfm.type ?? ""),
-      scenarios: text ? new Set(text.match(/@AC-\d+/g) || []).size : 0, // a tag named again in a table or a note is the same criterion
+      scenarios: criteriaCount(text),
       ui: /^ui:\s*true\b/m.test(text ?? ""),
       design: (() => { const d = readDesign(text ?? ""); return !d ? null : d.waived && !d.hash ? "waived" : d.version ? `v${d.version}` : null; })(),
       review: reviewed ? { verdict: reviewed.verdict ?? "", spec: reviewed.spec ?? "", gaps: num(reviewed.gaps), code: reviewed.code ?? "", code_findings: num(reviewed.code_findings), design: reviewed.design ?? "", design_findings: num(reviewed.design_findings), disposition: dispo ? dispo.via : null } : null,
@@ -461,6 +461,21 @@ function sprintCounts(dataDir) {
   try { const u = unledgeredCommits(dataDir); if (u?.warn) outside = u.line; } catch { outside = ""; }
   try { const n = planNumbers(dataDir); if (n && !n.error) numbers = `${n.waves} waves, ${n.steps.total} steps (${n.steps.planned} planned + ${n.steps.fix} fix), ${n.points.total} points`; } catch { numbers = null; }
   return { budget, outside, numbers };
+}
+
+/**
+ * A story's criteria: the `@AC-<n>` ids on tag lines (a line that starts with `@`), each once. A tag named in
+ * a table or in a note ("replaces @AC-9 of S003") is a mention, not a criterion. A story that tags its
+ * criteria some other way (no tag line at all) is counted by its distinct ids, as before.
+ */
+export function criteriaCount(text) {
+  if (!text) return 0;
+  const onTagLines = new Set();
+  for (const line of String(text).split(/\r?\n/)) {
+    if (!line.trim().startsWith("@")) continue;
+    for (const m of line.matchAll(/@AC-(\d+)\b/g)) onTagLines.add(m[1]);
+  }
+  return onTagLines.size || new Set(String(text).match(/@AC-\d+/g) || []).size;
 }
 
 /** The counts on the line are each story's last round; when a story was reviewed more than once the line says so, with how often findings were reported over those rounds. "" for an older pack. */

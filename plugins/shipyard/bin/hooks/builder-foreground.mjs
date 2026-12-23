@@ -491,8 +491,30 @@ const rmWords = (seg) => {
   }
   return out;
 };
+/** The body of each here-document handed to a shell (`bash <<EOF … EOF`): those lines run as commands. */
+function shellHeredocBodies(command) {
+  const out = [];
+  const lines = String(command ?? "").split(/\r?\n/);
+  for (let k = 0; k < lines.length; k++) {
+    const m = lines[k].match(/(?:^|[;&|(]\s*|\s)(?:\S*\/)?(?:ba|z|da|k)?sh\b[^\n]*?<<-?\s*(["']?)([A-Za-z_][A-Za-z0-9_]*)\1/);
+    if (!m) continue;
+    const body = [];
+    let j = k + 1;
+    for (; j < lines.length && lines[j].trim() !== m[2]; j++) body.push(lines[j]);
+    if (body.length) out.push(body.join("\n"));
+    k = j;
+  }
+  return out;
+}
 export function removesByVariable(command, depth = 0) {
-  for (const seg of segments(String(command ?? ""))) {
+  if (depth < MAX_DEPTH && String(command ?? "").includes("<<")) {
+    for (const body of shellHeredocBodies(command)) if (removesByVariable(body, depth + 1)) return true;
+  }
+  for (const seg0 of segments(String(command ?? ""))) {
+    // `do env rm -rf $d`: the loop word comes off first, or the launcher behind it hides the rm
+    let lead = 0;
+    while (lead < seg0.length && LEADING.has(String(seg0[lead]))) lead++;
+    const seg = lead ? seg0.slice(lead) : seg0;
     const w = commandWords(seg);
     if (w.splitString != null) { if (depth < MAX_DEPTH && removesByVariable(w.splitString, depth + 1)) return true; continue; }
     let i = 0;
@@ -510,7 +532,8 @@ export function removesByVariable(command, depth = 0) {
     const at = plain.findIndex((t) => baseName(t) === "rm");
     const rest = at === -1 ? [] : plain.slice(at + 1);
     if (!rest.some((a) => a === "--recursive" || /^-[A-Za-z]*[rR][A-Za-z]*$/.test(a))) continue;
-    const paths = rest.filter((a) => !a.startsWith("-"));
+    const dd = rest.indexOf("--"); // after `--` every word is a path, a leading dash included
+    const paths = dd === -1 ? rest.filter((a) => !a.startsWith("-")) : [...rest.slice(0, dd).filter((a) => !a.startsWith("-")), ...rest.slice(dd + 1)];
     // no path left in the command's own words: it came from a command substitution (`rm -rf $(…)/x`), which
     // the reader cuts out as a command of its own. The platform asks the person for that too.
     if (!paths.length) { if (w.fromStdin) continue; return true; } // `… | xargs rm -rf`: the paths come from the pipe

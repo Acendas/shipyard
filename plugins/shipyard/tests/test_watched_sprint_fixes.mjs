@@ -74,6 +74,26 @@ test("a named proof of another command stays stale in verify check; a later red 
     recordVerification(h.dataDir, { key: "test_commands.unit", command: "npm test", exitCode: 1, capturePath: h.capturePath });
     assert.equal(fullSuiteFreshness(h.dataDir).fresh, false, "a later red under the tier's own name");
   } finally { h.cleanup(); }
+  // read from the same sub-folder (a kept `cd sub`): the ledger's other entries say the project is wider
+  const k = ledgerFixture('test_commands:\n  unit: "npm test"\n');
+  const was = process.cwd();
+  try {
+    mkdirSync(join(k.repo, "sub")); writeFileSync(join(k.repo, "sub", "x.txt"), "x\n"); k.commit("sub");
+    recordVerification(k.dataDir, { key: "wave_1_build", command: "npm run build", exitCode: 0, capturePath: k.capturePath, projectDir: k.repo });
+    process.chdir(join(k.repo, "sub"));
+    assert.equal(recordVerification(k.dataDir, { key: "in-sub", command: "npm test", exitCode: 0, capturePath: k.capturePath }).ok, true);
+    writeFileSync(join(k.repo, "a.txt"), "changed outside sub\n"); k.commit("outside");
+    assert.equal(fullSuiteFreshness(k.dataDir).fresh, false, "taken from inside the project: covers only that part");
+  } finally { process.chdir(was); k.cleanup(); }
+  // a project that IS a sub-folder (a monorepo): every entry has its scope, and its tiers stand for its suite
+  const mono = ledgerFixture('test_commands:\n  unit: "npm test"\n');
+  try {
+    mkdirSync(join(mono.repo, "app")); writeFileSync(join(mono.repo, "app", "x.txt"), "x\n"); mono.commit("app");
+    process.chdir(join(mono.repo, "app"));
+    recordVerification(mono.dataDir, { key: "wave_1_build", command: "npm run build", exitCode: 0, capturePath: mono.capturePath });
+    recordVerification(mono.dataDir, { key: "wave_1_tests", command: "npm test", exitCode: 0, capturePath: mono.capturePath });
+    assert.equal(fullSuiteFreshness(mono.dataDir).via, "tiers");
+  } finally { process.chdir(was); mono.cleanup(); }
   const s = ledgerFixture('test_commands:\n  unit: "npm test"\n');
   try {
     mkdirSync(join(s.repo, "sub")); writeFileSync(join(s.repo, "sub", "x.txt"), "x\n"); s.commit("sub");
@@ -151,10 +171,10 @@ test("with no test tier configured nothing stands in for the suite's own proof, 
 
 test("a builder's recursive rm through a bare variable is refused with the way to write it; a guarded or written-out path passes", () => {
   for (const c of ["for m in x y; do rm -rf $S/$m; mkdir -p $S/$m; done", 'rm -rf "$TMP/work"', 'sh -c "rm -r $D"', "cd x && rm -fr build/$n", "rm --recursive $OUT",
-    "rm -rf $(cat f)/x", "rm -rf `cat f`/x", "if rm -rf $X; then echo gone; fi", "while rm -rf $X; do :; done", 'eval "rm -rf $X"', "OUT=1 rm -r $OUT"]) assert.equal(removesByVariable(c), true, c);
+    "rm -rf $(cat f)/x", "for d in a b; do env rm -rf $d; done", "if x; then nice rm -rf $X; fi", "bash <<EOF\nrm -rf $OUT/x\nEOF", "sh -s <<'END'\ncd w\nrm -rf $T\nEND", "rm -rf -- $X", "rm -rf `cat f`/x", "if rm -rf $X; then echo gone; fi", "while rm -rf $X; do :; done", 'eval "rm -rf $X"', "OUT=1 rm -r $OUT"]) assert.equal(removesByVariable(c), true, c);
   for (const c of ['rm -rf "${S:?}"/"${m:?}"', "rm -rf /tmp/abc/work", "rm $F", 'echo "rm -rf $X"', 'git commit -m "rm -rf $X gone"', "rm -f $F.tmp", "",
     'rm -rf dist > "$LOG" 2>&1', "rm -rf build 2>$ERR", "rm -rf build # clear $OUT first",
-    "find . -name __pycache__ | xargs rm -rf", "git ls-files -o | xargs rm -rf --", "rm -rf node_modules dist", "rm -rf -- build", "find . -name x -exec rm -rf {} +", "git rm -r --cached dir"]) assert.equal(removesByVariable(c), false, c);
+    "rm -rf -- -dashdir", "cat <<EOF > notes.txt\nrm -rf $X is refused\nEOF", "bash <<EOF\nrm -rf build\nEOF", "find . -name __pycache__ | xargs rm -rf", "git ls-files -o | xargs rm -rf --", "rm -rf node_modules dist", "rm -rf -- build", "find . -name x -exec rm -rf {} +", "git rm -r --cached dir"]) assert.equal(removesByVariable(c), false, c);
   const builder = { tool_name: "Bash", agent_type: "shipyard:shipyard-disciplined-builder", tool_input: { command: "rm -rf $S/x" } };
   const v = decide(builder);
   assert.equal(v.reason, BUILDER_RM); assert.equal(v.context, BUILDER_RM_HOW); assert.equal(v.event, "builder_rm_by_variable_refused");

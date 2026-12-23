@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildReviewPack, renderReviewPack, renderReviewDocument, checkReviewDocument, REVIEW_SECTIONS } from "../bin/review-pack.mjs";
+import { buildReviewPack, renderReviewPack, renderReviewDocument, checkReviewDocument, REVIEW_SECTIONS, criteriaCount } from "../bin/review-pack.mjs";
 import { validateTransition } from "../bin/pipeline-stages.mjs";
 import { recordVerification } from "../bin/verify-ledger.mjs";
 
@@ -134,6 +134,12 @@ test("review-pack: outcome, evidence, quality, decisions, effort and not-done co
     assert.equal(JSON.parse(r.stdout).outcome.points_delivered, 5);
     assert.equal(cli(d, "review-pack", "--sprint", "sprint-999").status, 3);
   } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test("a criterion is a tag on a tag line; a tag named in a note or a table is a mention", () => {
+  assert.equal(criteriaCount("## Acceptance Criteria\n\n@AC-1 @e2e\nScenario: a\n\n@AC-2\nScenario: b\n\nNote: replaces @AC-9 of S003.\n\n| path | @AC-1 |\n"), 2);
+  assert.equal(criteriaCount("- @AC-1 one\n- @AC-2 two\n- see @AC-2\n"), 2, "no tag line at all: the distinct ids, as before");
+  assert.equal(criteriaCount(""), 0);
 });
 
 test("the review reads the suite as proven when every configured tier passed on this code (after 4.1.2)", () => {

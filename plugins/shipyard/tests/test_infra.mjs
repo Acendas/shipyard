@@ -90,6 +90,15 @@ test("a tool that already skips unchanged tests needs nothing; a fast suite does
   } finally { fast.cleanup(); }
 });
 
+test("a test command written as a list is said, with the way to write it", () => {
+  const p = project({ "package.json": "{}" });
+  try {
+    writeFileSync(join(p.d, "config.md"), '---\nconfig_version: 5\ntest_commands:\n  unit:\n    - npm run lint\n    - npm test\n  scoped: ""\n---\n');
+    const r = p.run("infra", "check");
+    assert.match(r.out, /written as a list, and a list is read as nothing: write it as one line/);
+  } finally { p.cleanup(); }
+});
+
 test("the test command itself names the tool when the project's files do not", () => {
   const p = project({ "README.md": "x\n" }, { unit: "python3 -m pytest tests/ -q" });
   try {

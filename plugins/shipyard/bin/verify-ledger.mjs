@@ -333,8 +333,15 @@ export function fullSuiteFreshness(dataDir, opts = {}) {
   const here = root ? projectScope(root) : "";
   const covers = (s) => s === "" || s === here || here.startsWith(s + sep);
   if (!proofs.every((p) => covers(typeof p.r.entry.scope === "string" ? p.r.entry.scope : ""))) return named;
-  // A red result recorded later under the suite's or the tier's own name is the last word on this code.
   const { ledger } = readLedgerSafe(dataDir);
+  // The reader's own folder is where the command was typed, and a kept `cd sub` makes both the run and
+  // this read happen in the sub-folder. The ledger says how wide the project is: a tier proof narrower
+  // than another entry of the same ledger was taken from inside the project, and covers only that part.
+  const scopeOf = (e) => (e && typeof e === "object" && typeof e.scope === "string" ? e.scope : "");
+  const widest = Object.values(ledger ?? {}).map(scopeOf).sort((a, b) => a.length - b.length)[0] ?? "";
+  const narrower = (s) => s !== widest && (widest === "" || s.startsWith(widest + sep));
+  if (proofs.some((p) => narrower(scopeOf(p.r.entry)))) return named;
+  // A red result recorded later under the suite's or the tier's own name is the last word on this code.
   const laterRed = (key, proof) => { const e = ledger?.[key]; return Boolean(e && typeof e === "object" && Number(e.exitCode) !== 0 && String(e.recordedAt ?? "") >= String(proof.recordedAt ?? "")); };
   if (proofs.some((p) => laterRed(FULL_SUITE_KEY, p.r.entry) || laterRed(`test_commands.${p.tier}`, p.r.entry))) return named;
   const oldest = proofs.map((p) => p.r.entry).sort((a, b) => String(a.recordedAt).localeCompare(String(b.recordedAt)))[0];
@@ -731,6 +738,11 @@ export function verifyCmd(dataDir, args) {
   if (sub === "check") {
     const ttlRaw = getFlag("--ttl-hours");
     const ttlHours = ttlRaw !== undefined ? parseFloat(ttlRaw) : undefined;
+    if (ttlRaw !== undefined && !(Number.isFinite(ttlHours) && ttlHours >= 0)) {
+      // not a number once compared as "older than NaN": never older, so a proof of any age read as fresh
+      process.stderr.write(`verify check: --ttl-hours takes a number of hours, 0 or more (got "${ttlRaw}")\n`);
+      process.exit(2);
+    }
     const result = checkVerification(dataDir, {
       key: getFlag("--key"),
       command: getFlag("--command"),
