@@ -23,7 +23,7 @@ const sweep = (story) => {
   if ((w.endings || []).length) lines.push(` Endings to check: ${w.endings.map((e) => `${e.step}: ${(e.endings || []).join(' ; ')}`).join(' | ')} (each needs code and a test).`)
   return lines.join('')
 }
-const SHAPE = ' Put every sweep file you opened in read, and each one you did not in not_read as "<path> (<reason>)". Report every finding, not a selection: findings as "<path>:<line> [kind:defect|tidy] [class:<slug>] <summary>".'
+const SHAPE = ' Put every sweep file you opened in read, and each one you did not in not_read as "<path> (<reason>)". Report every finding, not a selection: findings as "<path>:<line> [kind:defect|tidy|criterion] [class:<slug>] <summary>" (a criterion, one more case to prove on code with no defect, also carries [concern:tests]).'
 const base = (story) => `Scope: feature. Target IDs: [${story}]. Base ref: ${a.base_ref}. Head ref: ${a.head_ref}. Data dir: ${a.data_dir}.${sweep(story)}${SHAPE}`
 const testerBrief = (story, tests) => `Scope: feature. Perspective: tester. Target IDs: [${story}]. Base ref: ${a.base_ref}. Head ref: ${a.head_ref}. Data dir: ${a.data_dir}. Files to sweep: ${tests.join(', ')}. Read only these test files against the story's scenarios, with the checklist of your "Scope step" section. Run nothing: no build and no test.${SHAPE}`
 const opts = (o) => { if (a.model) o.model = a.model; if (a.effort) o.effort = a.effort; return o }

@@ -6005,5 +6005,18 @@
     "pattern": "every configured `test_commands` tier has its own fresh proof on this code",
     "target": "ref:pipeline-sprint-complete.md",
     "why": "Two sprints ran the suite again at review because the aggregate record was a sentence the session skipped."
+  },
+  {
+    "name": "criterion_finding_gets_no_fix_step",
+    "type": "contains",
+    "pattern": "is a criterion the story does not have, not a defect",
+    "why": "a review finding that asks for one more test on code that is right must not become a fix step and a new round"
+  },
+  {
+    "name": "criterion_class_in_wave_playbook",
+    "type": "contains",
+    "pattern": "story-review criteria",
+    "target": "ref:pipeline-wave.md",
+    "why": "the wave playbook names the verb that lists criteria findings"
   }
 ]

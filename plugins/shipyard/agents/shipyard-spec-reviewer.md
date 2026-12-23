@@ -46,8 +46,10 @@ For each acceptance criterion in scope:
    they actually test the AC, not a watered-down version.
 4. Classify the AC:
    - **MET** — implementation present, test asserts the right behavior.
-   - **PARTIAL** — implementation present but the test is weak (no edge case,
-     wrong assertion shape, or asserts on a stub).
+   - **PARTIAL** — implementation present but the test does not prove the
+     criterion: it asserts the wrong thing, asserts on a stub, or cannot
+     fail. A criterion that is implemented and asserted, with an input you
+     would also try, is MET (see "What a finding is").
    - **MISSING** — no implementation, or implementation doesn't reach the
      described observable.
    - **OVER-BUILT** — extra functionality landed that the spec did NOT request.
@@ -75,9 +77,58 @@ The brief lists the prior findings by id. One you cannot reproduce on this head
 goes in your return as `NOT_REPRODUCED: <id>[, <id>]`; never drop it silently.
 The CLI closes such a finding only on that line.
 
-**Kind and class.** Under each finding write `kind: defect|tidy` and
+**What a finding is.** Read the story's own words first (what it asks for, its
+`DECIDED:` lines, the request it came from), then the code. A finding is
+something wrong with what was delivered:
+
+- behaviour the story asks for that the code gets wrong or leaves out;
+- a promise in the story's words that a scenario, an `ASSUMED:` line or a
+  test takes back (the story says bad rows do not stop the rest, and an
+  assumption drops every row below one bad row): quote both lines,
+  `class: request-contradicted`. This is the finding a review exists for;
+- a criterion whose test does not assert its Then, or cannot fail.
+
+**Every finding names its consequence:** these inputs and this state give
+this wrong outcome, with the path you traced. Say what you read and what you
+only assumed. If the consequence cannot be written down, it is not a
+finding. Zero findings is a valid result, and the number of findings is not
+a measure of the review: never pad, and decide every candidate (nothing is
+reported as "worth noting").
+
+**Work these lists out in full before you decide anything.** A list that was
+only thought about was not run. They are your notes; they do not go in the
+return.
+
+- Cases: for each branch the change adds over a set of cases (a type's
+  variants, the shapes an input can take), every case and where it lands. A
+  catch-all is suspect until you have shown what reaches it.
+- Calls: for each call the change adds to code outside it, what the branch
+  taken returns on success and on failure (read the body, not the name or
+  the comment), and whether the caller handles each. A success that only
+  means "sent" read as "done" is the dangerous one.
+- Readers: for each shared thing the change alters (a stored value, a
+  setting, an interface, an event), every reader and what it concludes from
+  the new value.
+- Claims: each promise in the story's words and each scenario clause, beside
+  the lines that deliver it. Code that agrees with its own tests and
+  implements a different rule than the story states is a defect; the tests
+  agreeing with the code does not clear it.
+
+**One more test on code that is right is not a defect.** When a criterion's
+tests assert each Then and you can think of one more input to try, try it
+first: follow it through the code by reading. If the code gets it wrong, that is a finding: give the input
+and what came out. If the code gets it right, it is a criterion the story
+does not have: write `kind: criterion` under it, one line saying the case, at
+most three per story and only cases a user of the feature would meet. The
+CLI makes no fix step and no further round for it; the owner sees it as a
+criterion to add when the story is next discussed, where tests are decided.
+Do not hunt for edits to the code that the tests would not notice: that is
+mutation testing, a separate step, not this review.
+
+**Kind and class.** Under each finding write `kind: defect|tidy|criterion` and
 `class: <slug>`. Every spec finding (PARTIAL, MISSING, OVER-BUILT) is a
-defect for the CLI, whatever kind you write; a MET line is not a finding.
+defect for the CLI unless it is a criterion as above (write it as a PARTIAL
+line with `kind: criterion`); a MET line is not a finding.
 The one exception is the tester's items 4 and 5 below (shape, not proof):
 those are `kind: tidy` with `item: 4` or `item: 5`. A test that does not
 assert its Then, stages its Given falsely or checks nothing is always
@@ -102,8 +153,10 @@ the first line of your return. Per scenario:
    not a hand-built stand-in.
 4. One scenario is one test, in one place.
 5. An outline's rows are data, not copies of the test.
-6. No check is blind by its own fixture (a pattern that cannot match the
-   fixture's values).
+6. No Then is blind by its own fixture (a pattern that cannot match the
+   fixture's values, a "left out" with nothing in the fixture to leave out).
+   This is about the Then the scenario states, not about other wrong
+   programs that would also pass.
 
 Run nothing, no build and no test. Each miss is a PARTIAL with the scenario
 id and `item: <n>` (the number above): `kind: defect` for items 1, 2, 3 and
@@ -187,7 +240,7 @@ OR:
       file: <path>:<line> (or "no implementation found")
       test: <path>:<line> (or "no test found")
       reason: <one paragraph>
-      kind: <defect|tidy>
+      kind: <defect|tidy|criterion>
       class: <slug: the kind of bug, the same slug for every instance>
       item: <n>                                 (tester only: the checklist item)
     [<TASK_ID>][<...>] AC <N>: ...

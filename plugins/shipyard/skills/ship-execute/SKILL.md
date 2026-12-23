@@ -215,6 +215,8 @@ done list (mechanical) → mutation on budget (shipyard-data mutation run --stor
   → one tidy step → confirming round on the fix diff
 ```
 
+A finding that asks for one more case to be proven on code that is already right is a criterion the story does not have, not a defect: the CLI classes it (`kind: criterion`), makes no fix step for it, and records a round that holds nothing else as approve. Never add a fix step for one by hand; `shipyard-data story-review criteria` lists them and the sprint review shows them.
+
 Mutation is off by default (`execution.mutants_per_story: 0`, experimental) and runs only when the project turned it on. Mutation runs before round 1, never beside it, so no reviewer reads a mutated file; its survivors are round 1's test findings (`sprints/current/mutation/<story>.json`). Details: `references/pipeline-wave.md` item 3b, `references/pipeline-sprint-complete.md` items 0 and 0a.
 
 ### Recovery & resume

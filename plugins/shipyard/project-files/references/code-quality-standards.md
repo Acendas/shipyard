@@ -174,8 +174,9 @@ agent for how findings get scored and routed.
 <!-- rubric: rb-tests-given-staged verified -->
 - Stage each `Given` for real: reach the starting state through the same entry
   and wiring the app uses, never by setting a field by hand.
-- Cover the edge cases the AC implies — empty input, max bounds, error
-  paths — not only the happy path.
+- Cover the edge cases the story's criteria state — empty input, max bounds,
+  error paths — not only the happy path. An edge no criterion states is a
+  question for the story's discussion, not a test to add on your own.
 <!-- rubric: rb-tests-real-wiring verified -->
 - Assert on observable behavior, not internal implementation details, and
   don't mock away the integration the test exists to prove.
@@ -193,7 +194,9 @@ agent for how findings get scored and routed.
   - Missing critical-path coverage (touched function with no test).
   - Weak assertions (`assertNotNull` only, when stronger assertion is
     needed).
-  - Missing edge cases (empty input, max bounds, error paths).
+  - A criterion's stated edge (empty input, max bounds, error paths) with no
+    test. An edge no criterion states, on code that handles it, is
+    `kind: criterion`, not a defect.
   - Brittle tests (assertions on internal implementation, not behavior).
   - Mocks that hide integration breaks (over-mocking).
   - Test files without imports of the new code (probably stubbed).

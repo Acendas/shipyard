@@ -109,8 +109,56 @@ The brief lists the prior findings by id. One you cannot reproduce on this head
 goes in your return as `NOT_REPRODUCED: <id>[, <id>]`; never drop it silently.
 The CLI closes such a finding only on that line.
 
-**Kind and class.** Under each finding write `kind: defect|tidy` and
-`class: <slug>`. `tidy` is only for concern `patterns` (or `naming`,
+**What a finding is.** Read the story's own words first (what it asks for, its
+`DECIDED:` lines, the request it came from), then the code. A finding is
+something wrong with what was delivered:
+
+- behaviour the story asks for that the code gets wrong or leaves out;
+- a promise in the story's words that a scenario, an `ASSUMED:` line or a
+  test takes back (the story says bad rows do not stop the rest, and an
+  assumption drops every row below one bad row): quote both lines,
+  `class: request-contradicted`. This is the finding a review exists for;
+- a criterion whose test does not assert its Then, or cannot fail.
+
+**Every finding names its consequence:** these inputs and this state give
+this wrong outcome, with the path you traced. Say what you read and what you
+only assumed. If the consequence cannot be written down, it is not a
+finding. Zero findings is a valid result, and the number of findings is not
+a measure of the review: never pad, and decide every candidate (nothing is
+reported as "worth noting").
+
+**Work these lists out in full before you decide anything.** A list that was
+only thought about was not run. They are your notes; they do not go in the
+return.
+
+- Cases: for each branch the change adds over a set of cases (a type's
+  variants, the shapes an input can take), every case and where it lands. A
+  catch-all is suspect until you have shown what reaches it.
+- Calls: for each call the change adds to code outside it, what the branch
+  taken returns on success and on failure (read the body, not the name or
+  the comment), and whether the caller handles each. A success that only
+  means "sent" read as "done" is the dangerous one.
+- Readers: for each shared thing the change alters (a stored value, a
+  setting, an interface, an event), every reader and what it concludes from
+  the new value.
+- Claims: each promise in the story's words and each scenario clause, beside
+  the lines that deliver it. Code that agrees with its own tests and
+  implements a different rule than the story states is a defect; the tests
+  agreeing with the code does not clear it.
+
+**One more test on code that is right is not a defect.** When a criterion's
+tests assert each Then and you can think of one more input to try, try it
+first: follow it through the code, or run it when the brief names a command that is safe to run. If the code gets it wrong, that is a finding: give the input
+and what came out. If the code gets it right, it is a criterion the story
+does not have: write `kind: criterion` under it, one line saying the case, at
+most three per story and only cases a user of the feature would meet. The
+CLI makes no fix step and no further round for it; the owner sees it as a
+criterion to add when the story is next discussed, where tests are decided.
+Do not hunt for edits to the code that the tests would not notice: that is
+mutation testing, a separate step, not this review.
+
+**Kind and class.** Under each finding write `kind: defect|tidy|criterion` and
+`class: <slug>`. `criterion` is only for the case above. `tidy` is only for concern `patterns` (or `naming`,
 `comments`, `structure`): structure, placement, names, comments or wording
 that follows a decision already made. The CLI reads every other concern as a
 defect whatever kind you write: behaviour, tests, ui, accessibility,
@@ -201,7 +249,7 @@ OR:
       snippet: <touched line, ≤120 chars>
       reason: <one paragraph: the case: input or situation and wrong result; for a shape finding, the rule broken or the cost>
       fix: <one-line suggested direction, optional>
-      kind: <defect|tidy>
+      kind: <defect|tidy|criterion>
       class: <slug: the kind of bug, the same slug for every instance>
     [<concern>]... (repeat per finding, sorted by concern then confidence)
 

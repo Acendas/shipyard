@@ -27,6 +27,8 @@ Verify completed work against spec; get approval.
 
 **Flat-worker contract.** `/ship-review` is the sole orchestrator. It may spawn scanner/fixer/critic/gap agents directly, but those agents are leaf workers: they claim at most one queued item via `shipyard-data queue claim`, write the required artifact, call `shipyard-data queue complete|fail`, and return only item id, status, and artifact path. A worker must never spawn another agent, invoke `/goal`, own cursor advancement, or decide review completion. Completion is proven by queue state plus artifacts, not Agent notification delivery.
 
+**Reference files are read with the Read tool, one call per file.** Never print them with `cat` or `sed` through a shell variable: the platform cannot tell what such a command reads and stops to ask the person for permission.
+
 **Capability-skill playbooks.** Where a step says *"follow the `X` playbook"* or "dispatch `X`", X is a capability skill — **Read** `${CLAUDE_PLUGIN_ROOT}/skills/<X>/SKILL.md` and execute it inline; never hand it to the `Skill` tool (capability skills are `disable-model-invocation: true`, so `Skill` refuses them). Substantial analysis/labor dispatches use registered Shipyard agents through their wrapper skills; `general-purpose` is allowed only for tiny one-shot prompts with an explicit local justification.
 
 ## Input

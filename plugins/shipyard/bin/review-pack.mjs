@@ -26,7 +26,7 @@ import { findShortcuts, projectFolder } from "./shortcuts.mjs";
 import { patchBudget, budgetLine } from "./patch-budget.mjs";
 import { unledgeredCommits } from "./fix-step.mjs";
 import { planNumbers } from "./plan-numbers.mjs";
-import { roundsLine } from "./review-rounds.mjs";
+import { roundsLine, roundFindings } from "./review-rounds.mjs";
 import { TEST_RE } from "./test-files.mjs";
 import { fixesOfFindings, proposalDecisions, proposalLine, proposeRules, PROPOSE_AT, readReturn, storyClaims } from "./rubric.mjs";
 import { doneLine } from "./done-list.mjs";
@@ -95,7 +95,7 @@ function reviewRounds(evs, adopted = []) {
     findings: Number(e.findings_unparsed) > 0 ? null : e.findings !== undefined && e.findings !== "" ? num(e.findings) : num(e.code_findings) + num(e.gaps),
     findings_unparsed: Number(e.findings_unparsed) > 0 ? Number(e.findings_unparsed) : undefined,
     missed_earlier: num(e.missed_earlier), in_fix: num(e.in_fix), coverage: e.coverage || null,
-    ...(e.defects !== undefined && e.defects !== "" ? { defects: num(e.defects), tidy: num(e.tidy) } : {}),
+    ...(e.defects !== undefined && e.defects !== "" ? { defects: num(e.defects), tidy: num(e.tidy), ...(num(e.criteria) ? { criteria: num(e.criteria) } : {}) } : {}),
   }));
   // gapD D2: fix work no step made, as the latest round that counted it saw it.
   const last = [...evs].reverse().find((e) => Number(e.outside_commits) > 0);
@@ -140,6 +140,27 @@ function claimsByStory(dataDir, sprintDir, sprintText) {
 /** The sprint's review ledger (current or archived), or { stories: {} }. */
 function ledgerFor(dataDir, sprintDir) {
   try { return sprintDir === join(dataDir, "sprints", "current") ? readLedger(dataDir) : JSON.parse(readFileSync(join(sprintDir, ".story-reviews.json"), "utf8")); } catch { return { stories: {} }; }
+}
+
+/**
+ * Criteria the stories do not have: review findings where the code is right and one more case could be
+ * proven. No fix step was made for them; they are listed for the story's next discussion.
+ */
+function criteriaFound(dataDir, sprintDir) {
+  const out = [];
+  try {
+    for (const [story, entry] of Object.entries(ledgerFor(dataDir, sprintDir).stories ?? {})) {
+      const seen = new Set();
+      for (const r of roundsOf(entry)) for (const f of roundFindings(story, r)) {
+        if (f.finding_class !== "criterion") continue;
+        const key = String(f.summary ?? "").toLowerCase().replace(/\s+/g, " ").slice(0, 80);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ story, id: f.id, summary: String(f.summary ?? "").slice(0, 200), file: f.file ?? null, line: f.line ?? null });
+      }
+    }
+  } catch { /* no ledger: none */ }
+  return out;
 }
 
 /** Per story, the done list of its latest round that ran one: the line, or nothing. */
@@ -449,6 +470,7 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
     adopted: of("fix_outside_adopted").filter((e) => String(e.findings ?? "").trim()).map((e) => ({ story: String(e.story ?? ""), step: String(e.step ?? ""), commits: String(e.commits ?? ""), findings: String(e.findings), answer: String(e.answer ?? "") })),
     quality_gates: readQualityGates(dataDir, sprintId === currentId ? "current" : sprintId),
     not_done: { stories: stories.filter((s) => !["done", "deployed", "released"].includes(s.status)).map((s) => withTicket(tix, { id: s.id, status: s.status, title: s.title })), parked_steps: parked, ideas_captured: ideas, pending_human_probes: pendingHuman },
+    criteria_found: criteriaFound(dataDir, sprintDirOf),
     code, velocity, shortcuts, not_checked: notChecked,
     counts: sprintId === currentId ? sprintCounts(dataDir) : null,
   };
@@ -698,6 +720,11 @@ export function renderReviewDocument(p) {
 
   h(8);
   if (!nd.ideas_captured.length) L.push("No idea was captured during the sprint.");
+  const cf = p.criteria_found ?? [];
+  if (cf.length) {
+    L.push("", `Cases a reviewer marked as one more case to prove, with no defect in the code (${cf.length}). No fix step was made: each is a criterion the story does not have, to add or drop when the story is next discussed:`, "");
+    for (const c of cf) L.push(`- ${showId(tix, c.story)} ${c.id}: ${noHtml(c.summary)}${c.file ? ` (\`${c.file}${c.line ? `:${c.line}` : ""}\`)` : ""}`);
+  }
   for (const i of nd.ideas_captured) {
     const decision = !i.kind ? "not triaged" : i.kind === "defect" ? (i.fixed_by ? `defect, ${i.severity}: fixed in the sprint by ${i.fixed_by}` : `defect, ${i.severity}: left for the backlog${i.reason ? ` because ${i.reason}` : ""}`) : `${i.kind}${i.reason ? `: ${i.reason}` : ""}`;
     L.push(`- ${showId(tix, i.id)} ${i.title} — ${decision}`);

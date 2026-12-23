@@ -14,7 +14,7 @@ The shell then acts on the returned gap list using the classification tree below
 
 Additionally detect:
 - **Untested scenarios** — acceptance scenarios without end-to-end tests
-- **Missing edge cases** — empty states, error states, loading states
+- **Missing stated edge cases** — an empty, error or loading state the story's own text names, with no scenario or no test (an edge no criterion states, on code that handles it, is `kind: criterion`, not a defect)
 - **Accessibility gaps** — missing screen reader labels, keyboard navigation, contrast
 - **Security concerns** — hardcoded values, missing input validation
 - **Anti-patterns** — TODO comments, console.log left in, empty catch blocks
@@ -44,7 +44,7 @@ Before writing the verdict, the self-review re-reads the feature spec and the fi
 | 2 | **Every test maps to a scenario** | Tests exist that don't trace to any acceptance scenario (over-building or orphan) |
 | 3 | **Goal verification is complete** | Observable truths list has items not checked |
 | 4 | **Wiring verified** | Components built but not connected — no integration path tested |
-| 5 | **Edge cases covered** | Only happy path tested — error states, empty states, boundary conditions missing |
+| 5 | **Stated edge cases covered** | An error, empty or boundary state the story's own text names has no scenario or no test |
 | 6 | **No implementation gaps** | Story file describes behavior that isn't implemented at all |
 | 7 | **No spec gaps** | Implementation exists that isn't described in the spec (scope creep) |
 | 8 | **Cleanup completed** | Task Technical Notes listed cleanup items that weren't addressed |

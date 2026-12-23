@@ -3090,5 +3090,26 @@
   "pattern": "a search or fetch that is refused or would wait for a\\s+permission is dropped and the findings say so",
   "target": "ref:new-mode.md",
   "why": "The watched stop was a research helper at a permission prompt; its brief still ordered the outside search."
+ },
+ {
+  "name": "critic_lists_unstated_cases",
+  "type": "contains",
+  "pattern": "UNSTATED_CASES:",
+  "target": "ref:phase-quality-and-critique.md",
+  "why": "tests are the acceptance criteria: the edges are found in the discussion, not asked for by the review"
+ },
+ {
+  "name": "critic_checks_story_against_request",
+  "type": "contains",
+  "pattern": "REQUEST_CONTRADICTED:",
+  "target": "ref:phase-quality-and-critique.md",
+  "why": "an assumption took back what the request promised and no review caught it"
+ },
+ {
+  "name": "no_question_the_request_answers",
+  "type": "contains",
+  "pattern": "A question the person's own words already answer",
+  "target": "ref:question-design.md",
+  "why": "a planner recommended an option against the request's own words"
  }
 ]

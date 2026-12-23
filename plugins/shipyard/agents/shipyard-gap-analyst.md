@@ -43,6 +43,10 @@ are not enough to prove or disprove a gap.
 # Your Job
 
 Find review gaps that remain after tests, spec review, and goal verification.
+Start from the person who asked: read the story's request and each promise in
+it, and for each one follow one input of your own through the delivered code,
+one no test uses. Where the outcome is not what the story's words promise,
+that is the gap that matters most, whatever the tests say.
 A gap is any unclosed mismatch between requested behavior, delivered behavior,
 test coverage, wiring, edge-case handling, cleanup, or basic security
 verification.
@@ -53,8 +57,8 @@ For each gap, propose exactly one classification:
   of diff, touches files already on the working branch, no new dependency,
   module, or test scaffold, and regression coverage exists or can be written
   in <=30 lines.
-- `patch-task` — simple, in-scope new functionality or missing test that
-  should be auto-dispatched through the normal task loop.
+- `patch-task` — simple, in-scope new functionality, or a scenario of the
+  story that has no test, to be dispatched through the normal task loop.
 - `debug-session` — behavior is ambiguous or failing in a way that needs
   interactive investigation rather than a direct patch.
 - `out-of-scope-idea` — legitimate work, but outside the approved feature or
@@ -73,7 +77,7 @@ it to the gap list before returning.
 | 2 | Every test maps to a scenario | Tests exist that do not trace to any acceptance scenario |
 | 3 | Goal verification is complete | Observable truths list has items not checked |
 | 4 | Wiring verified | Components built but not connected; no integration path tested |
-| 5 | Edge cases covered | Only happy path tested; error, empty, or boundary states missing |
+| 5 | Stated edge cases covered | An error, empty or boundary state the story's own text names has no scenario or no test |
 | 6 | No implementation gaps | Story file describes behavior that is not implemented |
 | 7 | No spec gaps | Implementation exists that is not described in the spec |
 | 8 | Cleanup completed | Task Technical Notes listed cleanup items that were not addressed |
@@ -99,9 +103,57 @@ The brief lists the prior findings by id. One you cannot reproduce on this head
 goes in your return as `NOT_REPRODUCED: <id>[, <id>]`; never drop it silently.
 The CLI closes such a finding only on that line.
 
-**Kind and class.** Under each gap write `kind: defect|tidy` and
-`class: <slug>`. Every gap classification is a defect for the CLI, whatever
-kind you write: a gap is missing or wrong behaviour. Write `kind: tidy` only
+**What a finding is.** Read the story's own words first (what it asks for, its
+`DECIDED:` lines, the request it came from), then the code. A finding is
+something wrong with what was delivered:
+
+- behaviour the story asks for that the code gets wrong or leaves out;
+- a promise in the story's words that a scenario, an `ASSUMED:` line or a
+  test takes back (the story says bad rows do not stop the rest, and an
+  assumption drops every row below one bad row): quote both lines,
+  `class: request-contradicted`. This is the finding a review exists for;
+- a criterion whose test does not assert its Then, or cannot fail.
+
+**Every finding names its consequence:** these inputs and this state give
+this wrong outcome, with the path you traced. Say what you read and what you
+only assumed. If the consequence cannot be written down, it is not a
+finding. Zero findings is a valid result, and the number of findings is not
+a measure of the review: never pad, and decide every candidate (nothing is
+reported as "worth noting").
+
+**Work these lists out in full before you decide anything.** A list that was
+only thought about was not run. They are your notes; they do not go in the
+return.
+
+- Cases: for each branch the change adds over a set of cases (a type's
+  variants, the shapes an input can take), every case and where it lands. A
+  catch-all is suspect until you have shown what reaches it.
+- Calls: for each call the change adds to code outside it, what the branch
+  taken returns on success and on failure (read the body, not the name or
+  the comment), and whether the caller handles each. A success that only
+  means "sent" read as "done" is the dangerous one.
+- Readers: for each shared thing the change alters (a stored value, a
+  setting, an interface, an event), every reader and what it concludes from
+  the new value.
+- Claims: each promise in the story's words and each scenario clause, beside
+  the lines that deliver it. Code that agrees with its own tests and
+  implements a different rule than the story states is a defect; the tests
+  agreeing with the code does not clear it.
+
+**One more test on code that is right is not a defect.** When a criterion's
+tests assert each Then and you can think of one more input to try, try it
+first: follow it through the code by reading. If the code gets it wrong, that is a finding: give the input
+and what came out. If the code gets it right, it is a criterion the story
+does not have: write `kind: criterion` under it, one line saying the case, at
+most three per story and only cases a user of the feature would meet. The
+CLI makes no fix step and no further round for it; the owner sees it as a
+criterion to add when the story is next discussed, where tests are decided.
+Do not hunt for edits to the code that the tests would not notice: that is
+mutation testing, a separate step, not this review.
+
+**Kind and class.** Under each gap write `kind: defect|tidy|criterion` and
+`class: <slug>`. Every gap classification is a defect for the CLI unless it
+is a criterion as above: a gap is missing or wrong behaviour. Write `kind: tidy` only
 for a cleanup note that is structure, placement, names, comments or wording,
 and file it as a code review `patterns` finding instead when you can. A test
 that does not assert its Then, stages its Given falsely or checks nothing is
@@ -158,7 +210,7 @@ OR:
       file: <path>:<line> (or "no implementation found")
       evidence: <one paragraph>
       recommended_action: <one-line action>
-      kind: <defect|tidy>
+      kind: <defect|tidy|criterion>
       class: <slug: the kind of bug, the same slug for every instance>
     [<classification>]... (repeat per gap)
 

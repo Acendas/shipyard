@@ -492,7 +492,7 @@ export function tidyBeforeDefects(dataDir, fixes) {
     if (!last) continue;
     const held = findingsHeld(events, story, dataDir);
     const here = new Set(fixes.filter((f) => !f.tidy && f.story === story).flatMap((f) => list(f.finding)));
-    const loose = roundFindings(story, last).filter((x) => x.finding_class !== "tidy" && !held.has(x.id) && !here.has(x.id)).map((x) => x.id);
+    const loose = roundFindings(story, last).filter((x) => x.finding_class !== "tidy" && x.finding_class !== "criterion" && !held.has(x.id) && !here.has(x.id)).map((x) => x.id);
     if (loose.length) problems.push(`${story}: the tidy step runs after the story's defect steps, and ${loose.join(", ")} ha${loose.length === 1 ? "s" : "ve"} no fix step: put the defect steps in the same input (\`shipyard-data story-review fixes ${story} --probe "<cmd>" --out <file>\` writes both) or add them first`);
   }
   return problems;

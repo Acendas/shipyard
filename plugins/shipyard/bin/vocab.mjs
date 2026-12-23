@@ -277,8 +277,14 @@ export function inSprintWindow(e, sprintId) {
   return Boolean(e) && e.sprint === sprintId && !PRE_SPRINT_EVENTS.has(e.type);
 }
 
-/** A builder run started without the queue (a sprint built in place spawns `builder-<step>` directly). */
+/**
+ * A builder run started without the queue (a sprint built in place spawns `builder-<step>` directly).
+ * A reviewer, a wave check or a refactor helper is recorded with the step it works beside and is not
+ * a builder run: only a worker named for its claim counts (`builder-<step>`, `fix-<story>-<step>`).
+ * A benchmark sprint showed 27 "builder runs" for 13 builders.
+ */
+export const BUILDER_NAME_RE = /^(?:builder|fix)-/;
 export function isStepSpawn(e) {
-  return Boolean(e) && e.type === "agent_spawned" && typeof e.step === "string" && e.step.trim() !== "";
+  return Boolean(e) && e.type === "agent_spawned" && typeof e.step === "string" && e.step.trim() !== "" && BUILDER_NAME_RE.test(String(e.agent ?? ""));
 }
 

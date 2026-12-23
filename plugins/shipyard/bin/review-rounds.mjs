@@ -108,7 +108,7 @@ export function parseReturn(text) {
     let m;
     if ((m = line.match(/^\s*PERSPECTIVE:\s*([A-Za-z-]+)/i))) { out.perspective = m[1].toLowerCase(); continue; }
     if ((m = line.match(/^\s*STATUS:\s*([A-Za-z_]+)/))) { if (/^(?:FINDINGS|GAPS)$/i.test(m[1])) out.says_findings = true; continue; }
-    if (!cur && (m = line.match(/^\s*(?:FINDINGS|GAP_COUNT):\s*(\d+)\s*$/))) { out.claimed = Number(m[1]); if (out.claimed > 0) out.says_findings = true; continue; }
+    if (!cur && (m = line.match(/^\s*(FINDINGS|GAP_COUNT):\s*(\d+)\s*$/))) { out.claimed = Number(m[2]); if (m[1] === "GAP_COUNT") out.gap = true; if (out.claimed > 0) out.says_findings = true; continue; }
     if ((m = line.match(/^\s*NOT_REPRODUCED:\s*(.*)$/i))) {
       for (const id of m[1].split(",").map((x) => x.trim()).filter((x) => x && !NONE.test(x))) if (!out.notReproduced.includes(id)) out.notReproduced.push(id);
       continue;
@@ -133,6 +133,8 @@ export function parseReturn(text) {
       if (cur.concern !== "MET") out.findings.push(cur);
       continue;
     }
+    // What the reviewer wrote under the finding, kept short: the criterion class reads it for words that say a test proves nothing.
+    if (cur && (m = line.match(/^\s+(?:reason|fix|evidence|recommended_action):\s*(.+)$/i))) { cur.detail = `${cur.detail ?? ""} ${m[1]}`.trim().slice(0, 600); continue; }
     if (cur && (m = line.match(/^\s+(kind|class|snippet|item):\s*(.+)$/i))) {
       const k = m[1].toLowerCase();
       if (k === "kind") cur.kind = kindWord(m[2]); else if (k === "class") cur.class = classSlug(m[2]); else if (k === "item") cur.item = (m[2].match(/\d+/) ?? [null])[0]; else cur.snippet = m[2].trim().slice(0, 200);
@@ -161,9 +163,10 @@ function concernOf(tags) {
   return t.find((x) => SPEC_TAGS.includes(x.toUpperCase()))?.toUpperCase()
     ?? t.find((x) => !/^confidence:/i.test(x) && !/^[A-Z]+-?\d+[a-z]?$/.test(x)) ?? null;
 }
-/** A stated kind: "defect" or "tidy"; anything else is null (read as defect). */
+/** A stated kind: "defect", "tidy" or "criterion" (also written "test-gap"); anything else is null (read as defect). */
 function kindWord(v) {
   const w = String(v ?? "").trim().toLowerCase().replace(/[^a-z]/g, "");
+  if (w === "criterion" || w === "testgap" || w === "missingcriterion") return "criterion";
   return w === "tidy" || w === "defect" ? w : null;
 }
 /** A finding class slug: lower case, words joined by "-", 2 to 40 characters; else null. */
@@ -193,6 +196,36 @@ const DEFECT_RULES = /\brb-(?:tests-then-asserted|tests-given-staged|tests-real-
 const TEST_CANNOT_FAIL = /\b(?:can ?not|can't|could not|would not|will not|never|does not|doesn't) (?:ever )?fail\b|\balways (?:passes|pass|green|true)\b|\basserts? nothing\b|\bno assertions?\b|\bchecks? nothing\b|\bvacuous\b|\bmutation survivor\b|\bmutant survived\b|\btautolog/i;
 const TEST_CANNOT_FAIL_CLASS = /(?:^|-)(?:vacuous|tautolog\w*|always-pass\w*|cannot-fail|never-fails?|no-assert\w*|asserts-nothing|survivor|mutation)(?:-|$)/;
 
+/** The only concerns a criterion can have: a test finding, a PARTIAL criterion, a gap sent to a step. An allow-list, like tidy's. */
+const CRITERION_CONCERNS = new Set(["tests", "test", "partial", "patch-task"]);
+/** Words that say a test proves nothing or the product lacks something: never a criterion, whatever kind was written. */
+const NOT_PROVEN = /\b(?:not|never) asserted\b|\bno assertion\b|\basserts? (?:only )?on (?:a |the |its |its own )?(?:stub|mock|fake|fixture)\b|\bnot implemented\b|\bno implementation\b|\bnot proven\b|\bstaged falsely\b/i;
+
+/**
+ * A criterion the story does not have (after 4.1.2, the owner's rule: a review that asks for more
+ * tests on code that is right is asking the discussion's question too late). The delivered code does
+ * what the story says, its criteria have their tests, and the finding wants one more case proven.
+ * That is a criterion to write in a discussion, where tests are the acceptance criteria. It gets no
+ * fix step and no further round.
+ *
+ * Only on the reviewer's explicit `kind: criterion`, never read from its prose (an independent review
+ * turned "the parser code is correct but the caller drops the error" into a criterion that way), and
+ * only on the allow-list: concern `tests`, `PARTIAL` or `patch-task`. Never the tester's finding
+ * (every tester item is about proof or shape), never a rule id of a test that proves nothing, never
+ * words that say a test cannot fail, is not asserted, or the behaviour is not implemented, never a
+ * failed done rule or a mutation survivor. Unstated, unknown or unclear is `defect`, the safe side.
+ */
+export function isCriterionFinding(f, { perspective = null } = {}) {
+  if (!f || f.kind !== "criterion") return false;
+  if (f.source === "done-rule" || f.mutant) return false;
+  if ((perspective ?? f.perspective) === "tester" || (f.item !== undefined && f.item !== null)) return false;
+  if (!CRITERION_CONCERNS.has(String(f.concern ?? "").trim().toLowerCase())) return false;
+  const words = `${f.summary ?? ""} ${f.detail ?? ""}`;
+  if (DEFECT_RULES.test(words) || TEST_CANNOT_FAIL.test(words) || NOT_PROVEN.test(words)) return false;
+  if (TEST_CANNOT_FAIL_CLASS.test(String(f.class ?? ""))) return false;
+  return true;
+}
+
 /**
  * A finding's class, decided here and nowhere else. `tidy` only when the
  * reviewer wrote `kind: tidy` AND the finding is on the tidy allow-list: a
@@ -202,6 +235,7 @@ const TEST_CANNOT_FAIL_CLASS = /(?:^|-)(?:vacuous|tautolog\w*|always-pass\w*|can
  * is `defect`, the safe side.
  */
 export function findingClass(f, { perspective = null } = {}) {
+  if (isCriterionFinding(f, { perspective })) return "criterion";
   if (f?.kind !== "tidy") return "defect";
   if (DEFECT_RULES.test(String(f?.summary ?? ""))) return "defect";
   if (TEST_CANNOT_FAIL.test(String(f?.summary ?? "")) || TEST_CANNOT_FAIL_CLASS.test(String(f?.class ?? ""))) return "defect";
@@ -249,6 +283,7 @@ export function findingsHeld(events, story, dataDir = null) {
 function fromJson(j) {
   const out = { hasRead: Array.isArray(j?.read) || Array.isArray(j?.not_read), read: [], notRead: [], findings: [], perspective: null, claimed: null, says_findings: false, notReproduced: [] };
   if (Number.isInteger(j?.findings_count)) { out.claimed = j.findings_count; out.says_findings = j.findings_count > 0; }
+  if (Array.isArray(j?.gaps)) out.gap = true;
   for (const id of Array.isArray(j?.not_reproduced) ? j.not_reproduced : []) if (String(id ?? "").trim()) out.notReproduced.push(String(id).trim());
   for (const p of j?.read ?? []) { const n = normPath(p); if (n && !NONE.test(n) && !out.read.includes(n)) out.read.push(n); }
   for (const x of j?.not_read ?? []) {
@@ -260,7 +295,7 @@ function fromJson(j) {
   if (typeof j?.perspective === "string") out.perspective = j.perspective.toLowerCase();
   for (const f of [...(j?.findings ?? []), ...(j?.gaps ?? [])]) {
     if (f && typeof f === "object") { if (String(f.concern ?? "").toUpperCase() === "MET") continue;
-      out.findings.push({ file: f.file ? normPath(f.file) : null, line: Number(f.line) || null, summary: String(f.summary ?? ""), concern: f.concern ? String(f.concern) : null, kind: kindWord(f.kind), class: classSlug(f.class), ...(f.item !== undefined ? { item: String(f.item) } : {}) }); continue; }
+      out.findings.push({ file: f.file ? normPath(f.file) : null, line: Number(f.line) || null, summary: String(f.summary ?? ""), concern: f.concern ? String(f.concern) : null, kind: kindWord(f.kind), class: classSlug(f.class), ...(f.reason || f.evidence ? { detail: `${f.reason ?? ""} ${f.evidence ?? ""}`.trim().slice(0, 600) } : {}), ...(f.item !== undefined ? { item: String(f.item) } : {}) }); continue; }
     // A plain string may carry `[kind:tidy]` and `[class:<slug>]` tokens.
     let s = String(f ?? "");
     let kind = null, cls = null, concern = null;
@@ -411,6 +446,6 @@ export function roundsLine(rounds) {
   if (partial.length) parts.push(`round ${partial.join(", ")} a partial sweep`);
   if (unknown.length) parts.push(`round ${unknown.join(", ")} did not say what it read`);
   const classed = rounds.filter((r) => r.defects !== undefined && r.defects !== null && r.defects !== "");
-  if (classed.length) parts.push(`${classed.reduce((s, r) => s + (Number(r.defects) || 0), 0)} defect, ${classed.reduce((s, r) => s + (Number(r.tidy) || 0), 0)} tidy`);
+  if (classed.length) { const crit = classed.reduce((s, r) => s + (Number(r.criteria) || 0), 0); parts.push(`${classed.reduce((s, r) => s + (Number(r.defects) || 0), 0)} defect, ${classed.reduce((s, r) => s + (Number(r.tidy) || 0), 0)} tidy${crit ? `, ${crit} criteri${crit === 1 ? "on" : "a"} the story does not have` : ""}`); }
   return parts.join("; ");
 }

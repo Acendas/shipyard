@@ -248,7 +248,7 @@
     "name": "reviewB_kind_class_in_spec_body",
     "type": "contains",
     "target": "agent:shipyard-spec-reviewer",
-    "pattern": "kind:\\ <defect\\|tidy>",
+    "pattern": "kind:\\ <defect\\|tidy\\|criterion>",
     "why": "After 4.1.1 (reviewB): 49 of 140 real review fixes were tidying; tidy findings are batched into one step per story after the defect steps"
   },
   {
