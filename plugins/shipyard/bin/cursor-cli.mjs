@@ -1328,6 +1328,9 @@ function reviewChoiceIds(dataDir) {
 
 export function parkNeedsLadder(dataDir, pipeline, prior, reason, events = null, subject = "") {
   if (pipeline !== "ship-execute" || !prior) return null;
+  // A park of several things needs the last rung for each of them: one consult about P1 does not park P2.
+  const each = (Array.isArray(subject) ? subject : String(subject ?? "").split(",")).map((x) => String(x).trim()).filter(Boolean);
+  if (each.length > 1) { for (const s of each) { const r = parkNeedsLadder(dataDir, pipeline, prior, reason, events, s); if (r) return r; } return null; }
   const status = String(prior.fm?.status ?? "");
   if (status !== "in_progress" && status !== "paused") return null;
   const stage = String(prior.fm?.stage ?? "");
@@ -1357,22 +1360,23 @@ export function parkNeedsLadder(dataDir, pipeline, prior, reason, events = null,
       const outcome = String(e.outcome ?? "");
       if (outcome === "noop") return;
       if (outcome !== "escalated") { st.clear(); return; }
+      if (PARK_RULE_REASONS.has(String(e.reason ?? "")) || /^hard_ceiling_stage_/.test(String(e.reason ?? ""))) return; // a rule stop used no consult
       const parked = list(e.subject);
       if (parked.length) { for (const s of parked) if (st.has(s)) close(st.get(s)); }
       else for (const g of st.values()) close(g);
     }
-    else if (t === "escalation_consult_dispatched") for (const s of subjects(e)) { const g = of(s); g.inFlight = true; g.ever = true; }
+    else if (t === "escalation_consult_dispatched") for (const s of subjects(e)) { const g = of(s); g.inFlight = true; g.ever = true; g.open = false; g.sure = false; } // a new consult replaces the old answer
+    else if (t === "task_dispatch_returned" && String(e.status ?? "") === "complete") { for (const s of list(e.task)) if (st.has(s)) close(st.get(s)); } // the step was built: what was open about it is over
     else if (t === "escalation_consult_returned") { for (const s of subjects(e)) { const g = of(s); if (g.inFlight) { g.inFlight = false; g.open = true; g.sure = String(e.confidence ?? "").trim().toLowerCase() !== "low"; g.at = i; } } }
     else if (t === "escalation_consult_failed") { for (const s of subjects(e)) { const g = of(s); if (g.ever || g.quick?.decided) { g.inFlight = false; g.open = true; g.sure = false; g.at = i; } } }
-    else if (t === "quick_decision") for (const s of subjects(e)) of(s).quick = { decided: yes(e.decided), choice: String(e.choice ?? ""), at: i };
+    else if (t === "quick_decision") for (const s of subjects(e)) { const g = of(s); if (yes(e.decided)) { g.open = false; g.sure = false; } g.quick = { decided: yes(e.decided), choice: String(e.choice ?? ""), at: i }; }
     else if (t === "story_decided") { for (const s of list(e.findings)) if (st.has(s)) close(st.get(s)); }
     else if (t === "execute_decision") {
       const src = String(e.source ?? "");
       if (src === "parked") return;
       // The review's own lines (a decided choice, a disposition) are about a finding, never about the story's or a step's consult.
-      if (/^story_review/.test(String(e.stage ?? ""))) return;
-      // "The consult said to park" is the park's own record, whatever source word it was logged with.
-      if (src === "consult" && /^\s*(?:park\b|parked\b|escalate\b)/i.test(String(e.decision ?? ""))) return;
+      // Only the lines the review CLI writes itself: about a story, or a finding closed with no change.
+      if (String(e.stage ?? "") === "story_review" && subjects(e).every((s) => /^[A-Z]\d{3,}$/.test(s) || s === "story_review_no_change")) return;
       const mine = subjects(e).filter((s) => st.has(s)).map((s) => st.get(s));
       // A consult's decision logged with no subject the consult had: it is the latest sure consult's.
       if (!mine.length && src === "consult") { const g = [...st.values()].filter((x) => x.open && x.sure).sort((a, b) => b.at - a.at)[0]; if (g) mine.push(g); }

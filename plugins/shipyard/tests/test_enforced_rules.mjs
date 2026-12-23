@@ -170,7 +170,15 @@ test("park gate, by event log: the record is per subject; rule stops are free by
     const decided = { type: "story_decided", story: "S001", findings: ["S001-r1-1"] }, own = { type: "execute_decision", stage: "story_review", source: "consult", subject: "S001" };
     assert.equal(gate("blocked_story", [D("S001"), back("S001", "low"), decided, own], "S001"), null, "the story's own low consult survives a decided choice");
     assert.equal(gate("blocked_step", [D("P5"), back("P5", "high"), D("S001-r1-1"), back("S001-r1-1", "high"), decided, own, failed("P5")], "P5"), null, "and so does another step's");
-    assert.equal(gate("blocked_step", [D("P1"), back("P1", "high"), { type: "execute_decision", source: "consult", subject: "P1", decision: "park P1: the fixture cannot be built here" }], "P1"), null, "the consult said to park");
+    assert.equal(gate("blocked_step", [D("P1"), back("P1", "high"), { type: "execute_decision", source: "parked", subject: "P1", decision: "park P1: the fixture cannot be built here" }], "P1"), null, "the consult said to park, logged as parked");
+    assert.ok(gate("blocked_step", [D("P1"), back("P1", "high"), { type: "execute_decision", source: "consult", subject: "P1", decision: "Parked records are skipped, not imported" }], "P1"), "a decision's wording opens nothing");
+    assert.ok(gate("blocked_step", [D("P1"), back("P1", "high"), { type: "execute_decision", stage: "story_review", source: "consult", subject: "P1" }], "P1"), "nor does a stage word on a step's line");
+    // a low consult is not a standing permit
+    assert.ok(gate("blocked_step", [D("P1"), back("P1", "low")], "P1,P2"), "one consult does not park two steps");
+    assert.ok(gate("blocked_step", [D("P1"), back("P1", "low"), { type: "task_dispatch_returned", task: "P1", status: "complete" }, next], "P1"), "the step was built since");
+    assert.match(gate("blocked_step", [D("P1"), back("P1", "low"), D("P1")], "P1"), /has not come back/);
+    assert.ok(gate("blocked_step", [D("P1"), back("P1", "low"), { type: "quick_decision", subject: "P1", decided: true, choice: "A" }], "P1"), "a quick decision decided since");
+    assert.equal(gate("blocked_step", [D("P1"), back("P1", "low"), { type: "pipeline_terminal", pipeline: "ship-execute", outcome: "escalated", reason: "milestone_red" }], "P1"), null, "a rule stop used no consult");
     assert.equal(gate("blocked_story", [D("S001"), back("S001", "low"), { type: "execute_decision", stage: "wave_2_boundary", source: "rule", subject: "S001", decision: "2 findings → patch step P009" }], "S001"), null, "a disposition line about the story does not take a low consult's park");
     // a park clears what it used, nothing else; a no-op clears nothing
     const term = (outcome, subject) => ({ type: "pipeline_terminal", pipeline: "ship-execute", outcome, ...(subject ? { subject } : {}) });

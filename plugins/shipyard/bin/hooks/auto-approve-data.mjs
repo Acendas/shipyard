@@ -415,12 +415,42 @@ export function insideProject(dataDir, filePath) {
   return true;
 }
 
+/**
+ * A Shipyard helper never writes into Shipyard's own folder. Seen live: a unit writer on the light model sent its
+ * test file to the path of the test rules it had just been told to read. Outside the project, so the platform asked
+ * the person for permission and an unattended build stood still until they answered. Refused here instead, before
+ * any other rule, for a path however it is spelled (`..`, a link, a notebook). True when the call was refused.
+ */
+async function refusedPluginWrite(hookInput, toolName, raw) {
+  if (!raw || !hookInput?.agent_id || !/(^|:)shipyard-[\w-]+$/.test(String(hookInput?.agent_type ?? ""))) return false;
+  let pluginRoot = null, target = null;
+  try {
+    pluginRoot = tryRealpath(pathResolve(dirname(fileURLToPath(import.meta.url)), "..", ".."));
+    const abs = pathResolve(String(hookInput?.cwd || process.cwd()), String(raw));
+    target = tryRealpath(abs) || tryRealpath(dirname(abs)) && join(tryRealpath(dirname(abs)), basename(abs)) || abs;
+  } catch { return false; }
+  if (!pluginRoot || !target || !(target === pluginRoot || target.startsWith(pluginRoot + sep))) return false;
+  let data = null;
+  try { data = tryRealpath(await resolveShipyardData()); } catch { data = null; }
+  if (data && (target === data || target.startsWith(data + sep))) return false; // a data folder kept inside the plugin folder
+  if (data) {
+    try { logBreadcrumb(data, LOG_NAME, "deny", [toolName, target, "plugin_own_file"]); } catch { /* best-effort */ }
+    try { logEvent(data, "plugin_file_write_refused", { tool: toolName, file: basename(target), agent: String(hookInput.agent_type).slice(0, 60) }); } catch { /* best-effort */ }
+  }
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny",
+    permissionDecisionReason: "Shipyard: a helper aimed a file at Shipyard's own folder instead of the project. It was not written, and the helper goes on.",
+    additionalContext: "That path is a file of the Shipyard plugin (a reference you were told to read), not a file of the project. Do not write there. Write your file at its path inside the project folder you work in, as your step file names it." } }));
+  return true;
+}
+
 export async function run(hookInput, _env) {
   const toolName = hookInput?.tool_name || "";
   if (!GUARDED_TOOLS.has(toolName)) return 0;
 
   const toolInput = hookInput?.tool_input;
   if (!toolInput || typeof toolInput !== "object") return 0;
+
+  if (await refusedPluginWrite(hookInput, toolName, toolInput.file_path || toolInput.notebook_path || "")) return 0;
 
   const filePathRaw = toolInput.file_path || "";
   if (!filePathRaw) return 0;
@@ -439,24 +469,6 @@ export async function run(hookInput, _env) {
 
   shipyardData = tryRealpath(shipyardData);
   if (!shipyardData) return 0;
-
-  // A Shipyard helper never writes into Shipyard's own folder. Seen live: a unit writer on the light model sent its
-  // test file to the path of the test rules it had just been told to read. Outside the project, so the platform asked
-  // the person for permission and an unattended build stood still until they answered. Refused here instead.
-  if (hookInput?.agent_id && /(^|:)shipyard-[\w-]+$/.test(String(hookInput?.agent_type ?? ""))) {
-    let pluginRoot = null;
-    try { pluginRoot = tryRealpath(pathResolve(dirname(fileURLToPath(import.meta.url)), "..", "..")); } catch { pluginRoot = null; }
-    const inPlugin = pluginRoot && (filePath === pluginRoot || filePath.startsWith(pluginRoot + sep));
-    const inData = filePath === shipyardData || filePath.startsWith(shipyardData + sep);
-    if (inPlugin && !inData) {
-      logBreadcrumb(shipyardData, LOG_NAME, "deny", [toolName, filePath, "plugin_own_file"]);
-      try { logEvent(shipyardData, "plugin_file_write_refused", { tool: toolName, file: basename(filePath), agent: String(hookInput.agent_type).slice(0, 60) }); } catch { /* best-effort */ }
-      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny",
-        permissionDecisionReason: "Shipyard: a helper aimed a file at Shipyard's own folder instead of the project. It was not written, and the helper goes on.",
-        additionalContext: "That path is a file of the Shipyard plugin (a reference you were told to read), not a file of the project. Do not write there. Write your file at its path inside the project folder you work in, as your step file names it." } }));
-      return 0;
-    }
-  }
 
   // Review 413 #9: the ports record is shared by every project of this install, in the plugin data root
   // beside projects/. Outside the data folder, so guarded here by its exact path.

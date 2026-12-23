@@ -310,7 +310,7 @@ test("the last consult died: once that is on record the choice is kept as built,
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
 
-test("the owner's change over a provisional and an undecided choice of an open story makes both a defect", () => {
+test("the owner's change over a provisional and an undecided choice: the undecided one is a defect, the decided one is new work", () => {
   const f = fixture();
   try {
     let r = rec(f, "r1.md", ["src/a.ts", "src/b.ts"], [CHOICE, CHOICE2]);
@@ -320,10 +320,67 @@ test("the owner's change over a provisional and an undecided choice of an open s
     assert.equal(r.status, 0, r.stderr);
     r = decide(f, "--finding", "S001-r1-1,S001-r1-2", "--text", "a refused record is reported once and the rows inside it are read as rows", "--source", "owner", "--answer", "read the rows inside it", "--change");
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /S001-r1-1, S001-r1-2 are now a defect that carries the rule/);
-    assert.equal(settledOf(f).settled, false, "the change is owed: " + r.stdout);
-    r = f.cli("story-review", "disposition", "S001", "--via", "accepted", "--ids", "x");
-    assert.notEqual(r.status, 0, "a defect is not accepted without the owner's words");
+    assert.match(r.stdout, /S001-r1-2 is now a defect that carries the rule/);
+    assert.match(r.stdout, /S001-r1-1: the code does not do this yet/);
+    assert.equal(settledOf(f).settled, false, "the undecided one's change is owed: " + r.stdout);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+});
+
+test("the owner's change on a provisional line of a waiting story is new work: closing the other finding settles nothing unbuilt as built", () => {
+  const f = fixture();
+  try {
+    let r = rec(f, "r1.md", ["src/a.ts", "src/b.ts"], [BUG, CHOICE]);
+    f.ev({ type: "escalation_consult_dispatched", pipeline: "ship-execute", subject: "S001-r1-2" });
+    f.ev({ type: "escalation_consult_returned", pipeline: "ship-execute", subject: "S001-r1-2", confidence: "low" });
+    r = decide(f, "--finding", "S001-r1-2", "--text", RULE, "--source", "consult", "--provisional");
+    assert.equal(r.status, 0, r.stderr);
+    r = f.cli("story-review", "disposition", "S001", "--via", "patch_steps");
+    assert.equal(r.status, 0, r.stderr);
+    r = decide(f, "--finding", "S001-r1-2", "--text", "a refused record is reported once and the rows inside it are read as rows", "--source", "owner", "--answer", "read the rows", "--change");
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stdout, /now a defect/);
+    assert.match(r.stdout, /file the change as new work/);
+    r = f.cli("story-review", "choices", "S001");
+    assert.match(r.stdout, /S001-r1-2\s+decided \(owner, not built yet: new work\)/);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+});
+
+test("a sure consult's answer is not thrown away in a provisional record of several; a dead consult with others left is kept as built", () => {
+  const f = fixture();
+  try {
+    let r = rec(f, "r1.md", ["src/a.ts", "src/b.ts"], [CHOICE, CHOICE2]);
+    f.ev({ type: "escalation_consult_dispatched", pipeline: "ship-execute", subject: "S001-r1-1" });
+    f.ev({ type: "escalation_consult_returned", pipeline: "ship-execute", subject: "S001-r1-1", confidence: "high" });
+    f.ev({ type: "escalation_consult_dispatched", pipeline: "ship-execute", subject: "S001-r1-2" });
+    f.ev({ type: "quick_decision", subject: "S001-r1-2", story: "S001", decided: false });
+    r = decide(f, "--finding", "S001-r1-1,S001-r1-2", "--text", RULE, "--source", "consult", "--provisional");
+    assert.equal(r.status, 3, r.stdout); assert.match(r.stderr, /S001-r1-1 has a consult that came back sure/);
+    r = decide(f, "--finding", "S001-r1-2", "--text", RULE, "--source", "consult", "--provisional");
+    assert.equal(r.status, 3, r.stdout); assert.match(r.stderr, /when its agent died, record that/);
+    f.ev({ type: "escalation_consult_failed", pipeline: "ship-execute", subject: "S001-r1-2", reason: "agent_died" });
+    r = decide(f, "--finding", "S001-r1-2", "--text", RULE, "--source", "consult", "--provisional");
+    assert.equal(r.status, 0, r.stderr);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+});
+
+test("a round with nothing to fix is not sent to fix steps while the story already waits on an earlier round", () => {
+  const f = fixture();
+  try {
+    let r = rec(f, "r1.md", ["src/a.ts", "src/b.ts"], [BUG]);
+    r = f.cli("story-review", "disposition", "S001", "--via", "patch_steps");
+    r = f.cli("sprint", "fix-step", "add", "--story", "S001", "--title", "fix off by one", "--from", "review", "--finding", "S001-r1-1", "--touches", "src/a.ts", "--probe", "npm test");
+    const id = r.stdout.match(/^(P\d+)/m)[1];
+    commit(f.repo, { "src/a.ts": "fixed\n" }, `fix(${id}): off by one`);
+    f.setStatus(id, "done");
+    r = f.cli("story-review", "record", "S001", "--verdict", "changes", "--code", "FINDINGS", "--spec", "PASS", "--returns", f.ret("r2.md", RET(["src/a.ts"], [CHOICE])));
+    assert.equal(r.status, 0, r.stderr);
+    r = decide(f, "--finding", "S001-r2-1", "--text", RULE, "--source", "owner", "--answer", "skip the whole record");
+    assert.equal(r.status, 0, r.stderr);
+    if (!settledOf(f).settled) {
+      r = f.cli("story-review", "disposition", "S001", "--via", "patch_steps");
+      assert.equal(r.status, 3, r.stdout);
+      assert.match(r.stderr, /there is nothing to fix/);
+    }
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
 

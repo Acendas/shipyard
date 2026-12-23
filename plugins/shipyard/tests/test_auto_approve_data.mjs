@@ -810,6 +810,10 @@ test("a Shipyard helper's write into the plugin's own folder is DENIED; the sess
     assert.equal(out.permissionDecision, "deny");
     assert.doesNotMatch(out.permissionDecisionReason, /shipyard-data|`|--/, "the line the person sees holds no steps");
     assert.match(out.additionalContext, /inside the project folder/);
+    const dotted = await runWithEnv({ tool_name: "Write", tool_input: { file_path: join(dirname(own), "..", "references", "test-economy.md"), content: "x" }, agent_id: "a1", agent_type: "shipyard:shipyard-unit-writer" }, { SHIPYARD_DATA: sd });
+    assert.equal(JSON.parse(dotted.stdout).hookSpecificOutput.permissionDecision, "deny", "however the path is spelled");
+    const fresh = await runWithEnv({ tool_name: "Write", tool_input: { file_path: join(dirname(own), "new-file.test.js"), content: "x" }, agent_id: "a1", agent_type: "shipyard-disciplined-builder" }, { SHIPYARD_DATA: sd });
+    assert.equal(JSON.parse(fresh.stdout).hookSpecificOutput.permissionDecision, "deny", "a new file in the plugin's folder too");
     assert.equal((await call({})).stdout.trim(), "", "the session itself: not this rule's business");
     assert.equal((await call({ agent_id: "a2", agent_type: "general-purpose" })).stdout.trim(), "", "another agent: left to the platform");
   } finally { rmSync(root, { recursive: true, force: true }); }
