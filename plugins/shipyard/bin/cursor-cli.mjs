@@ -1367,7 +1367,7 @@ export function parkNeedsLadder(dataDir, pipeline, prior, reason, events = null,
       else for (const g of st.values()) close(g);
     }
     else if (t === "escalation_consult_dispatched") for (const s of subjects(e)) { const g = of(s); g.inFlight = true; g.ever = true; g.open = false; g.sure = false; } // a new consult replaces the old answer
-    else if (t === "task_dispatch_returned" && String(e.status ?? "") === "complete") { for (const s of list(e.task ?? e.task_id)) if (st.has(s)) { const g = st.get(s); close(g); g.inFlight = false; } } // the step was built: what was open about it is over
+    else if (t === "task_dispatch_returned" && String(e.status ?? "") === "complete") { for (const s of list(e.task ?? e.task_id)) if (st.has(s)) { const g = st.get(s); close(g); g.inFlight = false; g.ever = false; } } // the step was built: what was open about it is over
     else if (t === "escalation_consult_returned") { for (const s of subjects(e)) { const g = of(s); if (g.inFlight) { g.inFlight = false; g.open = true; g.sure = String(e.confidence ?? "").trim().toLowerCase() !== "low"; g.at = i; } } }
     else if (t === "escalation_consult_failed") { for (const s of subjects(e)) { const g = of(s); if (g.ever || g.quick?.decided) { g.inFlight = false; g.open = true; g.sure = false; g.at = i; } } }
     else if (t === "quick_decision") for (const s of subjects(e)) { const g = of(s); if (yes(e.decided)) { g.open = false; g.sure = false; } g.quick = { decided: yes(e.decided), choice: String(e.choice ?? ""), at: i }; }

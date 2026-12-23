@@ -297,7 +297,9 @@ export function storySettled(events, storyId, sprintId = null) {
   // A list an older CLI wrote as one string, cut by logEvent at 200 characters: its ids are unknown.
   const cut = (v) => typeof v === "string" && v.endsWith("…");
   const yes = (v) => v === true || v === "true";
-  const allExcused = (a) => Array.isArray(a.defects) && a.defects.length > 0 && a.defects.every((id) => a.excused.has(id));
+  // `more`: something was found, changed or left owed since the wait began. Then excusing every awaited finding settles
+  // nothing by itself (a word about one finding, or a no_change, used to settle a later round's unrouted defect).
+  const allExcused = (a) => !a.more && Array.isArray(a.defects) && a.defects.length > 0 && a.defects.every((id) => a.excused.has(id));
   // gapD D2: an adoption covers a wait only when the round read it: every adopted commit is one of
   // that round's `outside:` waits. So adopting cannot settle a round that read nothing (same head),
   // and a commit made after the round waits for the next one. Kept apart from `excused`, so it
@@ -332,6 +334,7 @@ export function storySettled(events, storyId, sprintId = null) {
           // both rounds' defects), or the owner's word. A plain approve after it is judged as a
           // confirming round, never taken as settled (that was a way around the confirm rule).
           verdict = "changes"; settled = false; head = h; overruled = over; awaiting.cand = null;
+          if (over || Number(e.defects) > 0 || Number(e.findings_unparsed) > 0 || e.design === "DIFFERS") awaiting.more = true;
           continue;
         } else {
           if (same(h, awaiting.head)) continue;
@@ -348,6 +351,7 @@ export function storySettled(events, storyId, sprintId = null) {
       unconfirmed = eff === "approve" && !stampOk;
       head = h;
       overruled = over;
+    } else if (e.type === "story_decided") { if (awaiting && yes(e.change)) awaiting.more = true;
     } else if (e.type === "fix_outside_adopted") {
       // gapD D2: fix work adopted as a done fix step after the round that counted it. Its
       // commits stop waiting, and so do the findings the adopted step holds.
@@ -371,7 +375,7 @@ export function storySettled(events, storyId, sprintId = null) {
       const named = cut(e.ids) ? [] : ids(e.ids);
       for (const id of named) accepted.add(id);
       // The word named some findings and the CLI recorded others as still owed with no wait covering them: nothing is settled by it.
-      if (named.length && (ids(e.owed).length || yes(e.owed_unknown))) { if (awaiting) for (const id of named) awaiting.excused.add(id); continue; }
+      if (named.length && (ids(e.owed).length || yes(e.owed_unknown))) { if (awaiting) { awaiting.more = true; for (const id of named) awaiting.excused.add(id); } continue; }
       if (awaiting && named.length && (!Array.isArray(awaiting.defects) || awaiting.defects.some((id) => !awaiting.excused.has(id) && !named.includes(id)))) {
         for (const id of named) awaiting.excused.add(id);
         if (confirmed(awaiting)) { verdict = "approve"; settled = true; awaiting = null; overruled = false; }

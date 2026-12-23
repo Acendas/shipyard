@@ -441,6 +441,11 @@ test("a UI story with an approved design is not reviewed until the delivered scr
     assert.equal(p.run(["ui", "verify", "--level", "screen", "--story", "S001"]).code, 0);
     assert.equal(rec(p, "--verdict", "approve", "--design", "DIFFERS").code, 2, "a screen that differs is not approved");
     assert.equal(rec(p, "--verdict", "changes", "--design", "DIFFERS", "--design-findings", "2").code, 0);
+    // a screen that differed is closed by looking again, never by a round that did not look
+    r = rec(p, "--verdict", "approve", "--design", "UNVERIFIED", "--note", "needs the handheld; none attached");
+    assert.equal(r.code, 3, r.out); assert.match(r.err, /found the screen differs from its design, and this approve did not compare it again/);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
+    assert.equal(p.run(["ui", "verify", "--level", "screen", "--story", "S001"]).code, 0);
     assert.equal(rec(p, "--verdict", "approve", "--design", "MATCHES").code, 0);
     assert.match(readFileSync(join(p.dataDir, ".shipyard-events.jsonl"), "utf8"), /"type":"story_reviewed"[^\n]*"design":"MATCHES"/);
     assert.equal(rec(p, "--verdict", "approve", "--design", "UNVERIFIED", "--note", "needs the handheld; none attached").code, 0);

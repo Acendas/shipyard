@@ -181,15 +181,21 @@ const decideHow = (story) => `\`shipyard-data story-review decide ${story} --fin
  *   unknown), findings (every finding of those rounds), head (the last owing
  *   round's head), last (its number), unparsed, overruled }
  */
-export function owedDefects(story, rounds) {
+export function owedDefects(story, rounds, { matchesAt = null } = {}) {
   let owing = [];
+  // A round owed only because its screen differed is cleared by a later comparison that says MATCHES (a run newer than
+  // the round): the wrong scene was compared, or the owner approved a new design. No code change is needed for that.
+  const screenOnly = (r) => r.design === "DIFFERS" && r.approve_overruled !== true && !Number(r.defects) && !Number(r.findings_unparsed);
+  const lookedSince = (at) => { const t = Number(at); if (Number.isFinite(t) && t > 0) owing = owing.filter((r) => !(screenOnly(r) && Math.floor(Date.parse(r.at) / 1000) < Math.floor(t / 1000))); }; // whole seconds: a run of the round's own second is the round's own look
   for (const r of rounds ?? []) {
+    if (r.design === "MATCHES" && r.design_run_at) lookedSince(Date.parse(r.design_run_at));
     const stampOk = r.confirm_head === undefined || r.confirm_head === "" || (r.confirm_head === "moved" && !String(r.confirm_waits ?? "").trim() && r.confirm_unknown !== true);
     if (r.verdict === "approve" && r.approve_overruled !== true && stampOk) { owing = []; continue; }
     // A screen that differs from its design is owed like a defect: an approve on the same code confirms nothing.
     if (r.approve_overruled === true || Number(r.defects) > 0 || Number(r.findings_unparsed) > 0 || r.design === "DIFFERS") owing.push(r);
     if (r.disposition && ["bug_story", "needs_attention", "accepted"].includes(r.disposition.via)) owing = [];
   }
+  if (matchesAt) lookedSince(matchesAt);
   const excused = new Set((rounds ?? []).flatMap((r) => [...(r.no_change ?? []).map((x) => x.finding), ...(r.accepted ?? []).flatMap((x) => idsOf(x.ids))]));
   let ids = [];
   for (const r of owing) {
@@ -198,7 +204,7 @@ export function owedDefects(story, rounds) {
     ids.push(...d.filter((id) => !excused.has(id)));
   }
   const last = owing[owing.length - 1] ?? null;
-  return { rounds: owing.map((r) => r.round), ids: ids === null ? null : [...new Set(ids)], findings: owing.flatMap((r) => roundFindings(story, r)), head: last?.head ?? null, last: last?.round ?? null, unparsed: owing.reduce((n, r) => n + (Number(r.findings_unparsed) || 0), 0), overruled: owing.filter((r) => r.approve_overruled === true).map((r) => r.round) };
+  return { differs: owing.filter((r) => r.design === "DIFFERS").map((r) => r.round), rounds: owing.map((r) => r.round), ids: ids === null ? null : [...new Set(ids)], findings: owing.flatMap((r) => roundFindings(story, r)), head: last?.head ?? null, last: last?.round ?? null, unparsed: owing.reduce((n, r) => n + (Number(r.findings_unparsed) || 0), 0), overruled: owing.filter((r) => r.approve_overruled === true).map((r) => r.round) };
 }
 
 /**
@@ -689,7 +695,16 @@ export async function main(dataDir, args = []) {
     const evs = readSprintEvents(dataDir, sprintId);
     let stamp = null;
     // What earlier rounds still owe (fixE N1/N2): counted over every round since the last settling point.
-    const owed = owedDefects(story, prior);
+    // This round's own look at the screen: the newest screen comparison on record, when the round says MATCHES.
+    let designRunAt = null;
+    if (o.design === "MATCHES") { try { designRunAt = readEvents(dataDir, 20000).filter((e) => e.type === "ui_verified" && e.story === story && e.level === "screen").map((e) => Date.parse(e.ts)).filter(Number.isFinite).pop() ?? null; } catch { designRunAt = null; } }
+    const owed = owedDefects(story, prior, { matchesAt: designRunAt });
+    if (designRunAt) thisRound.design_run_at = new Date(designRunAt).toISOString();
+    // A screen a round found to differ is closed by looking again, never by a round that did not look.
+    if (o.verdict === "approve" && owed.differs.length && o.design !== "MATCHES") {
+      process.stderr.write(`shipyard-data story-review: round ${owed.differs.join(", ")} of ${story} found the screen differs from its design, and this approve did not compare it again (--design ${o.design ?? "not given"}). Compare the screen again (\`shipyard-data ui verify --level screen --story ${story} …\`) and record --design MATCHES, or settle it on the owner's words (\`story-review disposition ${story} --via accepted --answer "…"\`). Nothing was recorded.\n`);
+      process.exit(3);
+    }
     if (storySettled(evs, story, sprintId).awaiting) {
       const aw = awaitedRound(evs, story, sprintId, prior);
       if (aw && owed.rounds.length) {
@@ -702,7 +717,10 @@ export async function main(dataDir, args = []) {
         try { outside = await outsideFixWork(dataDir, story, { from: aw.head, head, repo }); } catch { outside = null; }
         if (outside?.commits?.length) { thisRound.outside_commits = outside.commits.length; thisRound.outside_files = outside.files.length; thisRound.outside = outside.commits.map((c) => c.sha); }
       }
-      if (aw) stamp = confirmStamp(dataDir, { story, repo, head, events: evs, aw, outside });
+      // In a wait, the head that must have moved is the last owing round's, not the awaited one's (a later round that differs or did not parse was settled on its own head).
+      // Only a later round that found something of its own; an overruled approve is a second look at the same wait (a mutant killed by a recheck confirms on that head).
+      const later = prior.filter((r) => r.round > aw.round && owed.rounds.includes(r.round) && r.approve_overruled !== true && r.head && (Number(r.defects) > 0 || Number(r.findings_unparsed) > 0 || r.design === "DIFFERS")).pop() ?? null;
+      if (aw) stamp = confirmStamp(dataDir, { story, repo, head, events: evs, aw: later ? { ...aw, round: later.round, head: later.head } : aw, outside });
       if (stamp) for (const k of ["confirm_head", "confirm_waits", "confirm_unknown", "confirm_note"]) if (stamp[k] !== undefined) thisRound[k] = stamp[k];
     } else if (o.verdict === "approve" && !thisRound.approve_overruled && owed.rounds.length) {
       // The confirm rule is not opt-in: an approve after rounds that owe defects, with no disposition, is judged
@@ -819,7 +837,9 @@ export async function main(dataDir, args = []) {
       const named = idsOf(o.ids);
       // The owner's word on the findings it names says nothing about the others: a defect no fix step's wait covers is routed first, or named too.
       const awaited = Array.isArray(aw?.defects) ? aw.defects : [];
-      const rest = owedNow.ids === null ? null : owedNow.ids.filter((id) => !named.includes(id) && !awaited.includes(id));
+      // A screen that differs has no finding id: it is named as <story>-r<round>-design, or covered by a word with no --ids.
+      const screens = owedNow.differs.map((n) => `${story}-r${n}-design`).filter((id) => !named.includes(id));
+      const rest = owedNow.ids === null ? null : [...owedNow.ids.filter((id) => !named.includes(id) && !awaited.includes(id)), ...screens];
       // A round whose defects are unknown (its findings did not parse) keeps waiting: the named ids may not be all of it.
       if (aw && !Array.isArray(aw.defects)) part = { aw, left: ["the round's other findings, not known"] };
       else if (aw?.defects?.some((id) => !named.includes(id))) part = { aw, left: aw.defects.filter((id) => !named.includes(id)) };
