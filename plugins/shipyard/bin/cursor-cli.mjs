@@ -949,6 +949,7 @@ export function cursorAdvance(dataDir, pipelineArg, stage, rest, { now = new Dat
       pauseCursorInternal(dataDir, pipeline, prior, {
         now,
         note: `Session budget reached (${elapsed} of ${verdict.maxMinutes} min) before ${stage}. Resume with \`shipyard-data cursor resume execute\` (resets the clock).`,
+        by: "budget",
       });
       process.stdout.write(
         `cursor: session budget reached (${elapsed} of ${verdict.maxMinutes} min, execution.max_session_minutes) — paused at stage ${prior.fm.stage} instead of starting ${stage}. Work in flight is unaffected.\n`,
@@ -1235,7 +1236,7 @@ export function cursorResume(dataDir, pipelineArg, rest, { now = new Date() } = 
  * PROGRESS.md and release the execution lock. Prints nothing — callers own
  * their output and must print the stop marker last. Returns the merged fields.
  */
-function pauseCursorInternal(dataDir, pipeline, prior, { now, note, nextAction } = {}) {
+function pauseCursorInternal(dataDir, pipeline, prior, { now, note, nextAction, by = "" } = {}) {
   const merged = {
     ...prior.fm,
     pipeline,
@@ -1246,10 +1247,13 @@ function pauseCursorInternal(dataDir, pipeline, prior, { now, note, nextAction }
   };
   const content = renderCursor(merged, prior.pending, note);
   writeCursorFile(dataDir, pipeline, content);
+  // Who paused (the ask hook holds a question only from the session that paused its own build), and whether the CLI did.
   logEvent(dataDir, "pipeline_paused", {
     pipeline,
     sprint: sprintIdOf(merged, prior),
     stage: merged.stage,
+    session: process.env.CLAUDE_CODE_SESSION_ID?.trim() || "",
+    ...(by ? { by } : {}),
   });
   try {
     rmSync(join(dataDir, "sprints", "current", "HANDOFF.md"), { force: true });

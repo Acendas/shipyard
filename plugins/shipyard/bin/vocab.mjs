@@ -210,6 +210,10 @@ export const GATE_EVENTS = Object.freeze({
   task_return_recorded: "shipyard-data task-return <step> …",
   task_commit_anchored: "shipyard-data anchor-commit <step> <sha>",
   ui_verified: "shipyard-data ui verify …",
+  // Read by the question hook to tell who paused a build and whether a question already passed (`pausedAsk`).
+  pipeline_paused: "shipyard-data cursor pause <execute|review> --note \"<why>\"",
+  pipeline_resumed: "shipyard-data cursor resume <execute|review>",
+  execute_ask_passed: "nothing: the question hook writes it when a held build's card is shown",
 });
 
 /** Events refused only when they carry one of these fields (each read by a gate as a decision). */

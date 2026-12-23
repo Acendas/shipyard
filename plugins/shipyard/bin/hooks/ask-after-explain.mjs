@@ -29,7 +29,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { transcriptTail, textOf, blocksOf, commandStart, explainProblems, lastPersonTurn, cardAbove, SHIPYARD_COMMAND, QUESTION_FOLLOWS, endsWithMarker } from "./unattended-ask.mjs";
+import { transcriptTail, textOf, blocksOf, commandStart, explainProblems, lastPersonTurn, cardAbove, SHIPYARD_COMMAND, QUESTION_FOLLOWS, endsWithMarker, heldAskPending, personSince } from "./unattended-ask.mjs";
 import { readState, sourcesOwed } from "../discuss-questions.mjs";
 import { readEvents } from "../terminal-gate.mjs";
 import { logEvent } from "../_hook_lib.mjs";
@@ -202,10 +202,23 @@ export function decideExecute(dataDir, hookInput) {
   if (!session) return null;
   let fm;
   try { fm = parseFrontmatter(readFileSync(join(dataDir, "sprints", "current", "EXECUTE-CURSOR.md"), "utf8")); } catch { return null; }
-  if (String(fm.status ?? "").trim() !== "in_progress" || String(fm.terminal ?? "").trim() === "true") return null;
+  const status = String(fm.status ?? "").trim();
+  if ((status !== "in_progress" && status !== "paused") || String(fm.terminal ?? "").trim() === "true") return null;
   if (String(fm.session_id ?? "").trim() !== session) return null; // another session runs this sprint
   const stage = String(fm.stage ?? "").trim();
   if (!stage || BEFORE_BUILDERS.test(stage)) return null;
+  if (status === "paused") {
+    // A pause the build made only to ask, whose card was held: nothing would wake it, so the turn is handed back once or twice.
+    let held = null;
+    try { held = heldAskPending(dataDir, session); } catch { held = null; }
+    if (held === null) return null;
+    const tail = transcriptTail(hookInput) ?? [];
+    if (!tail.length || personSince(tail, held)) return null; // nothing to judge by, or the person spoke since the hold: the pause is theirs now
+    let from = -1;
+    for (let i = tail.length - 1; i >= 0; i--) if (startsTurn(tail[i])) { from = i; break; }
+    if (tail.slice(from + 1).filter((e) => handBack(e) && JSON.stringify(e).includes(BUILD_GOES_ON)).length >= 2) return null;
+    return { kind: "build", stage, reason: `${BUILD_GOES_ON} It paused itself at "${stage}" to ask a question, and the question was held: the build decides it. Use the decision ladder the hold named (the story's own words, then shipyard-data decide --story, then the consult), log the decision, then take the pause back (shipyard-data cursor resume execute) and go on.` };
+  }
   const tasks = hookInput.background_tasks;
   if (!Array.isArray(tasks)) return null; // an older CLI: nothing to judge by
   if (tasks.some((t) => t?.type === "shell" && t?.status === "running" && WAKE_COMMAND.test(String(t?.command ?? "")))) return null;

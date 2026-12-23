@@ -120,7 +120,7 @@ The CLI emits `pipeline_terminal outcome=noop` first; emitting it is mandatory b
 | `pipeline_tick_completed` | `pipeline`, `sprint`, `stage`, `outcome`, `next_stage` | CLI |
 | `pipeline_terminal` | `pipeline`, `sprint`, `outcome`, `reason` | CLI |
 | `pipeline_repeated_noop_detected` | `pipeline`, `sprint`, `noop_count` | CLI |
-| `pipeline_paused` | `pipeline`, `sprint`, `stage` | CLI |
+| `pipeline_paused` | `pipeline`, `sprint`, `stage`, `session`, `by` (only "budget") | CLI |
 | `pipeline_stuck` | `pipeline`, `sprint`, `stage`, `iterations`, `reason` | CLI |
 | `pipeline_resumed` | `pipeline`, `sprint`, `stage`, `from_status` | CLI |
 

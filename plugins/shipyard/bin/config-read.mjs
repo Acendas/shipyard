@@ -641,6 +641,13 @@ export function readQuickDecisions(dataDir) {
   return /^(true|on|yes)$/i.test(v);
 }
 
+/** `escalation.enabled` and `escalation.max_consults_per_sprint`: whether a think-tier consult may be dispatched, and how many per sprint. */
+export function readEscalation(dataDir) {
+  const en = readBlockScalar(dataDir, "escalation", "enabled");
+  const cap = Number.parseInt(String(readBlockScalar(dataDir, "escalation", "max_consults_per_sprint") ?? ""), 10);
+  return { enabled: en === undefined || en === "" ? true : /^(true|on|yes)$/i.test(en), cap: Number.isFinite(cap) && cap >= 0 ? cap : 6 };
+}
+
 /** `routing.haiku_router` (E004) — opt-in Haiku escalator for `route-intake --haiku`. Default false. */
 export function readHaikuRouter(dataDir) {
   const v = readBlockScalar(dataDir, "routing", "haiku_router");

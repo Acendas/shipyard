@@ -6018,5 +6018,23 @@
     "pattern": "story-review criteria",
     "target": "ref:pipeline-wave.md",
     "why": "the wave playbook names the verb that lists criteria findings"
+  },
+  {
+    "name": "story_outranks_plan_in_ladder",
+    "type": "contains",
+    "pattern": "The story outranks the plan",
+    "why": "three build questions in one run were each answered by the story's own words; one card recommended the opposite of a criterion"
+  },
+  {
+    "name": "decide_reads_the_story",
+    "type": "contains",
+    "pattern": "[--story <S###>]",
+    "why": "the quick decision gets the story's text from the CLI, not from what the session remembers of it"
+  },
+  {
+    "name": "pause_is_not_a_way_around_the_ladder",
+    "type": "contains",
+    "pattern": "is not a way around the ladder",
+    "why": "a build paused itself three times to ask with no quick decision and no consult on record; the card is now held by the hook"
   }
 ]

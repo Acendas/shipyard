@@ -22,14 +22,14 @@ Dispatch a one-shot consult subagent on the project's **think tier** (`models.th
 6. **Uninterpreted gate failure** — any CLI call exits 3 with a reason string that names a condition but no covered remediation exists for it in the skill body or references (distinct from trigger 2, which is specifically the integration gate; this covers any other gate — terminal-evidence, stale-cycle, task-state CLI refusals, etc.).
 7. **Deviation classification** — a discrepancy between expected and actual state (a task's diff doesn't match its spec, a probe passes but the implementation looks wrong, a wave's evidence is technically complete but suspicious) needs a bug-vs-structural-deviation call: is this a defect to fix, or a legitimate divergence from the plan that the Deviation Rules should log and proceed past? The shell does not make this call itself.
 
-If the situation matches a documented recovery path, follow that path — do not escalate. If it needs the *user* (scope change, destructive action, product decision), use AskUserQuestion — escalation is for reasoning gaps, not authority gaps.
+If the situation matches a documented recovery path, follow that path — do not escalate. If it needs the *user* (scope change, destructive action, product decision), use AskUserQuestion — escalation is for reasoning gaps, not authority gaps. **Inside an unattended `/ship-execute`** a product decision is first read off the story (its criteria and `DECIDED` lines), then put to `shipyard-data decide --story <S###>`, then to this consult with the story's text in the brief; a card is held by the hook until one of those is on record and could not decide.
 
 ## Preconditions
 
 Read from `<SHIPYARD_DATA>/config.md`:
 
-- `escalation.enabled` — if `false`, skip escalation entirely and fall back to AskUserQuestion — first render the trigger, the subject, and the attempt history (commands, exit codes, error tails) as chat text; that context lives only in the orchestrator's tool results and does not count as shown.
-- `escalation.max_consults_per_sprint` (default 6) — count prior `escalation_consult_dispatched` events for this sprint via `shipyard-context scan-events --tail 200 escalation_consult_dispatched`. If the cap is reached, do NOT dispatch; render the consult history (each trigger, subject, and outcome) as chat text, then AskUserQuestion. A summary packed into the question string is not chat text.
+- `escalation.enabled` — if `false`, skip escalation entirely and fall back to AskUserQuestion (in an unattended `/ship-execute`: after `shipyard-data decide` was tried and could not decide; the card is held until then) — first render the trigger, the subject, and the attempt history (commands, exit codes, error tails) as chat text; that context lives only in the orchestrator's tool results and does not count as shown.
+- `escalation.max_consults_per_sprint` (default 6) — count prior `escalation_consult_dispatched` events for this sprint via `shipyard-context scan-events --tail 200 escalation_consult_dispatched`. If the cap is reached, do NOT dispatch; render the consult history (each trigger, subject, and outcome) as chat text, then AskUserQuestion (in an unattended `/ship-execute`: after `shipyard-data decide` was tried and could not decide). A summary packed into the question string is not chat text.
 - Model/effort come from `shipyard-data resolve-model think` (prints `model=<m> effort=<e>`; empty means omit the field and inherit the session model — still worth it, the value is the fresh, focused context). Do not parse config.md by hand for either.
 
 ## Protocol
@@ -76,9 +76,9 @@ Read from `<SHIPYARD_DATA>/config.md`:
    shipyard-data events emit escalation_consult_returned pipeline=<p> sprint=<id> subject=<id> confidence=<high|medium|low>
    ```
 
-4. **Execute the recommendation** through normal Shipyard paths (redispatch via `dispatching-task-loop`, a fix step through `shipyard-data sprint fix-step add`, `cursor escalate`, AskUserQuestion — whatever it names). Do not treat the consult as authority to bypass gates: if the recommendation conflicts with a structural gate (terminal evidence, integration gate, stale-cycle guard), the gate wins and the conflict itself goes to the user. When surfacing that conflict, render the consult's RECOMMENDATION and the gate's refusal reason side by side as chat text before the ask.
+4. **Execute the recommendation** through normal Shipyard paths (redispatch via `dispatching-task-loop`, a fix step through `shipyard-data sprint fix-step add`, `cursor escalate`, AskUserQuestion — whatever it names). Do not treat the consult as authority to bypass gates: if the recommendation conflicts with a structural gate (terminal evidence, integration gate, stale-cycle guard), the gate wins and the conflict itself goes to the user; record it first (`shipyard-data events emit escalation_consult_failed pipeline=<p> sprint=<id> subject=<id> reason=gate_conflict`: an unattended build's card passes on that record). When surfacing that conflict, render the consult's RECOMMENDATION and the gate's refusal reason side by side as chat text before the ask.
 
-5. **Low confidence or second failure** — if the consult returns `CONFIDENCE: low`, or its recommendation also fails, stop consuming consults: render the DIAGNOSIS, RECOMMENDATION, and FALLBACK verbatim as chat text (the consult return exists only in this context; question/option strings don't count as rendering), then AskUserQuestion.
+5. **Low confidence or second failure** — if the consult returns `CONFIDENCE: low`, or its recommendation also fails (record that: `shipyard-data events emit escalation_consult_failed pipeline=<p> sprint=<id> subject=<id> reason=recommendation_failed`), stop consuming consults: render the DIAGNOSIS, RECOMMENDATION, and FALLBACK verbatim as chat text (the consult return exists only in this context; question/option strings don't count as rendering), then AskUserQuestion.
 
 ## Rules
 

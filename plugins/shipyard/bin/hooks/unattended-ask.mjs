@@ -13,8 +13,8 @@
  *   - before the builders start (preflight, salvage, load, readiness — the one
  *     place a start-of-sprint ask is legitimate);
  *   - task and hotfix modes (the user is at the keyboard for a land-now);
- *   - a paused or escalated cursor (pausing is the honest way to stop and ask:
- *     it is logged, it stops /goal, and the review counts it);
+ *   - an escalated cursor, and a paused one when the person is at the keyboard
+ *     or the ladder was tried and could not decide (`pausedAsk`);
  *   - execution.unattended: false.
  *
  * Fail open: any error, missing cursor or unreadable config allows the ask.
@@ -22,7 +22,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseFrontmatter, readEvents } from "../terminal-gate.mjs";
-import { readUnattended } from "../config-read.mjs";
+import { readUnattended, readEscalation, readQuickDecisions } from "../config-read.mjs";
 import { logEvent } from "../_hook_lib.mjs";
 import { noteAvailable } from "./source-ledger.mjs";
 import { heldSkill } from "./agent-ledger.mjs";
@@ -456,7 +456,7 @@ export function decide(dataDir, hookInput) {
   try { fm = parseFrontmatter(readFileSync(join(dataDir, "sprints", "current", "EXECUTE-CURSOR.md"), "utf8")); } catch { return null; }
   const status = String(fm.status ?? "").trim();
   const stage = String(fm.stage ?? "").trim();
-  if (status !== "in_progress" || String(fm.terminal ?? "").trim() === "true") return null;
+  if ((status !== "in_progress" && status !== "paused") || String(fm.terminal ?? "").trim() === "true") return null;
   if (!stage || ASK_OK_STAGES.test(stage)) return null;
   const mine = String(fm.session_id ?? "").trim();
   const asking = String(hookInput.session_id ?? "").trim();
@@ -464,18 +464,152 @@ export function decide(dataDir, hookInput) {
   let unattended = true;
   try { unattended = readUnattended(dataDir); } catch { return null; }
   if (!unattended) return null;
+  if (status === "paused") return pausedAsk(dataDir, hookInput, stage);
   return {
     stage,
-    reason:
+    reason: HELD_BUILD,
+    context:
       `/ship-execute is unattended (stage ${stage}): it does not ask the owner mid-sprint. Decide with the ladder instead — ` +
       "(0) apply what the approved plan's Risks/decisions rows or the decision log already say; " +
       "(1) rule: a defect found in the sprint is fixed in the sprint as a patch step (only severity: low may go to the backlog); " +
-      "(2) a bounded call (the options are written down): one quick light-tier decision (shipyard-data decide --question ... --option A=... --option B=...); " +
+      "(2) a bounded call (the options are written down): one quick light-tier decision (shipyard-data decide --question ... --option A=... --option B=... --story <S###>; it reads the story itself); " +
       "(3) one think-tier consult (escalating-to-thinker); " +
       "(4) park it: shipyard-data cursor escalate execute reason=<code>. " +
       "Log the outcome: shipyard-data events emit execute_decision stage=<stage> subject=<id> source=rule|quick|consult|parked decision=\"...\" rationale=\"...\". " +
-      "If only the owner can answer and nothing else can proceed, pause first (shipyard-data cursor pause execute --note \"<the question>\") — a paused sprint may ask, and the pause is reported at the sprint review as a planning gap.",
+      "The story's own words (criteria, DECIDED lines) outrank a plan row: when they answer it, that is the decision. " +
+      "A build that pauses itself to ask is held the same way until the consult came back with low confidence; every pause is reported at the sprint review as a planning gap.",
   };
+}
+
+/**
+ * A question from a build that paused itself to ask it.
+ *
+ * Pausing was the honest way to ask, and the first three-story run on the new review used it three times in
+ * half an hour, each time for something the story's own words decided ("bad rows do not stop the rest", "a
+ * line break inside quotes is part of the text"); one card recommended the opposite of the story. No rung of
+ * the ladder had been tried: the log held no quick decision and no consult. So the card is held until the
+ * ladder has a record since the build last started or resumed, and a decision the ladder made is not asked again.
+ *
+ * Held only when THIS session paused the build (`pipeline_paused` names the session; a pause by the owner in
+ * another terminal, by the session budget, or one written before that field existed is left alone).
+ *
+ * Passes: the person wrote something since the build last started or resumed (they are here); the consult
+ * that was dispatched came back with low confidence, or its recommendation failed
+ * (`escalation_consult_failed`); no consult is possible (turned off or at its cap) and the quick decision
+ * could not decide or is turned off. An unreadable event log passes; a missing transcript does not count as
+ * the person speaking.
+ */
+export const HELD_BUILD = "Shipyard: the build decides this itself and shows you its decision in the review. Nothing is needed from you now.";
+const AGENT_OR_HOST_TEXT = /^(<(system-reminder|task-notification|command-|local-command-|teammate-message)|Stop hook feedback:|Another Claude session sent a message:)/;
+const tsOf = (e) => Date.parse(String(e?.timestamp ?? e?.attachment?.timestamp ?? ""));
+/** Text the person wrote: a typed message, or one typed while the session was working (written only as a queued_command attachment). */
+export const typedByPerson = (e) => {
+  if (e?.type === "attachment") return e.attachment?.type === "queued_command" && e.attachment?.origin?.kind === "human" && String(e.attachment?.prompt ?? "").trim() !== "";
+  if (e?.type !== "user" || e.isMeta === true || e.isCompactSummary === true || e.turnOrigin === "host_synthetic") return false;
+  if (blocksOf(e).some((b) => b.type === "tool_result")) return false;
+  const text = textOf(e).trim();
+  return text !== "" && !AGENT_OR_HOST_TEXT.test(text) && !text.includes("<teammate-message");
+};
+/**
+ * True when the transcript shows the person since `since` (ms): they wrote something, answered a card, or typed a
+ * Shipyard command. An entry with no readable time counts for written text only (0 of 1,680 real ones lack it).
+ */
+export function personSince(entries, since, after = -1) {
+  const cardIds = new Set();
+  for (const e of entries) for (const b of blocksOf(e)) if (b.type === "tool_use" && b.name === "AskUserQuestion") cardIds.add(b.id);
+  const later = (e, strict) => { const t = tsOf(e); return Number.isFinite(t) && Number.isFinite(since) ? t > since : !strict; };
+  return entries.some((e, i) => {
+    if (typedByPerson(e)) return i > after && later(e, false);
+    if (commandOf(e) && SHIPYARD_COMMAND.test(commandOf(e))) return later(e, true);
+    const answered = e?.type === "user" && blocksOf(e).some((b) => b.type === "tool_result" && cardIds.has(b.tool_use_id) && b.is_error !== true && !/hook error|permission.*denied/i.test(JSON.stringify(b.content ?? "")));
+    return answered && later(e, true);
+  });
+}
+const isExecute = (e) => /execute/.test(String(e?.pipeline ?? ""));
+const lowConfidence = (e) => String(e?.confidence ?? "").trim().toLowerCase() === "low";
+/** The pause this session made of its own build, and where its window starts; null when the rule does not apply. */
+function ownPause(events, asking) {
+  let pi = -1;
+  for (let i = events.length - 1; i >= 0; i--) if (events[i].type === "pipeline_paused" && isExecute(events[i])) { pi = i; break; }
+  if (pi < 0) return null;
+  const pause = events[pi];
+  if (pause.by === "budget" || !asking || String(pause.session ?? "").trim() !== asking) return null;
+  let from = -1;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e.type === "execute_ask_passed" || (e.type === "pipeline_resumed" && isExecute(e)) || (/^pipeline_tick_/.test(String(e.type)) && isExecute(e) && String(e.stage ?? "") === "wave_1_dispatch")) { from = i; break; }
+  }
+  return { pi, from: Math.max(from, 0) };
+}
+/**
+ * The time (ms) of the last question this session's own pause asked that was held, when no card passed after
+ * it; null otherwise. The Stop hook hands such a turn back, unless the person spoke since (`personSince`).
+ */
+export function heldAskPending(dataDir, session) {
+  let events = [];
+  try { events = readEvents(dataDir, 5000); } catch { return null; }
+  const own = ownPause(events, String(session ?? "").trim());
+  if (!own) return null;
+  let held = null;
+  for (const e of events.slice(own.pi + 1)) {
+    if (e.type === "execute_ask_passed") held = null;
+    else if (e.type === "unattended_ask_denied" && String(e.paused) === "true") held = Date.parse(String(e.ts ?? "")) || 0;
+  }
+  return held;
+}
+export function pausedAsk(dataDir, hookInput, stage) {
+  let events = [];
+  try { events = readEvents(dataDir, 5000); } catch { return null; }
+  const own = ownPause(events, String(hookInput?.session_id ?? "").trim());
+  if (!own) return null;
+  const since = Date.parse(String(events[own.from]?.ts ?? ""));
+  const window = events.slice(own.from + 1);
+  let entries = [];
+  try { entries = transcriptTail(hookInput) ?? []; } catch { entries = []; }
+  if (entries.length) {
+    const cmd = commandStart(entries, hookInput);
+    if (cmd && SHIPYARD_COMMAND.test(cmd.name) && !/(^|:)ship-(execute|quick)$/.test(cmd.name)) return null; // another Shipyard command in this session
+    if (personSince(entries, since, cmd?.start ?? -1)) return null; // the person is here
+  }
+  // A ladder record answers one question: once a decision was logged or the build moved on a stage, the records
+  // before that belong to an earlier one (a consult about another step used to open, or to block, this card).
+  let ladderFrom = -1;
+  for (let i = window.length - 1; i >= 0; i--) if (window[i].type === "execute_decision" || (/^pipeline_tick_/.test(String(window[i].type)) && isExecute(window[i]))) { ladderFrom = i; break; }
+  const last = (type) => { for (let i = window.length - 1; i > ladderFrom; i--) if (window[i].type === type) return { e: window[i], i }; return null; };
+  const dispatched = last("escalation_consult_dispatched"), returned = last("escalation_consult_returned"), failed = last("escalation_consult_failed"), quick = last("quick_decision");
+  if (dispatched && failed && failed.i > dispatched.i) return { pass: true, stage };
+  if (dispatched && returned && returned.i > dispatched.i && lowConfidence(returned.e)) return { pass: true, stage };
+  let esc = { enabled: true, cap: 6 }, quickOn = true;
+  try { esc = readEscalation(dataDir); quickOn = readQuickDecisions(dataDir); } catch { /* defaults */ }
+  const consultPossible = esc.enabled && consultsThisSprint(events) < esc.cap;
+  const quickDecided = quick && String(quick.e.decided) === "true" && !(returned && returned.i > quick.i);
+  if (!consultPossible && !dispatched && !quickDecided && (!quickOn || quick)) return { pass: true, stage };
+  const decideLine = "shipyard-data decide --question \"<what must be decided>\" --option \"A=<text>\" --option \"B=<text>\" --story <S###> --stage " + stage + " --subject <id> (it reads the story itself)";
+  const how = quickDecided
+    ? `The quick decision already chose "${String(quick.e.choice ?? "")}": that is the decision. Apply it.`
+    : returned && dispatched && returned.i > dispatched.i
+      ? "The consult answered and did not say low confidence: its recommendation is the decision. Apply it. If it cannot be applied (it failed, or a gate refuses it), record that: shipyard-data events emit escalation_consult_failed pipeline=ship-execute subject=<id> reason=<recommendation_failed|gate_conflict>; this card then passes."
+      : quick && consultPossible
+        ? "The quick decision did not settle it: run the think-tier consult (escalating-to-thinker) with the story's text in its brief. A medium or high answer is the decision; a low one may be asked (this card then passes) or parked (shipyard-data cursor escalate execute reason=<code>)."
+        : !consultPossible && !dispatched
+          ? "No consult can run (turned off, or at its cap for this sprint). Try the quick decision: " + decideLine + ". Exit 3: this card then passes."
+          : "Nothing was tried yet. (1) Read the story's own words: its criteria and its DECIDED lines outrank a plan row, a step file and the code; when they answer the question, that is the decision (source=rule). " +
+            "(2) Otherwise: " + decideLine + ". (3) Exit 3: the think-tier consult (escalating-to-thinker). Only a low-confidence consult may be asked or parked.";
+  return {
+    stage,
+    paused: true,
+    reason: HELD_BUILD,
+    context:
+      `This build is unattended and paused itself to ask (stage ${stage}). ${how} ` +
+      "Never recommend an option that goes against the story's words. Log what was decided: shipyard-data events emit execute_decision stage=" + stage + " subject=<id> source=rule|quick|consult decision=\"...\" rationale=\"<the story's line, or the consult's>\". " +
+      "This pause was the build's own, made only to ask: taking it back is yours to do (shipyard-data cursor resume execute). Then carry on; the review shows the decision to the owner.",
+  };
+}
+/** Consults dispatched since this sprint's builders started (the tail's last wave_1_dispatch tick), for the cap. */
+function consultsThisSprint(events) {
+  let start = 0;
+  for (let i = events.length - 1; i >= 0; i--) if (/^pipeline_tick_/.test(String(events[i].type)) && isExecute(events[i]) && String(events[i].stage ?? "") === "wave_1_dispatch") { start = i; break; }
+  return events.slice(start).filter((e) => e.type === "escalation_consult_dispatched").length;
 }
 
 export function run(hookInput, env) {
@@ -483,6 +617,15 @@ export function run(hookInput, env) {
   try { noteAvailable(dataDir, hookInput); } catch { /* best-effort: which sources this session can search */ }
   let verdict = null;
   try { verdict = decide(dataDir, hookInput); } catch { verdict = null; }
+  // A pass is spent only when the card is really shown: another rule below may still send it back, and the
+  // corrected card must find the same ladder record (logging here closed the window on the first try).
+  let passed = null;
+  if (verdict?.pass) { passed = verdict.stage; verdict = null; }
+  if (verdict?.paused) {
+    try { logEvent(dataDir, "unattended_ask_denied", { stage: verdict.stage, paused: true }); } catch { /* best-effort */ }
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: verdict.reason, additionalContext: verdict.context } }));
+    return 0;
+  }
   if (!verdict) {
     let shape = null;
     try { shape = decideShape(dataDir, hookInput); } catch { shape = null; }
@@ -508,6 +651,7 @@ export function run(hookInput, env) {
           return 0;
         }
         if (!explained) {
+          if (passed) { try { logEvent(dataDir, "execute_ask_passed", { stage: passed }); } catch { /* best-effort */ } }
           if (second?.note) notePassed(dataDir, second.note);
           // The card goes through. If the list did not hand it out, record it now
           // (only now: a card another rule sends back was never shown).
@@ -534,6 +678,6 @@ export function run(hookInput, env) {
   try { logEvent(dataDir, "unattended_ask_denied", { stage: verdict.stage }); } catch { /* best-effort */ }
   let tutorial = "";
   try { tutorial = tutorialBlock(dataDir, "refusal:unattended-ask"); } catch { tutorial = ""; }
-  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: verdict.reason, ...(tutorial ? { additionalContext: `Show the person this block as it is: ${tutorial.trim()}` } : {}) } }));
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: verdict.reason, additionalContext: verdict.context + (tutorial ? ` Show the person this block as it is: ${tutorial.trim()}` : "") } }));
   return 0;
 }
