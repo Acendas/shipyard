@@ -295,6 +295,28 @@ At the start and at the end. Never in the middle.
 
 If you cannot do the start items when the sprint starts, the stories that depend on them leave the sprint; they do not stop halfway. A check done by a person is recorded only from that person's answer; accepting the sprint does not confirm it. `shipyard-data sprint needs-you` prints the current line.
 
+## What is new in 4.1.3
+
+For Claude Code 2.1.355 and the 5.6 models, and from benchmark builds of the same three-story job. No migration.
+
+| Same job | 4.1.2 | 4.1.3 |
+|---|---|---|
+| Hidden tests passed | all | all |
+| Time | 60 min | 39 min |
+| Review rounds | 8 | 4 |
+| Build stopped to ask | 2 | 0 |
+
+| Area | What changed |
+|---|---|
+| A choice is decided once | A review finding the story does not decide gets no fix step. The build decides it once, writes it into the story, and the review lists it |
+| A build decides before it asks | An unattended build can stop for you only after its own decision steps are on record |
+| Reviews find what is wrong | One more test on code that is right is a criterion for the next discussion, not a defect |
+| Hands off | During a build the session itself does not edit the repository; builders do |
+| The advisor is gone | Claude Code retired it; the decision ladder is one step shorter |
+| Code Mode | Hooks, question cards and the agent list work when tools are called from a script |
+
+Every new check and the known limits: [UPGRADING.md](UPGRADING.md).
+
 ## What is new in 4.1.2
 
 From the same sprint as 4.1.1: it was built in about 6 hours and then fixed for over 10. This release moves that work earlier. No migration; a running sprint is never held by a new planning check.

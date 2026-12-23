@@ -2,9 +2,22 @@
 
 > **Note:** `/ship-init` was removed in v3.20.0. Onboarding now runs automatically on the first `/ship-status` in a project. Older sections below still mention `/ship-init` as historical record.
 
-## Unreleased
+## 4.1.2 → 4.1.3
 
-No migration. While `/ship-execute` runs, a new hook holds the session to the rule the skill already states: the orchestrator never edits or writes a repository file itself, and every step is built by a builder agent. The session may still commit. A second hook watches the test-first order inside the full builder; it only gives messages. Both hooks act on a sprint that has already started.
+No migration. Old review data and old events read as before. This release follows Claude Code 2.1.355 and the 5.6 models, drops the advisor, and fixes what three-story benchmark builds showed: review rounds that went in circles on a behaviour the story never decided, and an unattended build that stopped to ask before it had tried to decide. On the same job the build went from 60 to 39 minutes, from 8 review rounds to 4, and from 2 stops to none, with every hidden test passing both times. The review fixes went through six independent reviews.
+
+### Known limits
+
+- The last commit of the review fixes has had no independent review of its own. Each earlier round found something in the round before it.
+- The benchmark numbers were measured on the first commit of the choice work; the fixes after it are covered by tests only.
+- A reviewer that labels a real defect as a choice is caught only where the choice is decided.
+- A fix of a defect can still confirm a round whose screen differed when the same round also held that defect and nobody compared the screen again.
+- A park's rule reason is taken as typed. A consult that itself says "park" must be logged with `source=parked`.
+- `sprint fix-step add --finding` still takes a criterion's id. `verify record --exit 0` still takes a passing result on the session's word (see 4.1.2).
+- A pause you make, and a build that asks after it, were tested on recorded data, not in a live session.
+- A three-story build still costs about as much as before (about 8 percent less at list price); time is what dropped.
+
+While `/ship-execute` runs, a new hook holds the session to the rule the skill already states. While `/ship-execute` runs, a new hook holds the session to the rule the skill already states: the orchestrator never edits or writes a repository file itself, and every step is built by a builder agent. The session may still commit. A second hook watches the test-first order inside the full builder; it only gives messages. Both hooks act on a sprint that has already started.
 
 ### New checks that can stop a command
 
@@ -12,6 +25,10 @@ No migration. While `/ship-execute` runs, a new hook holds the session to the ru
 |---|---|
 | The session edits or writes a repository file during `/ship-execute` | While `/ship-execute` holds the execution lock, the `orchestrator-hands-off` hook refuses a repository write by the session itself: Edit, Write, MultiEdit or NotebookEdit on a repository file; a shell redirect or `tee` onto one; `sed -i`, `perl -i`, `cp`, `mv` or `git mv` onto one; Python or `node -e` code that writes one; `git apply`, `git am` and `patch`. Integration (`git merge`, `git rebase`, `git cherry-pick`, `git stash`, `git worktree`) is never refused, and the data folder, `/tmp`, `.git/` and `.claude/` stay writable (`.claude/worktrees/` does not). The session's own `git commit` always passes. It may commit work a builder left uncommitted, a merge or a state update. A commit is never a way to land a change of its own, and a write elsewhere in the same command is still refused. The hook does not see every way to write (`xargs sed -i`, `find -exec`, text inside `$( )`), so it is a reminder and not a wall. Pass: dispatch the step's builder (`dispatching-task-loop`, Which agent), and send a fix to that builder or to a fix step (`sprint fix-step add`). A refusal is logged as `orchestrator_write_refused` |
 | An agent that is not one of Shipyard's changes the repository during `/ship-execute` | The same hook refuses the same writes, and a `git commit` in this repository, by an agent whose type is not `shipyard:*`, except while the cursor stands at `sprint_refactor` or `wave_<N>_refactor`, where Shipyard's refactor pass runs as a `general-purpose` agent. Pass: the work goes to a builder, as above. A refusal is logged as `foreign_agent_write_refused` |
+
+| A Shipyard helper writes into the plugin's own folder | The write hook refuses it, with one calm line for you and the steps for the helper, and logs `plugin_file_write_refused`. In a watched build a small-model helper tried to overwrite one of Shipyard's own reference files and the build waited at a permission prompt. A data folder inside the plugin folder stays writable |
+| An approve after a screen that differed | `story-review record --verdict approve` is refused when an earlier round said the screen differs from its design and this round did not compare it again (`--design MATCHES` with a `ui verify --level screen` run newer than that round). No code change is needed for it. The other way out is your words: `story-review disposition <story> --via accepted --answer "…"` |
+| Excusing the awaited finding is not the end of a wait | While a story waits on fix steps, a later round's finding with no fix step, a round whose findings did not parse, a screen that differs, or a decision that asks for a change keeps the story open, also after the awaited finding was accepted by id or closed with no change. Accepting findings by id says which others are still owed; a screen is named `<story>-r<round>-design` |
 
 ### Notes and new commands (these never stop a command)
 
