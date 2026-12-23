@@ -153,3 +153,17 @@ test("a check left open at the review survives the archive: still listed, still 
     assert.equal(run(f.d, "sprint", "needs-you").stdout.trim(), "you: no sprint is running");
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
+
+test("the words after --answer are the person's: an answer that reads like the flag is not the flag", () => {
+  const f = fixture();
+  try {
+    f.story("");
+    f.step("P001", { status: "done", person: AFTER });
+    f.sprint([["P001"]]);
+    const r = run(f.d, "sprint", "person-check", "P001", "--answer", "--failed");
+    assert.equal(r.status, 0, r.stderr);
+    const text = readFileSync(join(f.d, "spec/steps", "P001-x.md"), "utf8");
+    assert.match(text, /^person_done: /m);
+    assert.doesNotMatch(text, /^person_failed: /m);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+});

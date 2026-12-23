@@ -2,6 +2,39 @@
 
 > **Note:** `/ship-init` was removed in v3.20.0. Onboarding now runs automatically on the first `/ship-status` in a project. Older sections below still mention `/ship-init` as historical record.
 
+## 4.1.3 → 4.2.0
+
+No migration. Nothing a command checks has changed: this release adds a view and four ways to act without a model turn. They are hooks modules ("mods"), which Claude Code runs beside the plugin's command hooks. They were built and tried on Claude Code 2.1.357.
+
+| New | What it does |
+|---|---|
+| `/ship-nav [spec\|backlog\|sprint\|release\|you]` | Opens a pane beside the chat. Spec: epics, stories, steps and each story's criteria. Backlog: the list in its order, ideas below. Sprint: stage, agents at work, waves. Release: each version and what is left. You: your open checks and the decisions made for you |
+| `/ship-board` | The Backlog view. `/ship-board text` prints the board as `shipyard-data backlog board` writes it |
+| A line above the prompt | How far a running command is, for discuss, plan, build and review. Two commands side by side: the one that waits for you is first |
+| `idea: <title>` at the prompt | Runs `shipyard-data idea capture`. The prompt is not sent to the model. If the capture fails, the prompt goes on as typed |
+| `u` `d` `t` in the Backlog view | Runs `shipyard-data backlog move … --why "<your words>"` |
+| `c` `x` in the You view | Runs `shipyard-data sprint person-check <step> --answer "<your words>"` |
+| Right-click on an id or a ticket key (desktop app) | Shows the record in the pane, or opens its ticket |
+| `shipyard-data nav [--json]` | The one read behind all of the above. It writes nothing |
+
+The mods show and collect. They never write a record themselves, no check reads anything they store, and in a folder that never ran Shipyard they make no call at all.
+
+### Known limits
+
+- Run and looked at on Claude Code 2.1.357, in a terminal, on a copy of one real project. Not seen: the desktop app's right-click menu, a narrow terminal, the notices, the Release view with real versions, Windows.
+- A Claude Code older than 2.1.287 has no mods. What it does with the second hooks file (`hooks/mods.json`) and the `types` entry in the manifest was not tried. The file with Shipyard's own hooks is unchanged.
+- The progress numbers come from made-up records and tests; no real discussion, plan or review has been watched with them yet. A plan's bar counts six things its commands put on record, so it moves in jumps, and a check your project has switched off stays open.
+- After `idea:` is captured, Claude Code leaves the words in the prompt box. A second Enter says "Already captured"; clear the box to go on.
+- A ticket link needs the ticket's address on the record (`upstream.url`, written by a tracker pull). A ticket linked by key alone has no link.
+- A number in the Backlog view is the item's place among what is left: stories in the sprint or done are not counted, so it can be one lower than the place `backlog move` prints.
+- Two independent reviews found 16 points in the mods and all were fixed; the fixes of the second review have had no review of their own.
+- Not built: the explanation drawn with a question card, a calm row for a held call, a "disagree" mark on a decision, sound.
+
+### Also fixed
+
+- `sprint person-check <step> --answer "--failed"` recorded the check as failed. The words after `--answer` are the answer.
+- `sprint needs-you` data: the checks for the review are listed also while the sprint is paused or a start item is open.
+
 ## 4.1.2 → 4.1.3
 
 No migration. Old review data and old events read as before. This release follows Claude Code 2.1.355 and the 5.6 models, drops the advisor, and fixes what three-story benchmark builds showed: review rounds that went in circles on a behaviour the story never decided, and an unattended build that stopped to ask before it had tried to decide. On the same job the build went from 60 to 39 minutes, from 8 review rounds to 4, and from 2 stops to none, with every hidden test passing both times. The review fixes went through six independent reviews.

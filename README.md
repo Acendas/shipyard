@@ -295,6 +295,20 @@ At the start and at the end. Never in the middle.
 
 If you cannot do the start items when the sprint starts, the stories that depend on them leave the sprint; they do not stop halfway. A check done by a person is recorded only from that person's answer; accepting the sprint does not confirm it. `shipyard-data sprint needs-you` prints the current line.
 
+## What is new in 4.2.0
+
+Shipyard beside the chat. The plugin adds a pane, a line above the prompt and two commands that run with no model turn (tried on Claude Code 2.1.357). They show what Shipyard has on record and take your presses; every change still goes through the same CLI commands. No migration.
+
+| You do | You get |
+|---|---|
+| `/ship-nav` | A pane with five views: the spec as a tree, the backlog in order, the sprint by wave, releases, and what waits for you. Move with `j` `k`, unfold with `l`, open a ticket with `o` |
+| `/ship-board` | The backlog view. `u` `d` `t` move an item up, down or to the top; it asks why first |
+| Nothing | One line above the prompt while a command runs: `build · sprint-003 · wave 2/3 · ▓▓▓░░░ 4/9 steps · running the tests 7 min`. The same for a discussion, a plan and a review. It turns yellow when you are needed |
+| Type `idea: gift cards` | The idea is captured at once and nothing is sent to the model |
+| `c` or `x` on a check of yours | Your check is recorded with your own words |
+
+Details and known limits: [UPGRADING.md](UPGRADING.md).
+
 ## What is new in 4.1.3
 
 For Claude Code 2.1.355 and the 5.6 models, and from benchmark builds of the same three-story job. No migration.

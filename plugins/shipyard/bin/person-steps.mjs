@@ -186,8 +186,8 @@ export function needsYou(dataDir) {
   const afterOpen = p.after.filter((s) => !s.person_done && !s.person_failed);
   const atReview = afterOpen.length + p.story_checks.length;
   const tail = atReview ? ` (${atReview} check${atReview === 1 ? "" : "s"})` : "";
-  if (paused) return { now: true, phrase: `you: needed now · the sprint is paused${note ? `: ${note.slice(0, 80)}` : ""}`, waiting: open, at_review: atReview, earlier };
-  if (open.length) return { now: true, phrase: `you: needed now · ${open.map((s) => `${s.id} ${s.task}`.trim()).join("; ").slice(0, 140)}`, waiting: open, at_review: atReview, earlier };
+  if (paused) return { now: true, phrase: `you: needed now · the sprint is paused${note ? `: ${note.slice(0, 80)}` : ""}`, waiting: open, at_review: atReview, after: afterOpen, story_checks: p.story_checks, earlier };
+  if (open.length) return { now: true, phrase: `you: needed now · ${open.map((s) => `${s.id} ${s.task}`.trim()).join("; ").slice(0, 140)}`, waiting: open, at_review: atReview, after: afterOpen, story_checks: p.story_checks, earlier };
   return { now: false, phrase: `you: not needed until the review${tail}`, waiting: [], at_review: atReview, after: afterOpen, story_checks: p.story_checks, earlier };
 }
 
@@ -196,7 +196,9 @@ export function main(dataDir, args = []) {
     const flag = (n) => { const i = args.indexOf(n); return i === -1 ? "" : String(args[i + 1] ?? ""); };
     const id = args[1] && !args[1].startsWith("--") ? args[1] : "";
     if (!id) { process.stderr.write("usage: sprint person-check <step id> --answer \"<their words>\" [--failed]\n"); process.exit(2); }
-    const r = recordPersonCheck(dataDir, id, { answer: flag("--answer"), failed: args.includes("--failed") });
+    // The words after --answer are the person's, whatever they look like: an answer that reads "--failed" is not the flag.
+    const answerAt = args.indexOf("--answer");
+    const r = recordPersonCheck(dataDir, id, { answer: flag("--answer"), failed: args.some((a, i) => a === "--failed" && (answerAt === -1 || i !== answerAt + 1)) });
     (r.ok ? process.stdout : process.stderr).write(`shipyard-data sprint person-check: ${r.message}\n`);
     process.exit(r.code);
   }
