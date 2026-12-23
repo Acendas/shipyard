@@ -60,7 +60,7 @@ import { pathContext } from "./review-rounds.mjs";
 import { milestoneGreenFor } from "./milestone.mjs";
 import { effectiveVerifyMode } from "./config-read.mjs";
 import { readProbeCommand } from "./probe-command.mjs";
-import { findingsHeld, roundFindings } from "./review-rounds.mjs";
+import { findingsHeld, isDefectClass, roundFindings } from "./review-rounds.mjs";
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "shipyard-data.mjs");
 const FM_RE = /^---\r?\n([\s\S]*?)\r?\n---/;
@@ -492,8 +492,28 @@ export function tidyBeforeDefects(dataDir, fixes) {
     if (!last) continue;
     const held = findingsHeld(events, story, dataDir);
     const here = new Set(fixes.filter((f) => !f.tidy && f.story === story).flatMap((f) => list(f.finding)));
-    const loose = roundFindings(story, last).filter((x) => x.finding_class !== "tidy" && x.finding_class !== "criterion" && !held.has(x.id) && !here.has(x.id)).map((x) => x.id);
+    const loose = roundFindings(story, last).filter((x) => isDefectClass(x) && !held.has(x.id) && !here.has(x.id)).map((x) => x.id);
     if (loose.length) problems.push(`${story}: the tidy step runs after the story's defect steps, and ${loose.join(", ")} ha${loose.length === 1 ? "s" : "ve"} no fix step: put the defect steps in the same input (\`shipyard-data story-review fixes ${story} --probe "<cmd>" --out <file>\` writes both) or add them first`);
+  }
+  return problems;
+}
+
+/**
+ * A choice is decided before it is built: a fix that names a review finding of class `choice`
+ * is refused. `story-review decide … --change` turns it into a defect with the decision's words.
+ * An unreadable ledger refuses nothing.
+ */
+export function undecidedChoices(dataDir, fixes) {
+  const problems = [];
+  let ledger = null;
+  try { ledger = JSON.parse(readFileSync(join(dataDir, "sprints", "current", ".story-reviews.json"), "utf8")); } catch { return problems; }
+  for (const f of fixes) {
+    const rounds = Array.isArray(ledger?.stories?.[f.story]?.rounds) ? ledger.stories[f.story].rounds : [];
+    const all = rounds.flatMap((r) => roundFindings(f.story, r));
+    const closed = list(f.finding).filter((id) => all.some((x) => x.id === id && x.finding_class === "choice" && x.decided));
+    if (closed.length) problems.push(`fix "${f.title}": ${closed.join(", ")} ${closed.length === 1 ? "was" : "were"} decided as built, so there is nothing to fix${all.some((x) => closed.includes(x.id) && x.decided?.provisional) ? " (a provisional line changes only on the owner's word: `story-review decide … --source owner --answer \"…\" --change`)" : ""}`);
+    const open = list(f.finding).filter((id) => all.some((x) => x.id === id && x.finding_class === "choice" && !x.decided));
+    if (open.length) problems.push(`fix "${f.title}": ${open.join(", ")} ${open.length === 1 ? "is a choice" : "are choices"} the story does not make, so there is nothing to fix yet. Decide ${open.length === 1 ? "it" : "each"} once (\`shipyard-data story-review decide ${f.story} --finding <id> --text "<the rule>" --source <story|quick|consult|owner>\`; add --change when the code must change), then add the step`);
   }
   return problems;
 }
@@ -552,6 +572,7 @@ export function fixStepAdd(dataDir, o, { out = (s) => process.stdout.write(s) } 
   }
   problems.push(...heldAlready(dataDir, fixes, { recs, sprintSteps }));
   problems.push(...tidyBeforeDefects(dataDir, fixes));
+  problems.push(...undecidedChoices(dataDir, fixes));
   if (problems.length) throw err(3, `nothing was written; ${problems.length} problem${problems.length === 1 ? "" : "s"}:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
 
   fixes.forEach((f, i) => {

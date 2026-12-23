@@ -90,6 +90,17 @@ under UNSTATED_CASES with the criterion id and the one-line case. A sprint's
 review asked for sixteen such cases after the code was built and right; each
 cost a fix step and a review round. They belong here.
 
+Look for the input two lines answer differently. Take the criteria and the
+`DECIDED` lines in pairs and find an input where following one breaks the
+other, or where a builder must pick a behaviour the story does not pick and
+the pick changes what the user gets (kept, lost, shown as wrong). For each:
+a small concrete example, the two outcomes, the line on each side, and one
+question with the answer you recommend. At most six, the likeliest
+disagreement first: report them under UNPICKED_BEHAVIOUR. A sprint spent five
+review rounds on one of these (a file with a broken quote: "one error per
+record" against "good rows are still returned"); a critic asked this question
+found it before any code was written.
+
 Check the story against the request. Read the person's own words (the
 request, the answers on the question list) beside every scenario and every
 ASSUMED line. One that takes back something those words promise: report it
@@ -117,6 +128,7 @@ Return:
   MISSING_ERROR_STATES: <happy-path-only paths that should specify failure>
   UNSTATED_CASES: <AC id — the edge input no scenario states — what the story's words say should happen, or "not said">
   REQUEST_CONTRADICTED: <the person's words — the scenario or ASSUMED line that takes them back>
+  UNPICKED_BEHAVIOUR: <a concrete input — outcome A (its line) — outcome B (its line) — the question, with the recommended answer>
 
 If you genuinely have no challenges:
   STATUS: NO_CHALLENGES
@@ -136,7 +148,7 @@ You are READ-ONLY: no edits, no commits, no spawning subagents.
 
    Render each policy-shaped item as chat text first — the critic's finding verbatim, its evidence, and your recommended fix (compact list) — then put each decision on the question list (`shipyard-data discuss-questions add`) and ask what the list hands out, one card at a time. The critic's return is a subagent payload the user has never seen, so the render step is mandatory (rules printed at startup under SHIPYARD_STARTUP_RULES). Do not present the critic's findings as questions for the user to interpret — present them as: "Critic flagged [issue]. Recommend [fix]. Apply? (apply / modify / skip — log as accepted-risk)".
    **An UNMEETABLE_CRITERIA item is always a question for the owner**, never a mechanical fix: write the measured numbers and the options (reword the criterion, change the thing it measures, drop it) in the chat, recommend one, and put it on the question list. The story is not approved while one is open.
-   **An UNSTATED_CASES item whose outcome the story's own words already decide** (the same rule, one more input) is added as a row of that criterion's scenario, with no question: it adds no policy. It shows in the approval summary like every other criterion. One whose outcome is "not said" is a question on the list. **A REQUEST_CONTRADICTED item is fixed to follow the person's words**, and said in the chat; it is a question only when the words themselves can be read two ways.
+   **An UNSTATED_CASES item whose outcome the story's own words already decide** (the same rule, one more input) is added as a row of that criterion's scenario, with no question: it adds no policy. It shows in the approval summary like every other criterion. One whose outcome is "not said" is a question on the list. **An UNPICKED_BEHAVIOUR item is a question on the list**, shown with its example; several that each have a recommended answer go in one card ("use the recommended answers for these cases?"), and every answer is written into the story as a `DECIDED` line. **A REQUEST_CONTRADICTED item is fixed to follow the person's words**, and said in the chat; it is a question only when the words themselves can be read two ways.
 3. For CONCERN items: note them in the feature's `## Decision Log` as "Critic flagged — [summary]. Accepted because: [your reasoning]" or fix if quick (mechanical only — semantic CONCERNs go through AskUserQuestion per the rule above).
 4. For RECONSIDER verdicts from Pass 3 (steel-man challenges): AskUserQuestion with both options and the critic's reasoning, plus your recommendation
 5. If the critic identified assumptions that the spec relies on silently, **do NOT make them explicit in the spec silently.** These items follow the same render-first rule as step 2 — the steel-man reasoning and the assumption text appear as chat text above the ask, never only inside the question. Making an assumption explicit IS a policy decision (you're committing the spec to a specific reading the user may not have intended). AskUserQuestion: "Critic flagged silent assumption: [text]. Apply as explicit acceptance criterion / Apply as Technical Notes line / Decline (assumption may not be load-bearing)". Default-recommend "Apply as Technical Notes line" — that's the lowest-commitment way to surface the assumption without baking it into the test contract.

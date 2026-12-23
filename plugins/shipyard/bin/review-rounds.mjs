@@ -163,10 +163,11 @@ function concernOf(tags) {
   return t.find((x) => SPEC_TAGS.includes(x.toUpperCase()))?.toUpperCase()
     ?? t.find((x) => !/^confidence:/i.test(x) && !/^[A-Z]+-?\d+[a-z]?$/.test(x)) ?? null;
 }
-/** A stated kind: "defect", "tidy" or "criterion" (also written "test-gap"); anything else is null (read as defect). */
+/** A stated kind: "defect", "tidy", "criterion" (also written "test-gap") or "choice"; anything else is null (read as defect). */
 function kindWord(v) {
   const w = String(v ?? "").trim().toLowerCase().replace(/[^a-z]/g, "");
   if (w === "criterion" || w === "testgap" || w === "missingcriterion") return "criterion";
+  if (w === "choice" || w === "ownerchoice" || w === "opendecision") return "choice";
   return w === "tidy" || w === "defect" ? w : null;
 }
 /** A finding class slug: lower case, words joined by "-", 2 to 40 characters; else null. */
@@ -227,6 +228,37 @@ export function isCriterionFinding(f, { perspective = null } = {}) {
 }
 
 /**
+ * A choice the story does not make (the owner's sprint of 2026-12-23: five review rounds on one
+ * story, every one about broken quotes in a file, each fix picking a side the next round reversed).
+ * The story's words support two behaviours for an input, or say nothing about it, so a "fix" would
+ * be a pick. It gets no fix step until it is decided once (`story-review decide`), and the decision
+ * is written into the story, where every later reviewer and builder reads it.
+ *
+ * Only on the reviewer's explicit `kind: choice`. Never the tester's finding, a failed done rule or
+ * a mutation survivor (those are about proof), and never a finding whose rule id or class says a
+ * test proves nothing. Unstated or unknown is `defect`, the safe side.
+ */
+export function isChoiceFinding(f, { perspective = null } = {}) {
+  if (!f || f.kind !== "choice") return false;
+  if (f.source === "done-rule" || f.mutant) return false;
+  if ((perspective ?? f.perspective) === "tester" || (f.item !== undefined && f.item !== null)) return false;
+  // Never about proof or protection: a test that proves nothing, something not built, a security hole.
+  if (CHOICE_NEVER_CONCERNS.has(String(f.concern ?? "").trim().toLowerCase())) return false;
+  const words = `${f.summary ?? ""} ${f.detail ?? ""}`;
+  // "Does not fail" is ordinary wording for behaviour ("a bad row does not fail the import"): it is about proof only beside a word for a test.
+  if (DEFECT_RULES.test(words) || NOT_PROVEN.test(words) || (TEST_CANNOT_FAIL.test(words) && ABOUT_A_TEST.test(words))) return false;
+  if (TEST_CANNOT_FAIL_CLASS.test(String(f.class ?? ""))) return false;
+  return true;
+}
+const ABOUT_A_TEST = /\b(?:tests?|assert\w*|checks?|specs?|mocks?|stubs?|mutants?|mutation|vacuous|tautolog\w*)\b/i;
+const CHOICE_NEVER_CONCERNS = new Set(["tests", "test", "missing", "security", "mutation", "done", "accessibility"]);
+
+/** True for a finding that needs a fix: not tidy, not a criterion to discuss, not a choice still to decide. One rule for every counter. */
+export function isDefectClass(f) {
+  return !["tidy", "criterion", "choice"].includes(f?.finding_class);
+}
+
+/**
  * A finding's class, decided here and nowhere else. `tidy` only when the
  * reviewer wrote `kind: tidy` AND the finding is on the tidy allow-list: a
  * concern in TIDY_CONCERNS, a failed done rule marked `(tidy)`
@@ -236,6 +268,7 @@ export function isCriterionFinding(f, { perspective = null } = {}) {
  */
 export function findingClass(f, { perspective = null } = {}) {
   if (isCriterionFinding(f, { perspective })) return "criterion";
+  if (isChoiceFinding(f, { perspective })) return "choice";
   if (f?.kind !== "tidy") return "defect";
   if (DEFECT_RULES.test(String(f?.summary ?? ""))) return "defect";
   if (TEST_CANNOT_FAIL.test(String(f?.summary ?? "")) || TEST_CANNOT_FAIL_CLASS.test(String(f?.class ?? ""))) return "defect";

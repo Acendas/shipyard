@@ -125,7 +125,21 @@ criterion to add when the story is next discussed, where tests are decided.
 Do not hunt for edits to the code that the tests would not notice: that is
 mutation testing, a separate step, not this review.
 
-**Kind and class.** Under each finding write `kind: defect|tidy|criterion` and
+**A choice is not a defect.** When the fix for what you found would be
+picking a behaviour the story does not pick (its words support two readings
+for this input, two of its lines pull against each other, or it says nothing
+about the input), write `kind: choice` under it. Give the input, what the
+code does with it now, and each reading with the story line it rests on (or
+"the story is silent"). Do not recommend a fix. The build decides it once and
+writes the decision into the story as a `DECIDED` line; from then on that
+line is the story's word, the owner's or the build's alike, and code that
+follows it is not a finding. At most three per story, and only where the pick
+changes what a user gets (what is kept, lost, charged or shown as wrong); the
+wording of a message is a choice only when the story quotes the text. A
+defect is only this: the code breaks a line of the story, and you can quote
+the line.
+
+**Kind and class.** Under each finding write `kind: defect|tidy|criterion|choice` and
 `class: <slug>`. Every spec finding (PARTIAL, MISSING, OVER-BUILT) is a
 defect for the CLI unless it is a criterion as above (write it as a PARTIAL
 line with `kind: criterion`); a MET line is not a finding.

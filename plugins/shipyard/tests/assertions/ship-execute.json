@@ -6036,5 +6036,23 @@
     "type": "contains",
     "pattern": "is not a way around the ladder",
     "why": "a build paused itself three times to ask with no quick decision and no consult on record; the card is now held by the hook"
+  },
+  {
+    "name": "choice_is_decided_once_and_written_into_the_story",
+    "type": "contains",
+    "pattern": "shipyard-data story-review decide <story> --finding <id>",
+    "why": "a build decision about behaviour lived only in the event log, so the next reviewer raised it again: five rounds on one story"
+  },
+  {
+    "name": "never_stop_the_sprint_for_a_choice",
+    "type": "contains",
+    "pattern": "Never stop the sprint for a choice.",
+    "why": "the build parked twice for calls the ladder settles"
+  },
+  {
+    "name": "park_needs_the_last_rung",
+    "type": "contains",
+    "pattern": "while the last rung is not on record since the build's last logged decision for that subject",
+    "why": "parking was a way around the ladder: no quick decision and no consult before two stops"
   }
 ]

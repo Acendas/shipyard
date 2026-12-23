@@ -3099,6 +3099,13 @@
   "why": "tests are the acceptance criteria: the edges are found in the discussion, not asked for by the review"
  },
  {
+  "name": "critic_hunts_unpicked_behaviour",
+  "type": "contains",
+  "pattern": "UNPICKED_BEHAVIOUR:",
+  "target": "ref:phase-quality-and-critique.md",
+  "why": "a sprint spent five review rounds on one input two story lines answered differently; a critic asked the question found it before any code"
+ },
+ {
   "name": "critic_checks_story_against_request",
   "type": "contains",
   "pattern": "REQUEST_CONTRADICTED:",

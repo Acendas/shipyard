@@ -71,6 +71,102 @@ test("overlap gate exemptions: the last wave, overlap_waves: false, and in-place
   } finally { last.cleanup(); }
 });
 
+test("park gate: an unattended sprint build cannot stop for the owner before its ladder ran", () => {
+  const p = project();
+  try {
+    const park = (reason = "owner_choice") => p.run(["cursor", "escalate", "execute", `reason=${reason}`]);
+    const emit = (...kv) => assert.equal(p.run(["events", "emit", ...kv]).code, 0);
+    for (const st of ["preflight", "salvage", "load", "readiness", "wave_1_dispatch", "wave_1_waiting"]) assert.equal(p.adv(st).code, 0);
+    let r = park();
+    assert.equal(r.code, 3, r.out + r.err);
+    assert.match(r.err, /the decision ladder has not run/);
+    assert.match(r.err, /run the think-tier consult/);
+    assert.match(r.err, /story-review decide/);
+    assert.equal(readEvents(p.dataDir, 500).filter((e) => e.type === "park_refused").length, 1);
+    assert.match(readFileSync(join(p.dataDir, "sprints", "current", "EXECUTE-CURSOR.md"), "utf8"), /status: in_progress/, "nothing was changed");
+    // a consult from before the build's last decision is about something else
+    emit("escalation_consult_dispatched", "pipeline=ship-execute", "subject=P001");
+    emit("escalation_consult_returned", "pipeline=ship-execute", "subject=P001", "confidence=high");
+    emit("execute_decision", "stage=wave_1_waiting", "subject=P001", "source=consult", "decision=redispatch");
+    assert.equal(park().code, 3);
+    // the note a session writes when it parks does not open the gate
+    emit("execute_decision", "stage=wave_1_waiting", "subject=P002", "source=parked", "decision=stopped for the owner");
+    assert.equal(park().code, 3);
+    emit("quick_decision", "stage=wave_1_waiting", "subject=P002", "decided=false", "confidence=medium");
+    assert.match(park().err, /run the think-tier consult/, "a quick decision alone is not the last rung while a consult can run");
+    assert.equal(park("hard_ceiling_stage_wave_1_waiting").code, 3 - 3, "a park the CLI itself asks for is never held");
+  } finally { rmSync(p.root, { recursive: true, force: true }); }
+});
+
+test("park gate: a consult that came back opens it; so does a quick decision when no consult can run; other modes are free", () => {
+  let p = project();
+  try {
+    const emit = (...kv) => assert.equal(p.run(["events", "emit", ...kv]).code, 0);
+    for (const st of ["preflight", "salvage", "load", "readiness", "wave_1_dispatch"]) assert.equal(p.adv(st).code, 0);
+    emit("escalation_consult_dispatched", "pipeline=ship-execute", "subject=P002");
+    assert.equal(p.run(["cursor", "escalate", "execute", "reason=blocked_step"]).code, 3, "dispatched and not back yet");
+    emit("escalation_consult_returned", "pipeline=ship-execute", "subject=P002", "confidence=high");
+    assert.equal(p.run(["cursor", "escalate", "execute", "reason=blocked_step"]).code, 0, "the consult ran: what it recommends, a park included, is the decision");
+  } finally { rmSync(p.root, { recursive: true, force: true }); }
+  p = project();
+  try {
+    { const c = join(p.dataDir, "config.md"); const t = readFileSync(c, "utf8"); writeFileSync(c, /^escalation:\n/m.test(t) ? t.replace(/^escalation:\n/m, "escalation:\n  enabled: false\n") : t.replace(/\n---\s*$/, "\nescalation:\n  enabled: false\n---\n")); }
+    for (const st of ["preflight", "salvage", "load", "readiness", "wave_1_dispatch"]) assert.equal(p.adv(st).code, 0);
+    const r = p.run(["cursor", "escalate", "execute", "reason=blocked_step"]);
+    assert.equal(r.code, 3); assert.match(r.err, /no consult can run/);
+    assert.equal(p.run(["events", "emit", "quick_decision", "stage=wave_1_dispatch", "subject=P002", "decided=false"]).code, 0);
+    assert.equal(p.run(["cursor", "escalate", "execute", "reason=blocked_step"]).code, 0);
+  } finally { rmSync(p.root, { recursive: true, force: true }); }
+  p = project("  unattended: false\n");
+  try {
+    for (const st of ["preflight", "salvage", "load", "readiness", "wave_1_dispatch"]) assert.equal(p.adv(st).code, 0);
+    assert.equal(p.run(["cursor", "escalate", "execute", "reason=blocked_step"]).code, 0, "an attended build parks as before");
+  } finally { rmSync(p.root, { recursive: true, force: true }); }
+  p = project();
+  try {
+    for (const st of ["preflight", "salvage", "load", "readiness"]) assert.equal(p.adv(st).code, 0);
+    assert.equal(p.run(["cursor", "escalate", "execute", "reason=readiness_failed"]).code, 0, "before the builders start a park is free");
+  } finally { rmSync(p.root, { recursive: true, force: true }); }
+});
+
+test("park gate, by event log: the record is per subject; rule stops are free by exact word; every documented way to the park works", async () => {
+  const { parkNeedsLadder } = await import("../bin/cursor-cli.mjs");
+  const p = project();
+  try {
+    const prior = { fm: { status: "in_progress", stage: "sprint_full_tests", sprint: "sprint-001" } };
+    const tick = { type: "pipeline_tick_started", pipeline: "ship-execute", stage: "wave_1_dispatch" };
+    const next = { type: "pipeline_tick_started", pipeline: "ship-execute", stage: "wave_2_dispatch" };
+    const D = (s) => ({ type: "escalation_consult_dispatched", subject: s }), back = (s, confidence) => ({ type: "escalation_consult_returned", subject: s, confidence });
+    const failed = (s) => ({ type: "escalation_consult_failed", subject: s, reason: "recommendation_failed" });
+    const dec = (source, subject) => ({ type: "execute_decision", source, subject });
+    const gate = (reason, evs, subject = "") => parkNeedsLadder(p.dataDir, "ship-execute", prior, reason, [tick, ...evs], subject);
+    for (const r of ["milestone_red", "milestone_build_red", "milestone_unmapped", "tree_unreadable", "user_flow_probe_missing", "user_flow_probe_failed", "risk_cap_reached", "hard_ceiling_stage_sprint_full_tests"]) assert.equal(gate(r, [dec("rule", "x")]), null, r);
+    for (const r of ["stale_question_for_owner", "presumed_dead_builder", "milestone_red_owner_choice", "hard_ceiling_stage_wave_1_build", "session_budget"]) assert.ok(gate(r, []), r);
+    // the documented ways through
+    assert.equal(gate("blocked_step", [D("P1"), back("P1", "low"), dec("consult", "P1")]), null, "a low consult, its own record, then the park");
+    assert.equal(gate("blocked_step", [D("P1"), back("P1", "high"), dec("consult", "P1"), failed("P1")]), null, "applied, logged, and the recommendation failed");
+    assert.equal(gate("blocked_step", [D("P1"), failed("P1")]), null, "the consult itself died");
+    assert.equal(gate("blocked_step", [D("P1"), dec("rule", "patch_budget"), back("P1", "low")]), null, "another subject's decision does not use it up");
+    assert.equal(gate("blocked_step", [D("P1"), D("P2"), back("P1", "high"), dec("consult", "P1"), back("P2", "low")]), null, "two consults out");
+    // not a way through
+    assert.ok(gate("blocked_step", [D("P1"), back("P1", "high"), dec("consult", "P1")]), "a sure consult was applied");
+    assert.ok(gate("blocked_step", [D("P1"), back("P1", "high"), dec("consult")]), "also when its decision names no subject");
+    assert.match(gate("blocked_step", [D("P1")]), /has not come back/);
+    assert.ok(gate("blocked_step", [{ type: "escalation_consult_failed", subject: "P1" }]), "a failure with nothing tried before it");
+    assert.ok(gate("blocked_step", [{ type: "quick_decision", subject: "P1", decided: false }, failed("P1")]), "an undecided quick decision plus a typed failure, with consults to spare");
+    assert.ok(gate("owner_choice", [D("S001-r1-1"), back("S001-r1-1", "low"), { type: "story_decided", story: "S001", findings: ["S001-r1-1"] }, next]), "a choice's consult was used by its decision");
+    assert.ok(gate("owner_choice", [D("S001-r1-1"), back("S001-r1-1", "low"), dec("consult", "S001")]), "a choice's consult opens no park, with or without its decision");
+    assert.ok(gate("owner_choice", [D("P1"), back("P1", "low"), next]), "an old record does not carry an unnamed park past a stage change");
+    assert.equal(gate("blocked_step", [D("P1"), back("P1", "low"), next], "P1"), null, "named, it does");
+    assert.ok(gate("blocked_step", [D("P1"), back("P1", "low")], "P2"), "another subject's consult");
+    assert.ok(gate("blocked_step", [D("P1"), back("P1", "low"), { type: "pipeline_terminal", pipeline: "ship-execute", outcome: "escalated" }]), "a park that was taken used it");
+    const q = { type: "quick_decision", subject: "P1", decided: true, choice: "A" };
+    assert.match(gate("blocked_step", [q, dec("quick", "P1")]), /already chose "A": apply it/);
+    assert.equal(gate("blocked_step", [q, dec("quick", "P1"), failed("P1")]), null);
+    assert.ok(gate("blocked_step", Array.from({ length: 6000 }, () => ({ type: "command_run" }))), "a long sprint: read from the sprint's events, not a tail");
+  } finally { rmSync(p.root, { recursive: true, force: true }); }
+});
+
 test("unattended hook: this session's question is denied past readiness; other sessions, early stages, a paused cursor and unattended:false are allowed", () => {
   const p = project();
   try {

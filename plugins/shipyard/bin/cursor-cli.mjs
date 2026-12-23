@@ -64,11 +64,13 @@ import {
   evaluateTerminalGate,
   parseFrontmatter,
   readEvents,
+  readSprintEvents,
   liveAgents,
   parseWaves,
   sprintStoryIds,
 } from "./terminal-gate.mjs";
 import { writeProgress } from "./progress-render.mjs";
+import { readEscalation, readQuickDecisions, readUnattended } from "./config-read.mjs";
 import { effectiveVerifyMode, hasConfiguredCommand, readMaxSessionMinutes, readPresumedDeadMinutes, readRefactorScope, readPatchWaveTests, readOverlapWaves, readExecutionIsolation, readTriageSprintFindings, resolveIsolationValue } from "./config-read.mjs";
 import { sprintFindings } from "./sprint-findings.mjs";
 import { checkReviewDocument } from "./review-pack.mjs";
@@ -1287,6 +1289,100 @@ export function cursorPause(dataDir, pipelineArg, rest, { now = new Date() } = {
 
 /** ---- escalate ------------------------------------------------------ */
 
+/** Stages where a person is at the keyboard or nothing has started: a park there is free. */
+const PARK_FREE_STAGES = /^(preflight|salvage|load|readiness|single_task|hotfix|terminal_)/;
+/**
+ * Stops a written rule sends the build to, after its own bounded attempts: no decision is open, so no
+ * ladder is owed. Exact words, never a prefix a session could type its way into
+ * (`stale_question_for_owner` used to pass). The hard ceiling names the stage the cursor is on.
+ */
+const PARK_RULE_REASONS = new Set(["milestone_red", "milestone_build_red", "milestone_unmapped", "tree_unreadable", "user_flow_probe_missing", "user_flow_probe_failed", "risk_cap_reached"]);
+
+/**
+ * Parking is the ladder's last step, not a way around it (the owner's run of 2026-12-23: an
+ * unattended sprint stopped twice for the owner, the log held no quick decision and no consult,
+ * and both calls were ones the ladder settles). For a running unattended sprint build, a park
+ * needs the last rung on record for the thing it parks: a think-tier consult that was
+ * dispatched and came back or failed (whatever it said: a consult may itself say "park"), or,
+ * when no consult can run, a quick decision that could not decide (or whose choice was recorded
+ * as failed).
+ *
+ * The record is kept per subject, because a decision about one thing must not use up, or stand
+ * in for, the consult about another. A consult is used up by a decision the build logs for the
+ * same subject (when the consult was sure; a low one keeps the park it allows), by
+ * `story-review decide` for the findings it names, and by a park that was taken. The park names
+ * what it parks (`subject=<id>`); without a name, only a record newer than the last stage change
+ * counts. Read over the sprint's own events, never a fixed tail. Returns the text to refuse
+ * with, or null.
+ */
+export function parkNeedsLadder(dataDir, pipeline, prior, reason, events = null, subject = "") {
+  if (pipeline !== "ship-execute" || !prior) return null;
+  const status = String(prior.fm?.status ?? "");
+  if (status !== "in_progress" && status !== "paused") return null;
+  const stage = String(prior.fm?.stage ?? "");
+  const why = String(reason);
+  if (PARK_FREE_STAGES.test(stage) || PARK_RULE_REASONS.has(why) || why === `hard_ceiling_stage_${stage}`) return null;
+  try { if (!readUnattended(dataDir)) return null; } catch { return null; }
+  if (!events) {
+    try { events = readSprintEvents(dataDir, sprintIdOf(prior.fm ?? {}, prior)); } catch { events = null; }
+    if (!events) { try { events = readEvents(dataDir, 5000); } catch { return null; } }
+  }
+  const exec = (e) => /execute/.test(String(e?.pipeline ?? ""));
+  let start = -1;
+  for (let i = events.length - 1; i >= 0; i--) if (/^pipeline_tick_/.test(String(events[i].type)) && exec(events[i]) && String(events[i].stage ?? "") === "wave_1_dispatch") { start = i; break; }
+  if (start < 0) return null; // the builders never started: nothing was built on
+  const yes = (v) => v === true || v === "true";
+  const list = (v) => (Array.isArray(v) ? v : String(v ?? "").split(",")).map((x) => String(x).trim()).filter(Boolean);
+  const subjects = (e) => { const s = list(e.subject); return s.length ? s : [""]; };
+  const st = new Map();
+  const of = (s) => { if (!st.has(s)) st.set(s, { inFlight: false, open: false, sure: false, ever: false, quick: null, at: -1 }); return st.get(s); };
+  const close = (g) => { g.open = false; g.sure = false; g.quick = null; };
+  let lastTick = -1;
+  events.slice(start + 1).forEach((e, i) => {
+    const t = String(e?.type ?? "");
+    if (/^pipeline_tick_/.test(t) && exec(e)) lastTick = i;
+    else if (t === "pipeline_terminal" && exec(e)) st.clear(); // a park that was taken used what allowed it
+    else if (t === "escalation_consult_dispatched") for (const s of subjects(e)) { const g = of(s); g.inFlight = true; g.ever = true; }
+    else if (t === "escalation_consult_returned") { for (const s of subjects(e)) { const g = of(s); if (g.inFlight) { g.inFlight = false; g.open = true; g.sure = String(e.confidence ?? "").trim().toLowerCase() !== "low"; g.at = i; } } }
+    else if (t === "escalation_consult_failed") { for (const s of subjects(e)) { const g = of(s); if (g.ever || g.quick?.decided) { g.inFlight = false; g.open = true; g.sure = false; g.at = i; } } }
+    else if (t === "quick_decision") for (const s of subjects(e)) of(s).quick = { decided: yes(e.decided), choice: String(e.choice ?? ""), at: i };
+    else if (t === "story_decided") { for (const s of [...list(e.findings), ...list(e.story)]) if (st.has(s)) close(st.get(s)); }
+    else if (t === "execute_decision") {
+      const src = String(e.source ?? "");
+      if (src === "parked") return;
+      const mine = subjects(e).filter((s) => st.has(s)).map((s) => st.get(s));
+      // A consult's decision logged with no subject the consult had: it is the latest sure consult's.
+      if (!mine.length && src === "consult") { const g = [...st.values()].filter((x) => x.open && x.sure).sort((a, b) => b.at - a.at)[0]; if (g) mine.push(g); }
+      for (const g of mine) {
+        if (src === "quick" && g.quick?.decided) continue; // the quick decision's own record
+        if (src === "consult" && g.open && !g.sure) continue; // a low consult's own record: the park it allows is still owed
+        close(g);
+      }
+    }
+  });
+  const named = String(subject ?? "").trim();
+  // A choice a review found is never parked, so the consult about one (subject = a finding id) opens no park.
+  const isFinding = (s) => /^[A-Za-z]+\d+-r\d+-\d+$/.test(s);
+  const mineNow = [...st.entries()].filter(([s]) => !isFinding(s) && (!named || s === named)).map(([, g]) => g);
+  const fresh = (at) => named || at > lastTick;
+  if (mineNow.some((g) => g.open && fresh(g.at))) return null;
+  let esc = { enabled: true, cap: 6 }, quickOn = true;
+  try { esc = readEscalation(dataDir); quickOn = readQuickDecisions(dataDir); } catch { /* defaults */ }
+  const possible = esc.enabled && events.filter((e) => e?.type === "escalation_consult_dispatched").length < esc.cap;
+  const out = mineNow.some((g) => g.inFlight);
+  const quick = mineNow.map((g) => g.quick).filter((q) => q && fresh(q.at)).sort((a, b) => b.at - a.at)[0] ?? null;
+  if (!possible && !out && (!quickOn || (quick && !quick.decided))) return null;
+  const id = named || "<id>";
+  const next = out
+    ? "a consult is out and has not come back: wait for it; what it recommends is the decision, and when it says to park or comes back low, this park is accepted"
+    : quick?.decided
+      ? `the quick decision already chose "${quick.choice}": apply it. When it cannot be applied, record that (\`shipyard-data events emit escalation_consult_failed pipeline=ship-execute subject=${id} reason=recommendation_failed\`) and this park is accepted`
+      : possible
+        ? `run the think-tier consult (escalating-to-thinker) on it, with the story's text in its brief and subject=${id} on its events; what it recommends is the decision, and when it says to park, comes back low, or its recommendation fails, this park is accepted`
+        : `no consult can run (off, or the sprint's consults are used up): try \`shipyard-data decide --story <S###> --subject ${id} --question … --option … --option …\`; when it cannot decide, this park is accepted`;
+  return `cursor escalate: this unattended build would stop for the owner (${why}) and the decision ladder has not run for ${named ? named : "it since the last stage change"}. Parking is the ladder's last step: ${next}.${named ? "" : " Name what is parked (`subject=<the step, story or finding id>`), so the record of that id counts whenever it was made."} A choice a review found is never parked: \`shipyard-data story-review decide\` records it (\`--provisional\` keeps what is built). A tidy step a builder could not build waits for nothing. Nothing was changed.`;
+}
+
 export function cursorEscalate(dataDir, pipelineArg, rest, { now = new Date() } = {}) {
   const pipeline = canonicalPipeline(pipelineArg);
   if (!pipeline) usageFail(`cursor escalate: unknown pipeline "${pipelineArg}" — expected execute|review`);
@@ -1295,6 +1391,12 @@ export function cursorEscalate(dataDir, pipelineArg, rest, { now = new Date() } 
   if (!reason) usageFail("cursor escalate: reason=<short> is required");
 
   const prior = readCursor(dataDir, pipeline);
+  const held = parkNeedsLadder(dataDir, pipeline, prior, reason, null, fields.subject ?? "");
+  if (held) {
+    try { logEvent(dataDir, "park_refused", { pipeline, stage: prior?.fm?.stage ?? "", reason, ...(fields.subject ? { subject: fields.subject } : {}) }); } catch { /* best-effort */ }
+    process.stderr.write(`${held}\n`);
+    process.exit(3);
+  }
   const merged = {
     ...(prior?.fm ?? {}),
     pipeline,

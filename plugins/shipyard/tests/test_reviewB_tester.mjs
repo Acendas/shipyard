@@ -89,5 +89,5 @@ test("story-review workflow: tester: true adds ONE tester per story, test files 
   assert.equal(findingClass(back.findings[0]), "defect");
   const off = await run(undefined);
   assert.equal(off.calls.filter((c) => c.opts.label.startsWith("tester:")).length, 0);
-  for (const c of on.calls) assert.match(c.prompt, /\[kind:defect\|tidy\|criterion\] \[class:<slug>\]/);
+  for (const c of on.calls) assert.match(c.prompt, /\[kind:defect\|tidy\|criterion\|choice\] \[class:<slug>\]/);
 });

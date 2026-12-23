@@ -142,6 +142,20 @@ function ledgerFor(dataDir, sprintDir) {
   try { return sprintDir === join(dataDir, "sprints", "current") ? readLedger(dataDir) : JSON.parse(readFileSync(join(sprintDir, ".story-reviews.json"), "utf8")); } catch { return { stories: {} }; }
 }
 
+/** Cases a review found that the story did not decide, with how each was decided (or that it was not). */
+function choicesFound(dataDir, sprintDir) {
+  const out = [];
+  try {
+    for (const [story, entry] of Object.entries(ledgerFor(dataDir, sprintDir).stories ?? {})) {
+      for (const r of roundsOf(entry)) for (const f of roundFindings(story, r)) {
+        if (f.finding_class !== "choice" && !f.decided) continue;
+        out.push({ story, id: f.id, summary: String(f.summary ?? "").slice(0, 200), decided: f.decided ? { text: String(f.decided.text ?? "").slice(0, 400), source: f.decided.source ?? null, provisional: f.decided.provisional === true, change: f.decided.change === true, differs: f.decided.code_differs === true } : null });
+      }
+    }
+  } catch { /* no ledger: none */ }
+  return out;
+}
+
 /**
  * Criteria the stories do not have: review findings where the code is right and one more case could be
  * proven. No fix step was made for them; they are listed for the story's next discussion.
@@ -471,6 +485,7 @@ export function buildReviewPack(dataDir, { sprint = null, base = null, head = nu
     quality_gates: readQualityGates(dataDir, sprintId === currentId ? "current" : sprintId),
     not_done: { stories: stories.filter((s) => !["done", "deployed", "released"].includes(s.status)).map((s) => withTicket(tix, { id: s.id, status: s.status, title: s.title })), parked_steps: parked, ideas_captured: ideas, pending_human_probes: pendingHuman },
     criteria_found: criteriaFound(dataDir, sprintDirOf),
+    choices_found: choicesFound(dataDir, sprintDirOf),
     code, velocity, shortcuts, not_checked: notChecked,
     counts: sprintId === currentId ? sprintCounts(dataDir) : null,
   };
@@ -724,6 +739,12 @@ export function renderReviewDocument(p) {
   if (cf.length) {
     L.push("", `Cases a reviewer marked as one more case to prove, with no defect in the code (${cf.length}). No fix step was made: each is a criterion the story does not have, to add or drop when the story is next discussed:`, "");
     for (const c of cf) L.push(`- ${showId(tix, c.story)} ${c.id}: ${noHtml(c.summary)}${c.file ? ` (\`${c.file}${c.line ? `:${c.line}` : ""}\`)` : ""}`);
+  }
+  const ch = p.choices_found ?? [];
+  if (ch.length) {
+    const prov = ch.filter((c) => c.decided?.provisional), open = ch.filter((c) => !c.decided);
+    L.push("", `Cases the stories did not decide, found by a review (${ch.length}). A decided one is written into its story's Decision Log${prov.length ? `; ${prov.length} ${prov.length === 1 ? "is" : "are"} yours to change (kept as built, because no decider was sure)` : ""}${open.length ? `; ${open.length} ${open.length === 1 ? "is" : "are"} not decided` : ""}:`, "");
+    for (const c of ch) L.push(`- ${showId(tix, c.story)} ${c.id}: ${noHtml(c.summary)} — ${!c.decided ? "NOT DECIDED" : `${c.decided.provisional ? "kept as built, yours to change" : c.decided.source === "owner" ? "you decided" : `decided by the build (${c.decided.source === "story" ? "the story's own line" : c.decided.source})`}${c.decided.change ? ", code changed to follow it" : c.decided.differs ? ", NOT BUILT: the code does not do this yet (new work)" : ""}: ${noHtml(c.decided.text)}`}`);
   }
   for (const i of nd.ideas_captured) {
     const decision = !i.kind ? "not triaged" : i.kind === "defect" ? (i.fixed_by ? `defect, ${i.severity}: fixed in the sprint by ${i.fixed_by}` : `defect, ${i.severity}: left for the backlog${i.reason ? ` because ${i.reason}` : ""}`) : `${i.kind}${i.reason ? `: ${i.reason}` : ""}`;

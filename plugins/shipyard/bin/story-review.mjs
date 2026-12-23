@@ -64,11 +64,11 @@ import { parseFrontmatter, parseWaves, readEvents, readSprintEvents, storySettle
 export { storySettled };
 import { eventMatches, inSprintWindow, isBuilderRecord, isStoryId, SHA_RE, WAVE_UNIT_ID_SRC } from "./vocab.mjs";
 import { parseFlags } from "./cli-flags.mjs";
-import { readExecuteCodeReview, readExecuteDesignReview, readMutantsPerStory } from "./config-read.mjs";
+import { readEscalation, readExecuteCodeReview, readExecuteDesignReview, readMutantsPerStory, readQuickDecisions } from "./config-read.mjs";
 import { readDesign } from "./design.mjs";
 import { isMilestoneWave, milestoneGreenFor, GREEN_ACCEPTED_EVENT } from "./milestone.mjs";
 import { repoFor } from "./branches.mjs";
-import { batchFindings, classifyFindings, coverageOf, diffHunks, diffNames, findingClass, findingsHeld, roundFindings, isCommit, parseReturn, pathContext, readBatchTidy, readFixBatch, roundsLine, samePath } from "./review-rounds.mjs";
+import { batchFindings, classifyFindings, coverageOf, diffHunks, diffNames, findingClass, findingsHeld, isDefectClass, roundFindings, isCommit, parseReturn, pathContext, readBatchTidy, readFixBatch, roundsLine, samePath } from "./review-rounds.mjs";
 import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { stepKind } from "./rubric.mjs";
@@ -156,8 +156,17 @@ function allStepStatus(dataDir) {
 /** Defect finding ids of a stored round, or null when its findings are unknown. Stored classes are never re-judged. */
 function roundDefectIds(story, r) {
   if (!r || r.findings === null || r.findings === undefined || !Array.isArray(r.findings_list)) return null;
-  return roundFindings(story, r).filter((f) => f.finding_class !== "tidy" && f.finding_class !== "criterion").map((f) => f.id);
+  return roundFindings(story, r).filter(isDefectClass).map((f) => f.id);
 }
+
+/** Choices of the story's rounds that nobody decided yet: [{ id, round, summary }]. */
+export function openChoices(story, rounds) {
+  // What the owner settled by their own word (accepted, or sent out of the sprint) is not open again.
+  let from = 0;
+  (rounds ?? []).forEach((r, i) => { if (r?.disposition?.answer && ["accepted", "bug_story", "needs_attention"].includes(r.disposition.via)) from = i + 1; });
+  return (rounds ?? []).slice(from).flatMap((r) => roundFindings(story, r).filter((f) => f.finding_class === "choice" && !f.decided).map((f) => ({ id: f.id, round: r.round, summary: String(f.summary ?? "") })));
+}
+const decideHow = (story) => `\`shipyard-data story-review decide ${story} --finding <id> --text "<the rule, one sentence a reviewer can check code against>" --source <story|quick|consult|owner>\``;
 
 /**
  * What the story still owes (fixE, the team lead's decision a): the rounds
@@ -248,7 +257,12 @@ function confirmStamp(dataDir, { story, repo, head, events, aw, outside = null }
     if (!step) { waits.push(id); notes.push(`${id} has no fix step`); }
     else if (status.get(step) !== "done") { waits.push(id); notes.push(`${id} waits for ${stepNote(step)}`); }
   }
-  for (const step of aw.stepIds) if (status.get(step) !== "done" && !waits.includes(step)) { waits.push(step); notes.push(`waits for ${stepNote(step)}`); }
+  // A tidy step changes no behaviour: one a builder tried and could not build (its return is on record as
+  // blocked, and the step is closed) waits for nothing. It stays listed as not done in the review.
+  const tidySteps = new Set(events.filter((e) => e?.type === "patch_step_created" && (e.tidy === true || e.tidy === "true")).map((e) => String(e.step ?? e.task_id ?? "")));
+  const triedAndBlocked = (step) => tidySteps.has(step) && ["blocked", "needs-attention", "parked", "cancelled"].includes(status.get(step)) && events.some((e) => e?.type === "task_dispatch_returned" && String(e.task ?? e.step ?? "") === step && String(e.status ?? "").toLowerCase() === "blocked");
+  // Only when the round's findings are known: with unknown findings the named steps are all that is known of the fix.
+  for (const step of aw.stepIds) if (status.get(step) !== "done" && !waits.includes(step) && !(aw.defects !== null && triedAndBlocked(step))) { waits.push(step); notes.push(`waits for ${stepNote(step)}`); }
   // gapD D2: fix work no step made on the story's files waits until it is adopted (`sprint fix-step adopt`).
   if (outside?.commits?.length) {
     for (const c of outside.commits) waits.push(`outside:${c.sha}`);
@@ -533,6 +547,8 @@ function usage(msg) {
       "         story-review files <S###> [--head <sha>] [--json]\n" +
       "         story-review rounds <S###> [--json]\n" +
       "         story-review criteria [<S###>] [--json]\n" +
+      "         story-review choices [<S###>] [--json]\n" +
+      "         story-review decide <S###> --finding <id[,id]> --text \"<the rule>\" --source <story|quick|consult|owner> [--quote \"<story line>\"] [--answer \"<owner's words>\"] [--change] [--provisional]\n" +
       "         story-review fixes <S###> --probe \"<story tests by name>\" [--round <n>] [--out <fixes.json>]\n" +
       "         record also takes --returns <file>[,<file>...]: the saved reviewer returns of this round\n",
   );
@@ -545,7 +561,9 @@ export async function main(dataDir, args = []) {
   const sub = args[0];
   // `--tidy` is the one flag of this verb with no value (parseFlags gives every other flag one).
   const rest = args.slice(1);
-  const o = flags(rest.filter((a) => a !== "--tidy" && a !== "--tests"));
+  const o = flags(rest.filter((a) => !["--tidy", "--tests", "--change", "--provisional"].includes(a)));
+  if (rest.includes("--change")) o.change = true;
+  if (rest.includes("--provisional")) o.provisional = true;
   if (rest.includes("--tidy")) o.tidy = true;
   if (rest.includes("--tests")) o.tests = true;
   const info = sprintInfo(dataDir);
@@ -624,11 +642,19 @@ export async function main(dataDir, args = []) {
     // as approve, whatever was said, and the criteria go to the story's next discussion. Only when the
     // saved returns account for every finding the caller counted (a finding nobody saved is unknown).
     let saidChanges = false;
+    let saidApprove = false;
+    let choiceFlip = null;
     let notFlipped = "";
     const codeSaid = o.code;
     {
       const rf = round.fields;
-      if (o.verdict === "changes" && Number(rf.criteria) > 0 && !rf.defects && !rf.tidy && !rf.findings_unparsed && o.design !== "DIFFERS") {
+      // A choice is open until it is decided: its round reads as changes whatever was said, and when it
+      // holds nothing to fix, the last decision turns it into the approve it would have been (`decide`).
+      if (Number(rf.choices) > 0) {
+        if (o.verdict === "approve") { saidApprove = true; o.verdict = "changes"; }
+        if (!rf.defects && !rf.tidy && !rf.findings_unparsed && o.design !== "DIFFERS") choiceFlip = (rf.coverage === "unknown" ? "no saved return says what it read" : criteriaOnlyGap({ acct: round.acct, spec: o.spec, gaps, codeFindings })) || "ok";
+      }
+      if (o.verdict === "changes" && Number(rf.criteria) > 0 && !rf.choices && !rf.defects && !rf.tidy && !rf.findings_unparsed && o.design !== "DIFFERS") {
         notFlipped = rf.coverage === "unknown" ? "no saved return says what it read" : criteriaOnlyGap({ acct: round.acct, spec: o.spec, gaps, codeFindings });
         if (!notFlipped) {
           saidChanges = true;
@@ -638,10 +664,16 @@ export async function main(dataDir, args = []) {
       }
     }
     const entry = { verdict: o.verdict, spec: o.spec ?? null, gaps, code: o.code ?? null, code_findings: codeFindings, design: o.design ?? null, design_findings: designFindings, head: head ?? null, sprint: sprintId, note: o.note ?? "", at: new Date().toISOString() };
-    const thisRound = { ...entry, ...round.fields, ...(saidChanges ? { criteria_only: true, verdict_said: "changes", code_said: codeSaid ?? null } : {}), ...(notFlipped ? { criteria_unaccounted: notFlipped } : {}) };
+    const thisRound = { ...entry, ...round.fields, ...(saidChanges ? { criteria_only: true, verdict_said: "changes", code_said: codeSaid ?? null } : {}), ...(notFlipped ? { criteria_unaccounted: notFlipped } : {}), ...(choiceFlip ? { choice_flip: choiceFlip } : {}), ...(saidApprove ? { verdict_said: "approve" } : {}) };
     // Approve over defects the CLI itself counted: stored as it was said, marked overruled, read as changes.
     const over = [];
     if (o.verdict === "approve") {
+      // An approve cannot pass over a choice an earlier round left open: it is decided first.
+      const openBefore = openChoices(story, prior);
+      if (openBefore.length) {
+        process.stderr.write(`shipyard-data story-review: ${story} has ${openBefore.length} choice${openBefore.length === 1 ? "" : "s"} an earlier round found and nobody decided (${openBefore.map((c) => c.id).join(", ")}), so an approve cannot be recorded over ${openBefore.length === 1 ? "it" : "them"}. Decide ${openBefore.length === 1 ? "it" : "each"} first: ${decideHow(story)}. A round that held nothing else then reads as approve by itself; record this round again only when the story is still open after that. Nothing was recorded.\n`);
+        process.exit(3);
+      }
       const mut = (thisRound.findings_list ?? []).filter((f) => f.concern === "mutation" && f.mutant);
       const redRecheck = mut.some((f) => /last recheck confirmed nothing/.test(f.summary ?? ""));
       if (thisRound.defects) over.push(`${thisRound.defects} defect finding${thisRound.defects === 1 ? "" : "s"}${thisRound.done?.fail ? " (failed done rules included)" : ""}${mut.length ? ` (${mut.length} unresolved mutation survivor${mut.length === 1 ? "" : "s"}: open until \`shipyard-data mutation recheck --story ${story}\` kills ${mut.length === 1 ? "it" : "them"}${redRecheck ? "; the last recheck ran on red tests and confirmed nothing" : ""})` : ""}`);
@@ -688,12 +720,16 @@ export async function main(dataDir, args = []) {
     }
     ledger.stories[story] = { ...entry, round: thisRound.round, rounds: [...prior, thisRound] };
     atomicWrite(ledgerPath(dataDir), JSON.stringify(ledger, null, 2) + "\n");
-    try { logEvent(dataDir, "story_reviewed", { story, sprint: sprintId, verdict: o.verdict, spec: entry.spec ?? "", gaps: gaps ?? "", code: entry.code ?? "", code_findings: codeFindings ?? "", design: entry.design ?? "", design_findings: designFindings ?? "", head: entry.head ?? "", round: thisRound.round, coverage: thisRound.coverage, unread: thisRound.unread.length, findings: thisRound.findings === null ? "" : thisRound.findings, ...(thisRound.findings_unparsed ? { findings_unparsed: thisRound.findings_unparsed } : {}), ...(thisRound.not_reproduced?.length ? { not_reproduced: thisRound.not_reproduced } : {}), ...(thisRound.approve_overruled ? { approve_overruled: true, overruled_by: thisRound.overruled_by } : {}), ...(stamp ? { confirm_head: stamp.confirm_head, confirm_waits: idsOf(stamp.confirm_waits), confirm_note: stamp.confirm_note, ...(stamp.confirm_unknown ? { confirm_unknown: true } : {}) } : {}), missed_earlier: thisRound.missed_earlier ?? "", in_fix: thisRound.in_fix ?? "", findings_file: thisRound.findings_file ?? "", defects: thisRound.defects ?? "", tidy: thisRound.tidy ?? "", ...(thisRound.criteria ? { criteria: thisRound.criteria } : {}), ...(saidChanges ? { criteria_only: true } : {}), ...(thisRound.done ? { done_failed: thisRound.done.fail, done_checked: thisRound.done.checked, done_by_eye: thisRound.done.by_eye } : {}), ...(thisRound.open_steps?.length ? { open_steps: thisRound.open_steps } : {}), ...(thisRound.outside_commits ? { outside_commits: thisRound.outside_commits, outside_files: thisRound.outside_files, outside: thisRound.outside } : {}) }); } catch { /* best-effort */ }
+    try { logEvent(dataDir, "story_reviewed", { story, sprint: sprintId, verdict: o.verdict, spec: entry.spec ?? "", gaps: gaps ?? "", code: entry.code ?? "", code_findings: codeFindings ?? "", design: entry.design ?? "", design_findings: designFindings ?? "", head: entry.head ?? "", round: thisRound.round, coverage: thisRound.coverage, unread: thisRound.unread.length, findings: thisRound.findings === null ? "" : thisRound.findings, ...(thisRound.findings_unparsed ? { findings_unparsed: thisRound.findings_unparsed } : {}), ...(thisRound.not_reproduced?.length ? { not_reproduced: thisRound.not_reproduced } : {}), ...(thisRound.approve_overruled ? { approve_overruled: true, overruled_by: thisRound.overruled_by } : {}), ...(stamp ? { confirm_head: stamp.confirm_head, confirm_waits: idsOf(stamp.confirm_waits), confirm_note: stamp.confirm_note, ...(stamp.confirm_unknown ? { confirm_unknown: true } : {}) } : {}), missed_earlier: thisRound.missed_earlier ?? "", in_fix: thisRound.in_fix ?? "", findings_file: thisRound.findings_file ?? "", defects: thisRound.defects ?? "", tidy: thisRound.tidy ?? "", ...(thisRound.criteria ? { criteria: thisRound.criteria } : {}), ...(thisRound.choices ? { choices: thisRound.choices } : {}), ...(saidChanges ? { criteria_only: true } : {}), ...(thisRound.done ? { done_failed: thisRound.done.fail, done_checked: thisRound.done.checked, done_by_eye: thisRound.done.by_eye } : {}), ...(thisRound.open_steps?.length ? { open_steps: thisRound.open_steps } : {}), ...(thisRound.outside_commits ? { outside_commits: thisRound.outside_commits, outside_files: thisRound.outside_files, outside: thisRound.outside } : {}) }); } catch { /* best-effort */ }
     process.stdout.write(`${story}: reviewed, round ${thisRound.round}: ${o.verdict}${round.summary ? `; ${round.summary}` : ""}${o.verdict === "changes" ? " (settle it with `story-review disposition` after the findings are routed)" : ""}\n`);
     // fixE N11: with mutation on, a story with no pass, or mutants not run, says "not done" on its round.
     let shown = null;
     try { shown = mutationShown(readMutation(dataDir, story), readMutantsPerStory(dataDir), story); } catch { shown = null; }
     if (shown && /^mutation: not done/.test(shown)) process.stdout.write(`${story}: ${shown}\n`);
+    if (thisRound.choices) {
+      const open = openChoices(story, [thisRound]);
+      process.stdout.write(`${story}: round ${thisRound.round} holds ${thisRound.choices} choice${thisRound.choices === 1 ? "" : "s"} the story does not make (${open.map((c) => c.id).join(", ")}): a fix would be a pick, so none gets a fix step. Decide each once, by the ladder (the story's words, then \`shipyard-data decide --story ${story}\`, then the consult), and record it: ${decideHow(story)}. The decision is written into the story, where the next reviewer reads it. ${thisRound.choice_flip === "ok" ? "This round holds nothing else to fix: when the last one is decided as built, it reads as approve with no further round." : thisRound.choice_flip ? `It holds nothing else to fix, and it stays changes because ${thisRound.choice_flip}.` : "Its defects go to fix steps as usual, after the choices are decided."}${saidApprove ? " (Recorded as changes, not approve: a choice is open.)" : ""}\n`);
+    }
     if (saidChanges) process.stdout.write(`${story}: round ${thisRound.round} was recorded as approve, not changes: its ${thisRound.criteria} finding${thisRound.criteria === 1 ? " asks" : "s ask"} for one more case to be proven on code that is already right. That is a criterion the story does not have, not a defect: no fix step, no further round. \`shipyard-data story-review criteria ${story}\` lists ${thisRound.criteria === 1 ? "it" : "them"} and the sprint review shows ${thisRound.criteria === 1 ? "it" : "them"}.\n`);
     else if (notFlipped) process.stdout.write(`${story}: round ${thisRound.round} holds only criteria the story does not have (no defect), and it is kept as changes because ${notFlipped}: a reviewer's findings may be missing. Record the round again with every reviewer's saved return (--returns <spec>,<code>,<gap>); a round whose returns are all there and hold only criteria is recorded as approve.\n`);
     else if (thisRound.criteria) process.stdout.write(`${story}: ${thisRound.criteria} of round ${thisRound.round}'s findings ask for one more case on code that is already right: no fix step for those (\`shipyard-data story-review criteria ${story}\`).\n`);
@@ -707,6 +743,15 @@ export async function main(dataDir, args = []) {
           `A finding a later round could not reproduce: that round's return says \`NOT_REPRODUCED: <id>\`, then \`shipyard-data story-review disposition ${story} --via no_change --finding <id> --reason "<why no change was needed>"\`.\n`);
       }
     }
+    return;
+  }
+  if (sub === "decide") return decideChoice(dataDir, { o, sprintId });
+  if (sub === "choices") {
+    const ledger = readLedger(dataDir);
+    const rows = Object.entries(ledger.stories ?? {}).filter(([s]) => !o._[0] || s === o._[0]).flatMap(([s, entry]) => roundsOf(entry).flatMap((r) => roundFindings(s, r).filter((f) => f.finding_class === "choice" || f.decided).map((f) => ({ story: s, id: f.id, summary: String(f.summary ?? ""), decided: f.decided ?? null }))));
+    if (o.json) { process.stdout.write(JSON.stringify({ choices: rows }) + "\n"); return; }
+    if (!rows.length) { process.stdout.write(`${o._[0] ?? "the sprint"}: no review finding was a choice the story does not make\n`); return; }
+    for (const x of rows) process.stdout.write(`${x.id}  ${x.decided ? `decided (${x.decided.source}${x.decided.provisional ? ", provisional: the owner's to change" : ""}${x.decided.change ? ", code changes" : ", as built"}): ${x.decided.text}` : `OPEN: ${x.summary.slice(0, 160)}`}\n`);
     return;
   }
   if (sub === "disposition") {
@@ -723,6 +768,12 @@ export async function main(dataDir, args = []) {
     const last = rounds[rounds.length - 1];
     const answer = typeof o.answer === "string" ? o.answer.trim() : "";
     if (o.via === "no_change") return noChange(dataDir, { story, o, ledger, rounds, sprintId });
+    // A choice is decided before anything is routed: a fix step built on an undecided choice is a pick the next round reverses.
+    const undecided = openChoices(story, rounds);
+    if (undecided.length && !(["accepted", "bug_story", "needs_attention"].includes(o.via) && answer)) {
+      process.stderr.write(`shipyard-data story-review: ${story} has ${undecided.length} choice${undecided.length === 1 ? "" : "s"} the story does not make and nobody decided (${undecided.map((c) => c.id).join(", ")}). Decide ${undecided.length === 1 ? "it" : "each"} first: ${decideHow(story)} (add --change when the code must change; with a low-confidence consult, --provisional keeps what is built and shows it to the owner at the review). Nothing was recorded.\n`);
+      process.exit(3);
+    }
     // A defect leaves the sprint, or is accepted, only on the owner's word (after the review of round B).
     const owedNow = owedDefects(story, rounds);
     const openDefects = owedNow.rounds.length > 0;
@@ -914,7 +965,10 @@ export async function main(dataDir, args = []) {
     const criteria = found.filter((f) => f.finding_class === "criterion");
     if (criteria.length) process.stdout.write(`${story}: round ${r.round}: ${criteria.length} finding${criteria.length === 1 ? " is a criterion" : "s are criteria"} the story does not have (${criteria.map((f) => f.id).join(", ")}): the code is right, so no fix step. ${criteria.length === 1 ? "It is" : "They are"} listed in the sprint review for the story's next discussion.\n`);
     if (criteria.length === found.length) { process.stdout.write(`${story}: round ${r.round} holds no defect: nothing to fix\n`); return; }
-    const notCrit = stepable.filter((f) => f.finding_class !== "criterion");
+    const choices = found.filter((f) => f.finding_class === "choice");
+    if (choices.length) process.stdout.write(`${story}: round ${r.round}: ${choices.length} finding${choices.length === 1 ? " is a choice" : "s are choices"} the story does not make (${choices.map((f) => `${f.id}${f.decided ? " decided" : ""}`).join(", ")}): no fix step. ${choices.some((f) => !f.decided) ? `Decide each open one once: ${decideHow(story)}` : "All are decided."}\n`);
+    if (criteria.length + choices.length === found.length) { process.stdout.write(`${story}: round ${r.round} holds no defect: nothing to fix\n`); return; }
+    const notCrit = stepable.filter((f) => f.finding_class !== "criterion" && f.finding_class !== "choice");
     const defects = batchTidy ? notCrit.filter((f) => f.finding_class !== "tidy") : notCrit;
     const tidy = batchTidy ? stepable.filter((f) => f.finding_class === "tidy") : [];
     const write = (fixes, tail = "") => {
@@ -1010,9 +1064,216 @@ function noChange(dataDir, { story, o, ledger, rounds, sprintId }) {
   process.stdout.write(`${story}: ${id} closed with no change (round ${r.round} could not reproduce it); ${after.settled ? "settled" : `still waits${after.waits ? `: ${after.waits}` : " for a confirming round"}`}\n`);
 }
 
+/** The story's file path, or null. */
+function storyPath(dataDir, story) {
+  for (const sub of ["stories", "features", "bugs"]) {
+    let names = [];
+    try { names = readdirSync(join(dataDir, "spec", sub)); } catch { continue; }
+    const n = names.find((x) => x.endsWith(".md") && (x === `${story}.md` || x.startsWith(`${story}-`)));
+    if (n) return join(dataDir, "spec", sub, n);
+  }
+  return null;
+}
+
+/** The owner changed a provisional line: the build's line for these ids goes (or is marked, when it also holds others). */
+function supersedeDecision(dataDir, story, ids) {
+  const p = storyPath(dataDir, story);
+  if (!p) return;
+  const text = readFileSync(p, "utf8");
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const out = [];
+  for (const l of text.split(/\r?\n/)) {
+    const m = l.trim().match(/^DECIDED \(build\b[^)]*\)/);
+    if (!m || !/provisional/.test(m[0])) { out.push(l); continue; }
+    const named = m[0].match(/S\d+-r\d+-\d+|[A-Z]+\d+-r\d+-\d+/g) ?? [];
+    if (!named.some((x) => ids.includes(x))) { out.push(l); continue; }
+    if (named.every((x) => ids.includes(x))) continue;
+    out.push(`${l} [changed by the owner for ${named.filter((x) => ids.includes(x)).join(", ")}: see the DECIDED line below]`);
+  }
+  atomicWrite(p, out.join(eol));
+}
+
+/** Adds one line to the story's Decision Log (made when missing). Returns the text written. */
+export function appendDecision(dataDir, story, line) {
+  const p = storyPath(dataDir, story);
+  if (!p) return null;
+  const text = readFileSync(p, "utf8");
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const L = text.split(/\r?\n/);
+  let body0 = 0;
+  if (/^---\s*$/.test(L[0] ?? "")) { const c = L.findIndex((l, i) => i > 0 && /^---\s*$/.test(l)); if (c > 0) body0 = c + 1; }
+  const h = L.findIndex((l, i) => i >= body0 && /^#{1,6}\s+Decision Log\b[^\n]*$/i.test(l));
+  if (h < 0) { atomicWrite(p, `${text.replace(/\s*$/, "")}${eol}${eol}## Decision Log${eol}${line}${eol}`); return line; }
+  let end = L.length;
+  for (let i = h + 1; i < L.length; i++) if (/^#{1,6}\s/.test(L[i])) { end = i; break; }
+  let at = end;
+  while (at > h + 1 && !L[at - 1].trim()) at -= 1;
+  // Under a table a bare line would render as one more row.
+  if (/^\s*\|/.test(L[at - 1] ?? "")) L.splice(at, 0, "", line); else L.splice(at, 0, line);
+  atomicWrite(p, L.join(eol));
+  return line;
+}
+
+/**
+ * `decide <S###> --finding <id[,id]> --text "<the rule>" --source <story|quick|consult|owner>
+ *   [--quote "<the story's line>"] [--answer "<the owner's words>"] [--change] [--provisional]`
+ *
+ * A choice the story does not make is decided once and written into the story's Decision Log,
+ * where every later reviewer and builder reads it. The source is checked, so a pick cannot be
+ * recorded as a decision:
+ *   story    the story does decide it after all: --quote must be text of the story;
+ *   quick    a `quick_decision` that decided, on record since the round;
+ *   consult  a consult that was dispatched and came back since the round. Low confidence
+ *            cannot change the code: it is recorded with --provisional (what is built stays,
+ *            and the owner sees it at the review as theirs to change);
+ *   owner    --answer holds their words.
+ * --provisional with no consult possible (off, or the sprint's cap is used) needs a quick
+ * decision that ran and could not decide (or quick decisions off).
+ * Without --change the code already follows the rule and the finding is closed. With --change
+ * it becomes a defect that carries the rule: a fix step builds it, a round confirms it.
+ */
+function decideChoice(dataDir, { o, sprintId }) {
+  const fail = (code, msg) => { process.stderr.write(`shipyard-data story-review: ${msg}\n`); process.exit(code); };
+  const story = o._[0];
+  if (!story || !isStoryId(story)) usage("decide needs a story id");
+  const ids = [...new Set(idsOf(o.finding))];
+  if (!ids.length) fail(2, "decide needs --finding <id[,id]> (the choice ids `story-review choices` lists)");
+  const text = String(o.text ?? "").replace(/\s+/g, " ").trim();
+  if (text.split(" ").filter((w) => /[\p{L}\p{N}]/u.test(w)).length < 5) fail(2, `decide needs --text "<the rule>": one sentence, five words or more, that a reviewer can check code against`);
+  if (text.length > 600) fail(2, "--text is one rule, 600 characters at most");
+  const SOURCES = ["story", "quick", "consult", "owner"];
+  if (!SOURCES.includes(o.source ?? "")) fail(2, `--source must be one of ${SOURCES.join("|")}`);
+  const change = o.change === true, provisional = o.provisional === true;
+  if (change && provisional) fail(2, "--provisional keeps what is built; it cannot go with --change");
+  const ledger = readLedger(dataDir);
+  const rounds = roundsOf(ledger.stories[story]);
+  if (!rounds.length) fail(3, `${story} has no review round`);
+  const picked = [];
+  for (const id of ids) {
+    const m = id.match(/-r(\d+)-(\d+)$/);
+    const r = m && id.startsWith(`${story}-`) ? rounds.find((x) => x.round === Number(m[1])) : null;
+    const f = r ? roundFindings(story, r)[Number(m[2]) - 1] : null;
+    if (!f) fail(3, `${id} is not a finding of ${story}`);
+    // A provisional line is the owner's to change: their word replaces it. Nothing else is decided twice.
+    const replaces = !!f.decided && f.decided.provisional === true && o.source === "owner";
+    if (f.decided && !replaces) fail(3, `${id} is decided already: ${f.decided.text}${f.decided.provisional ? " (provisional: only the owner's word changes it, --source owner --answer)" : ""}`);
+    if (f.finding_class !== "choice") fail(3, `${id} is a ${f.finding_class}, not a choice: ${f.finding_class === "defect" ? "it gets a fix step" : "nothing is decided for it"}`);
+    picked.push({ id, r, i: Number(m[2]) - 1, replaces });
+  }
+  const since = Math.max(...picked.map((p) => Date.parse(p.r.at)).filter(Number.isFinite));
+  let evs = [];
+  try { evs = readSprintEvents(dataDir, sprintId); } catch { evs = []; }
+  const after = evs.filter((e) => !Number.isFinite(since) || Date.parse(e.ts) >= since);
+  const about = (e) => [e.story, e.subject, e.feature].flatMap((v) => (Array.isArray(v) ? v : String(v ?? "").split(","))).map((x) => String(x).trim()).some((x) => x === story || ids.includes(x));
+  const quick = after.filter((e) => e.type === "quick_decision" && about(e));
+  const names = (e, id) => [e.subject, e.finding].flatMap((v) => (Array.isArray(v) ? v : String(v ?? "").split(","))).some((x) => String(x).trim() === id);
+  const tsOf = (e) => Date.parse(e.ts);
+  // A settled story's code is reviewed and done: a change to it is new work, never a defect slipped under a settled round.
+  // --change makes a defect only while the story is open and the choice was never decided. On a settled story, or when
+  // the owner replaces a provisional line, the rule is recorded with "the code does not do this yet": new work, shown
+  // in the review as not done. Nothing settled is reopened (two reopen paths were built and each made a false green).
+  const differs = change && (storySettled(evs, story, sprintId).settled || picked.some((p) => p.replaces));
+  const makeDefect = change && !differs;
+  const exactly = (e, id) => String(e.subject ?? "").trim() === id;
+  let answer = "";
+  let source = o.source;
+  if (o.source === "owner") {
+    answer = String(o.answer ?? "").replace(/\s+/g, " ").trim();
+    if (!answer) fail(2, `--source owner needs --answer "<what the owner said>"`);
+    if (provisional) fail(2, "the owner's word is not provisional");
+  } else if (o.source === "story") {
+    const quote = String(o.quote ?? "").replace(/\s+/g, " ").trim();
+    // The story's own words: not its frontmatter, and not a line an earlier decide of the build wrote.
+    const body = storyText(dataDir, story).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").split(/\r?\n/).filter((l) => !/^DECIDED \(build\b/.test(l.trim())).join("\n").replace(/\s+/g, " ");
+    if (quote.length < 12 || !body.includes(quote)) fail(3, `--source story needs --quote "<the line of ${story} that decides it>", word for word (12 characters or more). A line that is not in the story decides nothing: use the quick decision or the consult`);
+    if (provisional) fail(2, "a line of the story is not provisional");
+  } else if (o.source === "quick") {
+    // One decision per choice: it names the finding, and it is newer than that finding's round.
+    const lacking = picked.filter((p) => !quick.some((e) => (e.decided === true || e.decided === "true") && exactly(e, p.id) && !(tsOf(e) < Date.parse(p.r.at))));
+    if (lacking.length) fail(3, `no quick decision that decided names ${lacking.map((p) => p.id).join(", ")} since its round; one decision settles one choice (\`shipyard-data decide --story ${story} --subject ${ids[0]} --question "…" --option "…" --option "…"\`). When it could not decide, go on to the consult`);
+    if (provisional) fail(2, "a quick decision that decided is not provisional");
+  } else {
+    // The consult is this choice's: its events name the story or the finding (subject=<finding id>).
+    // One consult may take several choices of a story at once, when its events name each (subject=<id>,<id>); naming the story alone is not naming the choice.
+    const consultOf = (p) => {
+      const d = after.map((e, i) => (e.type === "escalation_consult_dispatched" && names(e, p.id) && !(tsOf(e) < Date.parse(p.r.at)) ? i : -1)).filter((i) => i >= 0).pop() ?? -1;
+      return { d, back: d >= 0 ? after.slice(d + 1).filter((e) => e.type === "escalation_consult_returned" && names(e, p.id)).pop() ?? null : null };
+    };
+    const cs = picked.map(consultOf);
+    const di = cs.every((c) => c.d >= 0) ? 0 : cs.some((c) => c.d >= 0) ? 0 : -1;
+    const back = cs.every((c) => c.back) ? (cs.map((c) => c.back).find((b) => String(b.confidence ?? "").trim().toLowerCase() === "low") ?? cs[0].back) : null;
+    let esc = { enabled: true, cap: 6 };
+    try { esc = readEscalation(dataDir); } catch { /* defaults */ }
+    const used = evs.filter((e) => e.type === "escalation_consult_dispatched").length;
+    const none = !esc.enabled || used >= esc.cap;
+    if (!back) {
+      let quickOn = true;
+      try { quickOn = readQuickDecisions(dataDir); } catch { quickOn = true; }
+      const tried = !quickOn || quick.some((e) => !(e.decided === true || e.decided === "true"));
+      if (!(none && di < 0 && tried)) fail(3, `no consult came back since round ${picked[0].r.round}${none && di < 0 ? " and none can run (off, or the sprint's consults are used up): try the quick decision first; when it cannot decide, record this with --provisional" : `: run the think-tier consult on the choice (the story's text, the readings, what the code does) with subject=${ids[0]} on its events, then record its rule here`}`);
+      if (!provisional) fail(3, "no consult can run and the quick decision could not decide: record what is built with --provisional (the owner sees it at the review)");
+      source = "none";
+    } else {
+      const low = String(back.confidence ?? "").trim().toLowerCase() === "low";
+      if (low && !provisional) fail(3, `the consult came back with low confidence, so it cannot ${change ? "change the code" : "close this"}: record what is built as the rule with --provisional (no --change); the owner sees it at the review as theirs to change`);
+      if (!low && provisional) fail(2, "the consult did not say low confidence: its rule is the decision (drop --provisional)");
+    }
+  }
+  const sprint = sprintId ?? "";
+  const line = source === "owner"
+    ? `DECIDED: ${text} (owner, ${sprint} review finding ${ids.join(", ")}: "${answer.slice(0, 300)}")`
+    : `DECIDED (build, ${source === "none" ? "no decider could settle it" : source}${provisional ? ", provisional: the owner's to change at the review" : ""}, ${sprint}, ${ids.join(", ")}): ${text}`;
+  if (picked.some((p) => p.replaces)) supersedeDecision(dataDir, story, picked.filter((p) => p.replaces).map((p) => p.id));
+  if (!appendDecision(dataDir, story, line)) fail(3, `${story} has no story file to write the decision into`);
+  const at = new Date().toISOString();
+  for (const p of picked) {
+    const list = [...(p.r.findings_list ?? [])];
+    list[p.i] = { ...list[p.i], finding_class: makeDefect ? "defect" : "choice", decided: { text, source, at, ...(provisional ? { provisional: true } : {}), ...(makeDefect ? { change: true } : {}), ...(differs ? { code_differs: true } : {}), ...(answer ? { answer: answer.slice(0, 500) } : {}) } };
+    p.r.findings_list = list;
+    if (makeDefect) { p.r.defects = (Number(p.r.defects) || 0) + 1; p.r.choices = Math.max(0, (Number(p.r.choices) || 0) - 1); if (p.r.choice_flip) delete p.r.choice_flip; }
+  }
+  // The round that held nothing but choices (and criteria) reads as the approve it would have been, once the last is decided as built.
+  const last = rounds[rounds.length - 1];
+  let flipped = false, why = "";
+  if (last.verdict === "changes" && last.choice_flip && !last.disposition && !openChoices(story, rounds).length && !Number(last.defects) && !Number(last.tidy) && !Number(last.findings_unparsed)) {
+    const st = storySettled(evs, story, sprintId);
+    // What the round's stamp could not know: a finding of an earlier round that became a defect after it was recorded.
+    const lateDefects = rounds.slice(0, -1).flatMap((r) => roundFindings(story, r)).filter((f) => f.decided?.change && !(Date.parse(f.decided.at) < Date.parse(last.at))).map((f) => f.id);
+    let survivors = 0;
+    try { survivors = unresolvedSurvivors(dataDir, story); } catch { survivors = "unreadable"; }
+    if (last.choice_flip !== "ok") why = last.choice_flip;
+    else if (lateDefects.length) why = `${lateDefects.join(", ")} became ${lateDefects.length === 1 ? "a defect" : "defects"} after this round was recorded: ${lateDefects.length === 1 ? "it needs its" : "they need their"} fix step and a round after it`;
+    else if (survivors === "unreadable" || survivors > 0) why = survivors === "unreadable" ? "the mutation record cannot be read" : `${survivors} unresolved mutation survivor${survivors === 1 ? "" : "s"}`;
+    else if (!st.awaiting && owedDefects(story, rounds.slice(0, -1)).rounds.length) why = "earlier rounds still owe defects with no disposition";
+    else {
+      flipped = true;
+      last.verdict_said = last.verdict_said ?? "changes";
+      last.verdict = "approve";
+      last.choices_decided = true;
+      if (last.code === "FINDINGS") last.code = "CLEAN";
+      ledger.stories[story] = { ...ledger.stories[story], verdict: "approve", code: last.code ?? ledger.stories[story].code };
+    }
+  }
+  ledger.stories[story] = { ...ledger.stories[story], rounds };
+  atomicWrite(ledgerPath(dataDir), JSON.stringify(ledger, null, 2) + "\n");
+  try {
+    logEvent(dataDir, "story_decided", { story, sprint, findings: ids, source, text: text.slice(0, 500), ...(provisional ? { provisional: true } : {}), ...(makeDefect ? { change: true } : {}), ...(differs ? { code_differs: true } : {}), ...(answer ? { answer: answer.slice(0, 300) } : {}) });
+    // The quick decision logged its own decision when it ran: one line per choice under "Decisions made for you".
+    if (o.source !== "quick") logEvent(dataDir, "execute_decision", { sprint, stage: "story_review", subject: story, source: source === "story" ? "rule" : source === "none" ? "parked" : source, decision: `${story}: ${provisional ? "kept as built, yours to change: " : ""}${text}`.slice(0, 500), rationale: `review finding ${ids.join(", ")}: a choice the story did not make${makeDefect ? "; the code changes to follow it" : differs ? "; the code does not do this yet: the change is new work" : "; the code already does this"}` });
+    if (flipped) logEvent(dataDir, "story_reviewed", { story, sprint, verdict: "approve", spec: last.spec ?? "", gaps: last.gaps ?? "", code: last.code ?? "", code_findings: last.code_findings ?? "", design: last.design ?? "", design_findings: last.design_findings ?? "", head: last.head ?? "", round: last.round, coverage: last.coverage, unread: (last.unread ?? []).length, findings: last.findings ?? "", ...(last.not_reproduced?.length ? { not_reproduced: last.not_reproduced } : {}), ...(last.confirm_head !== undefined && last.confirm_head !== "" ? { confirm_head: last.confirm_head, confirm_waits: idsOf(last.confirm_waits), confirm_note: last.confirm_note ?? "", ...(last.confirm_unknown ? { confirm_unknown: true } : {}) } : {}), findings_file: last.findings_file ?? "", defects: 0, tidy: 0, ...(last.criteria ? { criteria: last.criteria } : {}), choices: last.choices ?? 0, choices_decided: true, ...(last.open_steps?.length ? { open_steps: last.open_steps } : {}) });
+  } catch { /* best-effort */ }
+  process.stdout.write(`${story}: ${ids.join(", ")} decided${provisional ? " (provisional: kept as built, the owner's to change at the review)" : ""}; written into the story's Decision Log\n`);
+  if (differs) process.stdout.write(`${story}: the code does not do this yet, and ${picked.some((p) => p.replaces) ? "a decided line" : "a settled story"} is not reopened: file the change as new work (a task or a bug story through /ship-discuss). The review lists it as not done.\n`);
+  if (makeDefect) process.stdout.write(`${story}: the code must change to follow it: ${ids.join(", ")} ${ids.length === 1 ? "is" : "are"} now a defect that carries the rule (\`shipyard-data story-review fixes ${story} --round ${picked[0].r.round} --probe "<cmd>" --out <file>\`, then \`sprint fix-step add --input <file>\` and \`story-review disposition ${story} --via patch_steps\`)\n`);
+  const left = openChoices(story, rounds);
+  if (left.length) process.stdout.write(`${story}: still open: ${left.map((c) => c.id).join(", ")}\n`);
+  else if (flipped) { const after2 = storySettled(readSprintEvents(dataDir, sprintId), story, sprintId); process.stdout.write(`${story}: round ${last.round} held nothing to fix: it reads as approve${after2.settled ? "; settled" : after2.waits ? `; still waits: ${after2.waits}` : ""}\n`); }
+  else if (why) process.stdout.write(`${story}: round ${last.round} stays changes: ${why}\n`);
+}
+
 /** One finding as a line of a fix step; a classed one is fixed everywhere in the story's files. */
 function findingLine(f) {
-  return `- ${f.file ? `${f.file}${f.line ? `:${f.line}` : ""}: ` : ""}${f.summary || "(no summary)"}${f.class ? ` (class ${f.class}: fix every instance in the story's files, not only this line)` : ""}`;
+  return `- ${f.file ? `${f.file}${f.line ? `:${f.line}` : ""}: ` : ""}${f.summary || "(no summary)"}${f.decided?.text ? ` DECIDED, build exactly this: ${f.decided.text}` : ""}${f.class ? ` (class ${f.class}: fix every instance in the story's files, not only this line)` : ""}`;
 }
 
 /** finding id -> the live fix step that holds it: in the plan's waves and not blocked, parked, needing attention or cancelled. */
@@ -1036,7 +1297,7 @@ function stepsHolding(dataDir, story, findings = []) {
 function uncoveredFindings(dataDir, story, round) {
   const found = roundFindings(story, round);
   const held = stepsHolding(dataDir, story, found);
-  return found.filter((f) => f.finding_class !== "criterion").map((f) => f.id).filter((id) => !held.has(id));
+  return found.filter((f) => f.finding_class !== "criterion" && f.finding_class !== "choice").map((f) => f.id).filter((id) => !held.has(id));
 }
 
 /**
@@ -1121,8 +1382,10 @@ async function recordRound(dataDir, { story, prior, repo, head, returns, info, w
   if (findings.length) {
     fields.defects = findings.filter((f) => f.finding_class === "defect").length;
     fields.criteria = findings.filter((f) => f.finding_class === "criterion").length;
-    fields.tidy = findings.length - fields.defects - fields.criteria;
-    notes.push(`${fields.defects} defect, ${fields.tidy} tidy${fields.criteria ? `, ${fields.criteria} criteri${fields.criteria === 1 ? "on" : "a"} the story does not have` : ""}`);
+    fields.choices = findings.filter((f) => f.finding_class === "choice").length;
+    fields.tidy = findings.length - fields.defects - fields.criteria - fields.choices;
+    if (!fields.choices) delete fields.choices;
+    notes.push(`${fields.defects} defect, ${fields.tidy} tidy${fields.criteria ? `, ${fields.criteria} criteri${fields.criteria === 1 ? "on" : "a"} the story does not have` : ""}${fields.choices ? `, ${fields.choices} choice${fields.choices === 1 ? "" : "s"} the story does not make` : ""}`);
   }
   // A confirming round is meant for the fixed head: steps of the story still open make it confirm nothing.
   if (roundNo > 1) {
