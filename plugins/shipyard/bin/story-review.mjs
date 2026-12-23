@@ -186,7 +186,8 @@ export function owedDefects(story, rounds) {
   for (const r of rounds ?? []) {
     const stampOk = r.confirm_head === undefined || r.confirm_head === "" || (r.confirm_head === "moved" && !String(r.confirm_waits ?? "").trim() && r.confirm_unknown !== true);
     if (r.verdict === "approve" && r.approve_overruled !== true && stampOk) { owing = []; continue; }
-    if (r.approve_overruled === true || Number(r.defects) > 0 || Number(r.findings_unparsed) > 0) owing.push(r);
+    // A screen that differs from its design is owed like a defect: an approve on the same code confirms nothing.
+    if (r.approve_overruled === true || Number(r.defects) > 0 || Number(r.findings_unparsed) > 0 || r.design === "DIFFERS") owing.push(r);
     if (r.disposition && ["bug_story", "needs_attention", "accepted"].includes(r.disposition.via)) owing = [];
   }
   const excused = new Set((rounds ?? []).flatMap((r) => [...(r.no_change ?? []).map((x) => x.finding), ...(r.accepted ?? []).flatMap((x) => idsOf(x.ids))]));
@@ -786,9 +787,14 @@ export async function main(dataDir, args = []) {
     // waits for a later round (storySettled reads the marker).
     // A round that holds only criteria has nothing to send to fix steps: sending it there would let any later commit "confirm" it.
     // The same when the story already waits on an earlier round's fixes: that wait is enough, and a second one on this round could never be confirmed.
-    const undisposed = rounds.slice(0, -1).some((r) => !r.disposition && (r.approve_overruled === true || Number(r.defects) > 0 || Number(r.findings_unparsed) > 0));
+    let waitsAlready = false;
+    try {
+      const evs0 = readSprintEvents(dataDir, sprintId);
+      const aw0 = storySettled(evs0, story, sprintId).awaiting ? awaitedRound(evs0, story, sprintId, rounds) : null;
+      waitsAlready = !!aw0 && Array.isArray(aw0.defects) && Array.isArray(owedNow.ids) && owedNow.ids.every((id) => aw0.defects.includes(id));
+    } catch { waitsAlready = false; }
     // A screen that differs from its design is something to fix, whatever else the round holds.
-    if (o.via === "patch_steps" && last && (Number(last.criteria) > 0 || Number(last.choices) > 0) && !Number(last.defects) && !Number(last.tidy) && !Number(last.findings_unparsed) && last.design !== "DIFFERS" && !last.approve_overruled && (!owedNow.rounds.length || !undisposed)) {
+    if (o.via === "patch_steps" && last && (Number(last.criteria) > 0 || Number(last.choices) > 0) && !Number(last.defects) && !Number(last.tidy) && !Number(last.findings_unparsed) && last.design !== "DIFFERS" && !last.approve_overruled && (!owedNow.rounds.length || waitsAlready)) {
       const kept = last.criteria_unaccounted || (last.choice_flip && last.choice_flip !== "ok" ? last.choice_flip : "");
       process.stderr.write(`shipyard-data story-review: round ${last.round} of ${story} holds only ${Number(last.choices) > 0 ? (Number(last.criteria) > 0 ? "decided choices and criteria the story does not have" : "choices that are decided as built") : "criteria the story does not have"}: there is nothing to fix${kept ? `, and it was kept as changes because ${kept}` : ""}. Record the round again with every reviewer's saved return (--returns); a reviewer finding that is a real defect is written with kind: defect. Nothing was recorded.\n`);
       process.exit(3);
@@ -811,9 +817,14 @@ export async function main(dataDir, args = []) {
       const evs = readSprintEvents(dataDir, sprintId);
       const aw = storySettled(evs, story, sprintId).awaiting ? awaitedRound(evs, story, sprintId, rounds) : null;
       const named = idsOf(o.ids);
+      // The owner's word on the findings it names says nothing about the others: a defect no fix step's wait covers is routed first, or named too.
+      const awaited = Array.isArray(aw?.defects) ? aw.defects : [];
+      const rest = owedNow.ids === null ? null : owedNow.ids.filter((id) => !named.includes(id) && !awaited.includes(id));
       // A round whose defects are unknown (its findings did not parse) keeps waiting: the named ids may not be all of it.
       if (aw && !Array.isArray(aw.defects)) part = { aw, left: ["the round's other findings, not known"] };
       else if (aw?.defects?.some((id) => !named.includes(id))) part = { aw, left: aw.defects.filter((id) => !named.includes(id)) };
+      // What no wait covers is still owed: the round is not closed by a word about its other findings (it settled with the rest unbuilt).
+      if (owedNow.rounds.length && (rest === null || rest.length)) part = { aw, left: part?.left ?? [], owed: rest === null ? ["findings that did not parse, not known"] : rest, owedIds: rest };
     }
     // Findings named by the owner's word stay named on their round, so a later disposition to fix
     // steps (which replaces the round's disposition) does not owe them again.
@@ -827,9 +838,10 @@ export async function main(dataDir, args = []) {
       ledger.stories[story] = { ...prior, disposition, rounds };
     }
     atomicWrite(ledgerPath(dataDir), JSON.stringify(ledger, null, 2) + "\n");
-    try { logEvent(dataDir, "story_review_dispositioned", { story, sprint: sprintId, via: o.via, ids: idsOf(o.ids), round: rounds.length || 1, ...(confirm ? { confirm, outside: "steps" } : {}), ...(defects !== null && confirm ? { defects } : {}), ...(answer ? { answer: answer.slice(0, 500) } : {}) }); } catch { /* best-effort */ }
+    try { logEvent(dataDir, "story_review_dispositioned", { story, sprint: sprintId, via: o.via, ids: idsOf(o.ids), round: rounds.length || 1, ...(confirm ? { confirm, outside: "steps" } : {}), ...(defects !== null && confirm ? { defects } : {}), ...(part?.owed?.length ? (part.owedIds === null ? { owed_unknown: true } : { owed: part.owedIds }) : {}), ...(answer ? { answer: answer.slice(0, 500) } : {}) }); } catch { /* best-effort */ }
     process.stdout.write(`${story}: findings dispositioned via ${o.via}${confirm ? `. When the fix steps are done, review the fix diff as round ${rounds.length + 1} (\`shipyard-data story-review files ${story}\` prints its brief lines); the story is settled by that round` : ""}\n`);
-    if (part) process.stdout.write(`${story}: ${idsOf(o.ids).join(", ")} no longer wait${idsOf(o.ids).length === 1 ? "s" : ""}; the story still waits for the confirming round of its fix steps (${part.left.join(", ")})\n`);
+    if (part?.left?.length) process.stdout.write(`${story}: ${idsOf(o.ids).join(", ")} no longer wait${idsOf(o.ids).length === 1 ? "s" : ""}; the story still waits for the confirming round of its fix steps (${part.left.join(", ")})\n`);
+    if (part?.owed?.length) process.stdout.write(`${story}: still owed and not named: ${part.owed.join(", ")}. The round stays open until ${part.owed.length === 1 ? "it is" : "they are"} routed to fix steps (\`story-review disposition ${story} --via patch_steps\`) or the owner's words cover ${part.owed.length === 1 ? "it" : "them"} too.\n`);
     if (confirm && rounds.length) {
       const loose = uncoveredFindings(dataDir, story, last);
       if (loose.length) process.stdout.write(`${story}: ${loose.length} finding${loose.length === 1 ? "" : "s"} of round ${last.round} ha${loose.length === 1 ? "s" : "ve"} no fix step yet: ${loose.join(", ")} (tidy ones: \`shipyard-data story-review fixes ${story} --tidy --probe "<cmd>" --out <file>\`, then \`sprint fix-step add --input <file>\`)\n`);
@@ -1185,6 +1197,7 @@ function decideChoice(dataDir, { o, sprintId }) {
   for (const p of picked) { p.differs = change && (settledNow || p.replaces || p.r.choices_decided === true); p.makeDefect = change && !p.differs; }
   const differs = picked.some((p) => p.differs), makeDefect = picked.some((p) => p.makeDefect);
   const differIds = picked.filter((p) => p.differs).map((p) => p.id), defectIds = picked.filter((p) => p.makeDefect).map((p) => p.id);
+  if (differs && makeDefect) fail(3, `${differIds.join(", ")} ${differIds.length === 1 ? "was" : "were"} decided already (the change is new work) and ${defectIds.join(", ")} ${defectIds.length === 1 ? "was" : "were"} never decided (the change is a fix of this sprint): record them in two commands, so each line of the story says which it is. Nothing was recorded.`);
   const exactly = (e, id) => String(e.subject ?? "").trim() === id;
   let answer = "";
   let source = o.source;
@@ -1217,17 +1230,25 @@ function decideChoice(dataDir, { o, sprintId }) {
     try { esc = readEscalation(dataDir); } catch { /* defaults */ }
     const used = evs.filter((e) => e.type === "escalation_consult_dispatched").length;
     const none = !esc.enabled || used >= esc.cap;
+    if (provisional && picked.length > 1) {
+      const sureFirst = picked.filter((p, i) => cs[i].back && String(cs[i].back.confidence ?? "").trim().toLowerCase() !== "low").map((p) => p.id);
+      if (sureFirst.length) fail(3, `${sureFirst.join(", ")} ${sureFirst.length === 1 ? "has" : "have"} a consult that came back sure: record ${sureFirst.length === 1 ? "it" : "each"} by itself with that rule (no --provisional), and the others in their own command`);
+    }
     if (!back) {
       let quickOn = true;
       try { quickOn = readQuickDecisions(dataDir); } catch { quickOn = true; }
-      const tried = !quickOn || quick.some((e) => !(e.decided === true || e.decided === "true"));
+      // Tried means tried on this choice: the latest quick decision that names the finding, since its round. One that decided is the decision.
+      const lastQuick = (p) => quick.filter((e) => exactly(e, p.id) && !(tsOf(e) < roundAt(p.r))).pop() ?? null;
+      const quickDecided = picked.filter((p) => { const q = lastQuick(p); return q && (q.decided === true || q.decided === "true"); }).map((p) => p.id);
+      if (quickOn && quickDecided.length) fail(3, `a quick decision decided ${quickDecided.join(", ")}: that is the decision (record it with --source quick, no --provisional)`);
+      const tried = !quickOn || picked.every((p) => lastQuick(p));
       // A consult that was sent and died (logged `escalation_consult_failed` for the finding) is no consult: with none left to run, the choice is kept as built.
       // Judged per finding: a sure answer is never thrown away with the others, and a finding whose consult never ran still owes it while one can run.
       const sureOnes = picked.filter((p, i) => cs[i].back && String(cs[i].back.confidence ?? "").trim().toLowerCase() !== "low").map((p) => p.id);
       if (sureOnes.length) fail(3, `${sureOnes.join(", ")} ${sureOnes.length === 1 ? "has" : "have"} a consult that came back sure: record ${sureOnes.length === 1 ? "it" : "each"} by itself with that rule (no --provisional), and the others in their own command`);
       const diedOf = (c, i) => c.d >= 0 && !c.back && after.slice(c.d + 1).some((e) => e.type === "escalation_consult_failed" && names(e, picked[i].id));
       const noneLeft = cs.every((c, i) => c.back || diedOf(c, i) || (c.d < 0 && none));
-      if (!(noneLeft && tried)) fail(3, `no consult came back since round ${picked[0].r.round}${noneLeft ? " and none can run (off, or the sprint's consults are used up): try the quick decision first; when it cannot decide, record this with --provisional" : cs.some((c) => c.d >= 0 && !c.back) ? `, and the one that was sent has no return: when its agent died, record that (\`shipyard-data events emit escalation_consult_failed pipeline=ship-execute subject=${ids[0]} reason=agent_died\`), try the quick decision, and when it cannot decide, record this with --provisional` : `: run the think-tier consult on the choice (the story's text, the readings, what the code does) with subject=${ids[0]} on its events, then record its rule here`}`);
+      if (!(noneLeft && tried)) fail(3, `no consult came back since round ${picked[0].r.round}${noneLeft ? ` and nothing is left to decide it with (no consult can run, or the one that was sent died): try the quick decision first, on this choice (\`shipyard-data decide --story ${story} --subject ${ids[0]} --question "…" --option "…" --option "…"\`); when it cannot decide, record this with --provisional` : cs.some((c) => c.d >= 0 && !c.back) ? `, and the one that was sent has no return: when its agent died, record that (\`shipyard-data events emit escalation_consult_failed pipeline=ship-execute subject=${ids[0]} reason=agent_died\`), try the quick decision, and when it cannot decide, record this with --provisional` : `: run the think-tier consult on the choice (the story's text, the readings, what the code does) with subject=${ids[0]} on its events, then record its rule here`}`);
       if (!provisional) fail(3, "no consult can run and the quick decision could not decide: record what is built with --provisional (the owner sees it at the review)");
       source = "none";
     } else {
@@ -1241,7 +1262,7 @@ function decideChoice(dataDir, { o, sprintId }) {
     ? `DECIDED: ${text} (owner, ${sprint} review finding ${ids.join(", ")}: "${answer.slice(0, 300)}")`
     : `DECIDED (build, ${source === "none" ? "no decider could settle it" : source}${provisional ? ", provisional: the owner's to change at the review" : ""}, ${sprint}, ${ids.join(", ")}): ${text}`;
   // A rule the code does not follow yet says so where every reviewer reads it, or the next round reports the code against it.
-  const lineOut = differs && !makeDefect ? `${line} (not built yet: new work, not a defect of this story)` : line;
+  const lineOut = differs ? `${line} (not built yet: new work, not a defect of this story)` : line;
   if (picked.some((p) => p.replaces)) supersedeDecision(dataDir, story, picked.filter((p) => p.replaces).map((p) => p.id));
   if (!appendDecision(dataDir, story, lineOut)) fail(3, `${story} has no story file to write the decision into`);
   const at = new Date().toISOString();
@@ -1276,7 +1297,7 @@ function decideChoice(dataDir, { o, sprintId }) {
   ledger.stories[story] = { ...ledger.stories[story], rounds };
   atomicWrite(ledgerPath(dataDir), JSON.stringify(ledger, null, 2) + "\n");
   try {
-    logEvent(dataDir, "story_decided", { story, sprint, findings: ids, source, text: text.slice(0, 500), ...(provisional ? { provisional: true } : {}), ...(makeDefect ? { change: true, ...(differs ? { changed: defectIds } : {}) } : {}), ...(differs ? { code_differs: true, ...(makeDefect ? { differs: differIds } : {}) } : {}), ...(answer ? { answer: answer.slice(0, 300) } : {}) });
+    logEvent(dataDir, "story_decided", { story, sprint, findings: ids, source, text: text.slice(0, 500), ...(provisional ? { provisional: true } : {}), ...(makeDefect ? { change: true } : {}), ...(differs ? { code_differs: true } : {}), ...(answer ? { answer: answer.slice(0, 300) } : {}) });
     // The quick decision logged its own decision when it ran: one line per choice under "Decisions made for you".
     if (o.source !== "quick") logEvent(dataDir, "execute_decision", { sprint, stage: "story_review", subject: story, source: source === "story" ? "rule" : source === "none" ? "parked" : source, decision: `${story}: ${provisional ? "kept as built, yours to change: " : ""}${text}`.slice(0, 500), rationale: `review finding ${ids.join(", ")}: a choice the story did not make${makeDefect ? "; the code changes to follow it" : differs ? "; the code does not do this yet: the change is new work" : "; the code already does this"}` });
     if (flipped) logEvent(dataDir, "story_reviewed", { story, sprint, verdict: "approve", spec: last.spec ?? "", gaps: last.gaps ?? "", code: last.code ?? "", code_findings: last.code_findings ?? "", design: last.design ?? "", design_findings: last.design_findings ?? "", head: last.head ?? "", round: last.round, coverage: last.coverage, unread: (last.unread ?? []).length, findings: last.findings ?? "", ...(last.not_reproduced?.length ? { not_reproduced: last.not_reproduced } : {}), ...(last.confirm_head !== undefined && last.confirm_head !== "" ? { confirm_head: last.confirm_head, confirm_waits: idsOf(last.confirm_waits), confirm_note: last.confirm_note ?? "", ...(last.confirm_unknown ? { confirm_unknown: true } : {}) } : {}), findings_file: last.findings_file ?? "", defects: 0, tidy: 0, ...(last.criteria ? { criteria: last.criteria } : {}), choices: last.choices ?? 0, choices_decided: true, ...(last.open_steps?.length ? { open_steps: last.open_steps } : {}) });

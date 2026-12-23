@@ -82,6 +82,7 @@ import { noteIsolation, runOwnIsolation } from "./readiness-check.mjs";
 import { milestoneSkips } from "./milestone.mjs";
 import { reviewRoundsNote } from "./story-review.mjs";
 import { roundFindings } from "./review-rounds.mjs";
+import { isStoryId } from "./vocab.mjs";
 
 /** Edges of the sprint end that only milestone mode may take (4.1, review after green). */
 const MILESTONE_ONLY_EDGES = new Set([
@@ -1366,7 +1367,7 @@ export function parkNeedsLadder(dataDir, pipeline, prior, reason, events = null,
       else for (const g of st.values()) close(g);
     }
     else if (t === "escalation_consult_dispatched") for (const s of subjects(e)) { const g = of(s); g.inFlight = true; g.ever = true; g.open = false; g.sure = false; } // a new consult replaces the old answer
-    else if (t === "task_dispatch_returned" && String(e.status ?? "") === "complete") { for (const s of list(e.task)) if (st.has(s)) close(st.get(s)); } // the step was built: what was open about it is over
+    else if (t === "task_dispatch_returned" && String(e.status ?? "") === "complete") { for (const s of list(e.task ?? e.task_id)) if (st.has(s)) { const g = st.get(s); close(g); g.inFlight = false; } } // the step was built: what was open about it is over
     else if (t === "escalation_consult_returned") { for (const s of subjects(e)) { const g = of(s); if (g.inFlight) { g.inFlight = false; g.open = true; g.sure = String(e.confidence ?? "").trim().toLowerCase() !== "low"; g.at = i; } } }
     else if (t === "escalation_consult_failed") { for (const s of subjects(e)) { const g = of(s); if (g.ever || g.quick?.decided) { g.inFlight = false; g.open = true; g.sure = false; g.at = i; } } }
     else if (t === "quick_decision") for (const s of subjects(e)) { const g = of(s); if (yes(e.decided)) { g.open = false; g.sure = false; } g.quick = { decided: yes(e.decided), choice: String(e.choice ?? ""), at: i }; }
@@ -1376,7 +1377,7 @@ export function parkNeedsLadder(dataDir, pipeline, prior, reason, events = null,
       if (src === "parked") return;
       // The review's own lines (a decided choice, a disposition) are about a finding, never about the story's or a step's consult.
       // Only the lines the review CLI writes itself: about a story, or a finding closed with no change.
-      if (String(e.stage ?? "") === "story_review" && subjects(e).every((s) => /^[A-Z]\d{3,}$/.test(s) || s === "story_review_no_change")) return;
+      if (String(e.stage ?? "") === "story_review" && subjects(e).every((s) => isStoryId(s) || s === "story_review_no_change")) return;
       const mine = subjects(e).filter((s) => st.has(s)).map((s) => st.get(s));
       // A consult's decision logged with no subject the consult had: it is the latest sure consult's.
       if (!mine.length && src === "consult") { const g = [...st.values()].filter((x) => x.open && x.sure).sort((a, b) => b.at - a.at)[0]; if (g) mine.push(g); }

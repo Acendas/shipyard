@@ -157,7 +157,10 @@ test("with no consult possible, a quick decision that could not decide allows on
     let r = rec(f, "r1.md", ["src/a.ts", "src/b.ts"], [CHOICE]);
     r = decide(f, "--finding", "S001-r1-1", "--text", RULE, "--source", "consult", "--provisional");
     assert.equal(r.status, 3); assert.match(r.stderr, /try the quick decision first/);
-    f.ev({ type: "quick_decision", subject: "S001", story: "S001", decided: false, confidence: "low" });
+    f.ev({ type: "quick_decision", subject: "P001", story: "S001", decided: false, confidence: "low" });
+    r = decide(f, "--finding", "S001-r1-1", "--text", RULE, "--source", "consult", "--provisional");
+    assert.equal(r.status, 3, "a quick decision about something else of the story is not a try on this choice");
+    f.ev({ type: "quick_decision", subject: "S001-r1-1", story: "S001", decided: false, confidence: "low" });
     r = decide(f, "--finding", "S001-r1-1", "--text", RULE, "--source", "consult");
     assert.equal(r.status, 3); assert.match(r.stderr, /record what is built with --provisional/);
     r = decide(f, "--finding", "S001-r1-1", "--text", RULE, "--source", "consult", "--provisional");
@@ -318,9 +321,14 @@ test("the owner's change over a provisional and an undecided choice: the undecid
     f.ev({ type: "escalation_consult_returned", pipeline: "ship-execute", subject: "S001-r1-1", confidence: "low" });
     r = decide(f, "--finding", "S001-r1-1", "--text", RULE, "--source", "consult", "--provisional");
     assert.equal(r.status, 0, r.stderr);
-    r = decide(f, "--finding", "S001-r1-1,S001-r1-2", "--text", "a refused record is reported once and the rows inside it are read as rows", "--source", "owner", "--answer", "read the rows inside it", "--change");
+    const NEW = "a refused record is reported once and the rows inside it are read as rows";
+    r = decide(f, "--finding", "S001-r1-1,S001-r1-2", "--text", NEW, "--source", "owner", "--answer", "read the rows inside it", "--change");
+    assert.equal(r.status, 3, r.stdout); assert.match(r.stderr, /record them in two commands/);
+    r = decide(f, "--finding", "S001-r1-2", "--text", NEW, "--source", "owner", "--answer", "read the rows inside it", "--change");
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /S001-r1-2 is now a defect that carries the rule/);
+    r = decide(f, "--finding", "S001-r1-1", "--text", NEW, "--source", "owner", "--answer", "read the rows inside it", "--change");
+    assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /S001-r1-1: the code does not do this yet/);
     assert.equal(settledOf(f).settled, false, "the undecided one's change is owed: " + r.stdout);
   } finally { rmSync(f.base, { recursive: true, force: true }); }
@@ -415,5 +423,51 @@ test("a consult logged in the same second as its round is that round's", () => {
     f.ev({ type: "escalation_consult_returned", pipeline: "ship-execute", subject: "S001-r1-1", confidence: "high", ts });
     r = decide(f, "--finding", "S001-r1-1", "--text", RULE, "--source", "consult");
     assert.equal(r.status, 0, r.stderr);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+});
+
+// ---- fifth review ----
+test("after a consult died: a quick decision that decided is the decision, and one never tried on the choice is not a try", () => {
+  const f = fixture();
+  try {
+    let r = rec(f, "r1.md", ["src/a.ts", "src/b.ts"], [CHOICE]);
+    f.ev({ type: "escalation_consult_dispatched", pipeline: "ship-execute", subject: "S001-r1-1" });
+    f.ev({ type: "escalation_consult_failed", pipeline: "ship-execute", subject: "S001-r1-1", reason: "agent_died" });
+    f.ev({ type: "quick_decision", subject: "P001", story: "S001", decided: false });
+    r = decide(f, "--finding", "S001-r1-1", "--text", RULE, "--source", "consult", "--provisional");
+    assert.equal(r.status, 3, "nothing was tried on this choice: " + r.stdout);
+    f.ev({ type: "quick_decision", subject: "S001-r1-1", story: "S001", decided: true, choice: "skip whole", confidence: "high" });
+    r = decide(f, "--finding", "S001-r1-1", "--text", RULE, "--source", "consult", "--provisional");
+    assert.equal(r.status, 3, r.stdout); assert.match(r.stderr, /that is the decision \(record it with --source quick/);
+    r = decide(f, "--finding", "S001-r1-1", "--text", RULE, "--source", "quick");
+    assert.equal(r.status, 0, r.stderr);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+});
+
+test("the owner's word on one finding by id does not settle a defect it did not name", () => {
+  const f = fixture();
+  try {
+    const BUG2 = ["[bugs][confidence:90]", "src/b.ts", 2, "wrong total when empty", ["  kind: defect"]];
+    let r = rec(f, "r1.md", ["src/a.ts", "src/b.ts"], [BUG, BUG2]);
+    r = f.cli("story-review", "disposition", "S001", "--via", "accepted", "--ids", "S001-r1-1", "--answer", "leave the off by one");
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /still owed and not named: S001-r1-2/);
+    assert.equal(settledOf(f).settled, false, "the other defect is still owed");
+    r = f.cli("story-review", "disposition", "S001", "--via", "accepted", "--ids", "S001-r1-2", "--answer", "leave that one too");
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(settledOf(f).settled, true, r.stdout);
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+});
+
+test("a sure consult's answer is not thrown away beside a low one", () => {
+  const f = fixture();
+  try {
+    let r = rec(f, "r1.md", ["src/a.ts", "src/b.ts"], [CHOICE, CHOICE2]);
+    f.ev({ type: "escalation_consult_dispatched", pipeline: "ship-execute", subject: "S001-r1-1" });
+    f.ev({ type: "escalation_consult_returned", pipeline: "ship-execute", subject: "S001-r1-1", confidence: "high" });
+    f.ev({ type: "escalation_consult_dispatched", pipeline: "ship-execute", subject: "S001-r1-2" });
+    f.ev({ type: "escalation_consult_returned", pipeline: "ship-execute", subject: "S001-r1-2", confidence: "low" });
+    r = decide(f, "--finding", "S001-r1-1,S001-r1-2", "--text", RULE, "--source", "consult", "--provisional");
+    assert.equal(r.status, 3, r.stdout); assert.match(r.stderr, /S001-r1-1 has a consult that came back sure/);
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });

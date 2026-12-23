@@ -429,10 +429,13 @@ async function refusedPluginWrite(hookInput, toolName, raw) {
     const abs = pathResolve(String(hookInput?.cwd || process.cwd()), String(raw));
     target = tryRealpath(abs) || tryRealpath(dirname(abs)) && join(tryRealpath(dirname(abs)), basename(abs)) || abs;
   } catch { return false; }
-  if (!pluginRoot || !target || !(target === pluginRoot || target.startsWith(pluginRoot + sep))) return false;
+  // macOS and Windows disks ignore letter case: a path spelled in another case is the same file.
+  const fold = (p) => (process.platform === "darwin" || process.platform === "win32" ? String(p).toLowerCase() : String(p));
+  const within = (p, root) => fold(p) === fold(root) || fold(p).startsWith(fold(root) + sep);
+  if (!pluginRoot || !target || !within(target, pluginRoot)) return false;
   let data = null;
   try { data = tryRealpath(await resolveShipyardData()); } catch { data = null; }
-  if (data && (target === data || target.startsWith(data + sep))) return false; // a data folder kept inside the plugin folder
+  if (data && within(target, data)) return false; // a data folder kept inside the plugin folder
   if (data) {
     try { logBreadcrumb(data, LOG_NAME, "deny", [toolName, target, "plugin_own_file"]); } catch { /* best-effort */ }
     try { logEvent(data, "plugin_file_write_refused", { tool: toolName, file: basename(target), agent: String(hookInput.agent_type).slice(0, 60) }); } catch { /* best-effort */ }

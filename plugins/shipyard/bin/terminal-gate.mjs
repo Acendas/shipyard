@@ -370,6 +370,8 @@ export function storySettled(events, storyId, sprintId = null) {
       // When the round's defects are unknown, naming some ids cannot show the rest were named: it keeps waiting.
       const named = cut(e.ids) ? [] : ids(e.ids);
       for (const id of named) accepted.add(id);
+      // The word named some findings and the CLI recorded others as still owed with no wait covering them: nothing is settled by it.
+      if (named.length && (ids(e.owed).length || yes(e.owed_unknown))) { if (awaiting) for (const id of named) awaiting.excused.add(id); continue; }
       if (awaiting && named.length && (!Array.isArray(awaiting.defects) || awaiting.defects.some((id) => !awaiting.excused.has(id) && !named.includes(id)))) {
         for (const id of named) awaiting.excused.add(id);
         if (confirmed(awaiting)) { verdict = "approve"; settled = true; awaiting = null; overruled = false; }

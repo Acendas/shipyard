@@ -173,6 +173,8 @@ test("park gate, by event log: the record is per subject; rule stops are free by
     assert.equal(gate("blocked_step", [D("P1"), back("P1", "high"), { type: "execute_decision", source: "parked", subject: "P1", decision: "park P1: the fixture cannot be built here" }], "P1"), null, "the consult said to park, logged as parked");
     assert.ok(gate("blocked_step", [D("P1"), back("P1", "high"), { type: "execute_decision", source: "consult", subject: "P1", decision: "Parked records are skipped, not imported" }], "P1"), "a decision's wording opens nothing");
     assert.ok(gate("blocked_step", [D("P1"), back("P1", "high"), { type: "execute_decision", stage: "story_review", source: "consult", subject: "P1" }], "P1"), "nor does a stage word on a step's line");
+    assert.ok(gate("blocked_step", [D("P001"), back("P001", "high"), { type: "execute_decision", stage: "story_review", source: "consult", subject: "P001" }], "P001"), "also for a real step id");
+    assert.ok(gate("blocked_step", [D("P001"), { type: "task_dispatch_returned", task_id: "P001", status: "complete" }, back("P001", "low")], "P001"), "a consult still out when its step came back built opens nothing");
     // a low consult is not a standing permit
     assert.ok(gate("blocked_step", [D("P1"), back("P1", "low")], "P1,P2"), "one consult does not park two steps");
     assert.ok(gate("blocked_step", [D("P1"), back("P1", "low"), { type: "task_dispatch_returned", task: "P1", status: "complete" }, next], "P1"), "the step was built since");
